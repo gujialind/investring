@@ -842,8 +842,9 @@ test.describe("更新可用现金 Dialog", () => {
 
     const upto = await tradingDaysUptoToday(page);
     expect(upto.length, "交易日历里取不到 4 个 ≤ 今天的交易日").toBeGreaterThanOrEqual(4);
-    const d1 = upto.slice(-4)[0];
-    const d4 = upto.at(-1)!;
+    const d1 = upto[upto.length - 4];
+    const d2 = upto[upto.length - 3];
+    const d4 = upto[upto.length - 1];
 
     await post("/api/portfolios", { code, name: `#976 更新可用现金 ${code}` });
     const sub = await post<{ id: number }>("/api/subscriptions", {
@@ -851,6 +852,9 @@ test.describe("更新可用现金 Dialog", () => {
       sub_type: "subscribe", amount: 100000, apply_date: d1,
     });
     await post(`/api/subscriptions/${sub.id}/confirm`);
+    // 平台-产品页的持仓切片取自最新快照：无快照会落到「未找到该平台产品持仓」。
+    // 只生成 d2 一份，d4 > d2 ⇒ 写入日不被 SNAPSHOT_DEPENDENCY 拦截。
+    await post("/api/snapshots/generate", { portfolio_code: code, target_date: d2 });
 
     await page.goto(`/portfolio/${code}/platforms/HBZQ/products/CASH?market=`);
     await page
@@ -898,8 +902,9 @@ test.describe("更新可用现金 Dialog", () => {
     await amountInput.fill("41000");
     await dlg.getByRole("button", { name: "保存修改" }).click();
     await (await modifyReq).response();
+    // 上一条成功 toast 可能仍在（两条 toast-card 并存），按文案收窄到本次反馈
     await expect(
-      page.getByTestId("toast-card").getByText("修改已保存")
+      page.getByTestId("toast-card").filter({ hasText: "修改已保存" })
     ).toBeVisible({ timeout: 10_000 });
     await expect(dlg).not.toContainText("需重新生成快照");
   });
