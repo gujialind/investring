@@ -16,6 +16,7 @@ from app.schemas.position import (
     PositionResponse,
     PaginatedPositionResponse,
     CashPositionUpdate,
+    CashReferenceResponse,
     HoldingProductAggregate,
     HoldingProductPlatformSlice,
     HoldingsByProductResponse,
@@ -449,7 +450,10 @@ def update_cash_position(
     }
 
 
-@router.get("/portfolio/{portfolio_code}/cash-position/reference")
+@router.get(
+    "/portfolio/{portfolio_code}/cash-position/reference",
+    response_model=CashReferenceResponse,
+)
 def get_cash_position_reference(
     portfolio_code: str,
     platform_code: str,

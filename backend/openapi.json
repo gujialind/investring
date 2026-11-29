@@ -6321,7 +6321,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CashReferenceResponse"
+                }
               }
             }
           },
@@ -10370,6 +10372,91 @@
         ],
         "title": "CashPositionUpdate",
         "description": "非净值型资产（现金）更新请求"
+      },
+      "CashReferenceResponse": {
+        "properties": {
+          "platform_code": {
+            "type": "string",
+            "title": "Platform Code"
+          },
+          "value_date": {
+            "type": "string",
+            "title": "Value Date"
+          },
+          "available": {
+            "type": "string",
+            "title": "Available"
+          },
+          "is_trading_day": {
+            "type": "boolean",
+            "title": "Is Trading Day"
+          },
+          "baseline_snapshot_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Snapshot Date"
+          },
+          "latest_snapshot_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Snapshot Date"
+          },
+          "snapshot_covered": {
+            "type": "boolean",
+            "title": "Snapshot Covered"
+          },
+          "has_override": {
+            "type": "boolean",
+            "title": "Has Override"
+          },
+          "override_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Value"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform_code",
+          "value_date",
+          "available",
+          "is_trading_day",
+          "snapshot_covered",
+          "has_override"
+        ],
+        "title": "CashReferenceResponse",
+        "description": "该日可用现金（更新前）参照值（#976，只读端点）"
       },
       "CashTransferCreate": {
         "properties": {
