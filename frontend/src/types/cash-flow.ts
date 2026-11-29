@@ -68,6 +68,8 @@ export interface CashFlowRow {
   amount: string;
   is_override: boolean;
   settled: boolean;
+  /** 仅重估行有值：更新是否已写入快照（#976，前端据此渲染「修改/撤销」或「详情」） */
+  baked?: boolean | null;
   status: CashFlowStatus;
   action: CashFlowAction;
   origin_ref: CashFlowOriginRef;

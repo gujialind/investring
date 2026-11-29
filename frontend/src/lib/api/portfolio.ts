@@ -12,30 +12,44 @@ import { Position, PositionCreate, PositionUpdate } from "@/types/position";
 import { HoldingsByProductResponse, HoldingsByPlatformResponse } from "@/types/holding";
 import { PaginatedResponse } from "@/types/common";
 
-// #595 §4.5：现金市值覆盖响应类型
+// #976：可用现金更新响应（computed_value 已随迁移 0030 退役）
 export interface CashPositionUpdateResponse {
   success: boolean;
   message: string;
   portfolio_code: string;
   platform_code: string;
   cash_amount: number;
-  computed_value: number | null;
   update_date: string;
   requires_snapshot_regen: boolean;
   warnings: string[];
 }
 
-// #595 §4.5：现金手动覆盖记录项（与后端 list_manual_cash_overrides 返回逐键对齐：
-// value_date/market_value；后端无 platform_name，展示用平台名由调用方经平台列表映射）
+// #976：该日可用现金（更新前）参照值（GET cash-position/reference）
+export interface CashReferenceResponse {
+  platform_code: string;
+  value_date: string;
+  /** Decimal 字符串（后端 4 位原值直出，展示由 formatCurrency 量化） */
+  available: string;
+  is_trading_day: boolean;
+  baseline_snapshot_date: string | null;
+  latest_snapshot_date: string | null;
+  snapshot_covered: boolean;
+  has_override: boolean;
+  override_value: string | null;
+  blocked_reason: "non_trading_day" | "snapshot_covered" | null;
+}
+
+// #976：现金更新记录项（与后端 list_manual_cash_overrides 返回逐键对齐：
+// value_date/market_value/updated_at；后端无 platform_name，展示用平台名由调用方经平台列表映射）
 export interface CashOverrideItem {
   id: number;
   portfolio_code: string;
   platform_code: string;
   value_date: string;
   market_value: number;
-  computed_value: number | null;
   created_by: string | null;
   created_at: string;
+  updated_at: string | null;
 }
 
 export interface CashOverrideListResponse {
@@ -121,7 +135,7 @@ export const positionApi = {
       url: `/positions/portfolio/${portfolioCode}/investor/${investorCode}/available-shares`,
     }),
 
-  // #595 §4.5：现金市值覆盖（写 manual_market_value，绝对替换）
+  // #595 §4.5/#976：更新可用现金（写 manual_market_value，按日期绝对替换）
   updateCashPosition: (portfolioCode: string, amount: number, platformCode: string, updateDate?: string) =>
     request<CashPositionUpdateResponse>({
       method: "POST",
@@ -129,7 +143,15 @@ export const positionApi = {
       data: { cash_amount: amount, platform_code: platformCode, update_date: updateDate },
     }),
 
-  // #595 §4.5：查询现金手动覆盖记录
+  // #976：该日可用现金（更新前）参照值
+  getCashReference: (portfolioCode: string, platformCode: string, valueDate: string) =>
+    request<CashReferenceResponse>({
+      method: "GET",
+      url: `/positions/portfolio/${portfolioCode}/cash-position/reference`,
+      params: { platform_code: platformCode, value_date: valueDate },
+    }),
+
+  // #595 §4.5：查询现金更新记录
   listCashOverrides: (portfolioCode: string, params?: { platform_code?: string; start_date?: string; end_date?: string }) =>
     request<CashOverrideListResponse>({
       method: "GET",
@@ -137,7 +159,7 @@ export const positionApi = {
       params,
     }),
 
-  // #595 §4.5：撤销现金手动覆盖（回退自然值）；后端返回 deleted_value/requires_snapshot_regen
+  // #595 §4.5/#976：撤销更新记录（删除记录、留审计，回退到该日可用现金）
   deleteCashOverride: (portfolioCode: string, platformCode: string, updateDate: string) =>
     request<{
       success: boolean;
