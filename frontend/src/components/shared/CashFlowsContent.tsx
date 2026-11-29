@@ -439,7 +439,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         )}
         {hasOverride && (
           <div className="py-0.5 text-xs text-muted-foreground">
-            同日更新可用现金（绝对值覆盖）吸收当日增量，日终以更新值为准。
+            同日更新可用现金以更新值作为当日可用现金（吸收当日已生效增量），日终以更新值为准。
           </div>
         )}
         {hiddenCount > 0 && (
@@ -1258,12 +1258,16 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                         setPage(1);
                         setBreakdownOpen(false);
                       }}
-                      onUpdate={() => {
-                        setMarketValuePlatform(r.platform_code);
-                        setMarketValueDate(undefined);
-                        setBreakdownOpen(false);
-                        setMarketValueOpen(true);
-                      }}
+                      onUpdate={
+                        isAdmin
+                          ? () => {
+                              setMarketValuePlatform(r.platform_code);
+                              setMarketValueDate(undefined);
+                              setBreakdownOpen(false);
+                              setMarketValueOpen(true);
+                            }
+                          : undefined
+                      }
                     />
                   ))}
                   <BreakdownCard
@@ -1313,19 +1317,21 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                           >
                             看明细
                           </Button>
-                          <Button
-                            variant="link"
-                            size="sm"
-                            data-testid="breakdown-update"
-                            onClick={() => {
-                              setMarketValuePlatform(r.platform_code);
-                              setMarketValueDate(undefined);
-                              setBreakdownOpen(false);
-                              setMarketValueOpen(true);
-                            }}
-                          >
-                            更新
-                          </Button>
+                          {isAdmin && (
+                            <Button
+                              variant="link"
+                              size="sm"
+                              data-testid="breakdown-update"
+                              onClick={() => {
+                                setMarketValuePlatform(r.platform_code);
+                                setMarketValueDate(undefined);
+                                setBreakdownOpen(false);
+                                setMarketValueOpen(true);
+                              }}
+                            >
+                              更新
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
