@@ -457,17 +457,15 @@ def create_manual_market_value(
     product_code: str,
     record_date: date,
     market_value: float,
-    computed_value: Optional[float] = None,
     created_by: Optional[str] = None,
 ) -> ManualMarketValue:
-    """创建手动市值覆盖记录（绝对替换，用于非净值型资产重估）"""
+    """创建手动市值更新记录（按日期绝对替换，用于非净值型资产更新）"""
     mmv = ManualMarketValue(
         portfolio_code=portfolio_code,
         platform_code=platform_code,
         product_code=product_code,
         value_date=record_date,
         market_value=Decimal(str(market_value)),
-        computed_value=Decimal(str(computed_value)) if computed_value is not None else None,
         created_by=created_by,
     )
     db.add(mmv)

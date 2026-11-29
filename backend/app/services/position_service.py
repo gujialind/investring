@@ -21,6 +21,7 @@ from app.models.platform import Platform
 from app.services.trading_utils import (
     get_latest_snapshot_date,
     get_latest_snapshot_date_le,
+    get_latest_snapshot_date_lt,
     is_trading_day,
 )
 from app.services.exceptions import BusinessError, NotFoundError
@@ -48,9 +49,8 @@ def compute_cash_balance(
     源1：trade 表 confirmed CASH trades（confirm_date <= as_of_date）
     源2：event 表 confirmed events（cash_effective_date <= as_of_date, cash_change != 0）
 
-    不含 manual_market_value 覆盖。生产调用点只有手动重估的审计字段
-    （update_cash_position 的 computed_value）；get_cash_value 仅测试与文档引用、
-    当前无生产调用方。
+    不含 manual_market_value 覆盖。`computed_value` 退役后（#976）本函数**无生产调用方**，
+    仅测试与文档引用；get_cash_value 同样只被测试与文档引用。
     快照生成走 _generate_portfolio_position 增量累加路径，不调用此函数。
     calculate_available_cash 无论有无快照都不调用此函数——有快照时直接读
     portfolio_position 快照表，无快照时基线为 0、统一走增量段（#515：此前的
@@ -497,6 +497,7 @@ def calculate_available_cash(
     portfolio_code: str,
     platform_code: Optional[str] = None,
     as_of_date: Optional[date] = None,
+    exclude_override_on: Optional[date] = None,
 ) -> Decimal:
     """
     组合可用现金实时计算（显式流水版）。
@@ -536,9 +537,20 @@ def calculate_available_cash(
     confirm_date ∈ (latest_date, as_of_date]，confirmed sells 计
     confirm_date > latest_date 且 trade_date <= as_of_date，
     pending sells 计 trade_date <= as_of_date。
+
+    ``exclude_override_on``（#976 参照值）：传入日期 D 时（必须同时给 as_of_date=D），
+    基线改取**严格早于 D** 的最新快照日。D 当日的手动更新只可能 baked 在 D 及之后的
+    快照里，更早基线天然不含它，于是结果等价于「假设 (组合, 平台, D) 的更新不存在」。
+    D > 最新快照日时严格早于 D 的基线就是原基线，行为不变。
     """
+    if exclude_override_on is not None and as_of_date is None:
+        raise ValueError("exclude_override_on 需要同时提供 as_of_date")
+
     if as_of_date is not None:
-        latest_date = get_latest_snapshot_date_le(db, portfolio_code, as_of_date)
+        if exclude_override_on is not None:
+            latest_date = get_latest_snapshot_date_lt(db, portfolio_code, as_of_date)
+        else:
+            latest_date = get_latest_snapshot_date_le(db, portfolio_code, as_of_date)
     else:
         latest_date = get_latest_snapshot_date(db, portfolio_code)
 
@@ -634,8 +646,15 @@ def calculate_available_cash_batch(
     db: Session,
     portfolio_code: str,
     keys: set[tuple[Optional[str], date]],
+    *,
+    exclude_override_on_key_date: bool = False,
 ) -> dict[tuple[Optional[str], date], Decimal]:
-    """批量计算显式时点的可用现金，SQL 数量不随平台数或时点键数增长。"""
+    """批量计算显式时点的可用现金，SQL 数量不随平台数或时点键数增长。
+
+    ``exclude_override_on_key_date``（#976）：为 True 时每个键的基线只取**严格早于
+    键日期**的快照（与标量 ``exclude_override_on`` 同口径），用于流水页重估行批量
+    取「更新前」值；默认 False 保持 `<=` 的既有行为。
+    """
     if not keys:
         return {}
 
@@ -656,9 +675,10 @@ def calculate_available_cash_batch(
     latest_by_as_of: dict[date, Optional[date]] = {}
     snapshot_index = -1
     for as_of_date in as_of_dates:
-        while (
-            snapshot_index + 1 < len(snapshot_dates)
-            and snapshot_dates[snapshot_index + 1] <= as_of_date
+        while snapshot_index + 1 < len(snapshot_dates) and (
+            snapshot_dates[snapshot_index + 1] < as_of_date
+            if exclude_override_on_key_date
+            else snapshot_dates[snapshot_index + 1] <= as_of_date
         ):
             snapshot_index += 1
         latest_by_as_of[as_of_date] = (
@@ -978,14 +998,106 @@ def _cash_override_requires_regen(
 ) -> bool:
     """现金覆盖写入/撤销后是否需重算快照：覆盖日是否已被快照烘焙。
 
-    判据 = value_date <= 最新快照日（组合市值快照）。写入与撤销两条路径共用
-    本函数（issue #645，单一实现防两份判据漂移）；覆盖日晚于最新快照日时
-    不需要重算——但 true/false 都不是「覆盖必然生效」的充分条件（该平台当日
-    需已有 CASH 持仓行、且覆盖日与最新快照日之间能逐交易日生成），生效前提见
-    docs/reference/business-constraints.md#rule-cash。
+    #976 起写入与撤销都先经 `_assert_cash_override_writable` 拒绝已写入快照的日期，
+    本函数因此恒返回 False；保留函数是响应字段 `requires_snapshot_regen` 的兼容实现，
+    待后续清理。判据与拒绝闸门同源（value_date <= 最新快照日）。
     """
     latest_snapshot_date = get_latest_snapshot_date(db, portfolio_code)
     return bool(latest_snapshot_date and value_date <= latest_snapshot_date)
+
+
+def _snapshot_count_from(db: Session, portfolio_code: str, from_date: date) -> int:
+    """该组合 `from_date` 及之后的快照张数（计数查询，只读）。"""
+    return (
+        db.query(func.count(PortfolioValueSnapshot.id))
+        .filter(
+            PortfolioValueSnapshot.portfolio_code == portfolio_code,
+            PortfolioValueSnapshot.snapshot_date >= from_date,
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _assert_cash_override_writable(
+    db: Session, portfolio_code: str, value_date: date
+) -> None:
+    """已写入快照的更新日禁止新建/修改/撤销（#976，`SNAPSHOT_DEPENDENCY` 422）。
+
+    判据与 `_cash_override_requires_regen` 同源（value_date <= 最新快照日）；写入与
+    撤销两个入口共用本函数，避免两份判据漂移。业务语义见
+    docs/reference/business-constraints.md#rule-cash。
+    """
+    if not _cash_override_requires_regen(db, portfolio_code, value_date):
+        return
+    count = _snapshot_count_from(db, portfolio_code, value_date)
+    raise BusinessError(
+        "SNAPSHOT_DEPENDENCY",
+        f"该日更新已写入快照（{value_date} 及之后共 {count} 张），"
+        f"请先在快照管理删除 {value_date} 及之后的快照，再回来修改并重新生成",
+        details={"from_date": value_date.isoformat(), "snapshot_count": count},
+    )
+
+
+def calculate_cash_reference(
+    db: Session,
+    portfolio_code: str,
+    platform_code: str,
+    value_date: date,
+) -> dict:
+    """该日可用现金（更新前）参照值（#976，只读）。
+
+    定义：截至 value_date、假设 (组合, 平台, value_date) 的更新不存在时的可用现金。
+    基线取严格早于 value_date 的最新快照日，D 当日更新 baked 在 D 及之后的快照里，
+    取更早基线即天然排除。响应字段与 blocked_reason 优先级见
+    docs/reference/business-constraints.md#rule-cash。
+    """
+    portfolio = db.query(Portfolio).filter(Portfolio.code == portfolio_code).first()
+    if not portfolio:
+        raise NotFoundError("PORTFOLIO_NOT_FOUND", f"组合 {portfolio_code} 不存在")
+
+    available = calculate_available_cash(
+        db,
+        portfolio_code,
+        platform_code=platform_code,
+        as_of_date=value_date,
+        exclude_override_on=value_date,
+    )
+    latest_snapshot_date = get_latest_snapshot_date(db, portfolio_code)
+    snapshot_covered = bool(
+        latest_snapshot_date and value_date <= latest_snapshot_date
+    )
+    is_open = is_trading_day(db, value_date)
+
+    manual = db.query(ManualMarketValue).filter(
+        ManualMarketValue.portfolio_code == portfolio_code,
+        ManualMarketValue.platform_code == platform_code,
+        ManualMarketValue.product_code == "CASH",
+        ManualMarketValue.value_date == value_date,
+    ).first()
+
+    blocked_reason = None
+    if not is_open:
+        blocked_reason = "non_trading_day"
+    elif snapshot_covered:
+        blocked_reason = "snapshot_covered"
+
+    return {
+        "platform_code": platform_code,
+        "value_date": value_date.isoformat(),
+        "available": str(available),
+        "is_trading_day": is_open,
+        "baseline_snapshot_date": (
+            get_latest_snapshot_date_lt(db, portfolio_code, value_date)
+        ),
+        "latest_snapshot_date": latest_snapshot_date,
+        "snapshot_covered": snapshot_covered,
+        "has_override": manual is not None,
+        "override_value": (
+            str(manual.market_value) if manual is not None else None
+        ),
+        "blocked_reason": blocked_reason,
+    }
 
 
 def update_cash_position(
@@ -997,7 +1109,7 @@ def update_cash_position(
     update_date: Optional[date] = None,
     created_by: Optional[str] = None,
 ) -> dict:
-    """现金市值修正：写 manual_market_value（绝对替换），供 REST 与 CLI 共用。
+    """更新可用现金：写 manual_market_value（按日期绝对替换），供 REST 与 CLI 共用。
 
     绝不直接写 portfolio_position（快照表受 ORM 事件保护）。不 commit。
     金额闸门（issue #644）：amount 必须是有限十进制数且
@@ -1005,9 +1117,12 @@ def update_cash_position(
     （清空当日现金），负值、非有限或超列容量拒绝 INVALID_AMOUNT。原值等于列容量会被
     第二道（量化后）闸门拒绝，故对调用方的可接受上界是 MAX_CASH_ACCEPTED_AMOUNT。
 
+    快照闸门（#976）：value_date <= 最新快照日（更新已写入快照）时拒绝
+    SNAPSHOT_DEPENDENCY（422），零写入；须先删除该日及之后的快照。
+
     Returns:
-        dict：portfolio_code/platform_code/cash_amount/computed_value/
-        update_date(date)/warnings/requires_snapshot_regen（真算，issue #645）
+        dict：portfolio_code/platform_code/cash_amount/
+        update_date(date)/warnings/requires_snapshot_regen（受闸门约束后恒 False）
     """
     portfolio = db.query(Portfolio).filter(Portfolio.code == portfolio_code).first()
     if not portfolio:
@@ -1051,8 +1166,17 @@ def update_cash_position(
             f"可接受的最大值按分为 {MAX_CASH_ACCEPTED_AMOUNT}",
         )
 
-    # 计算当前隐式值（用于审计）
-    computed = compute_cash_balance(db, portfolio_code, platform_code, target_date)
+    # 快照闸门（#976）：校验失败零写入——放在金额闸门之后、任何写库之前。
+    _assert_cash_override_writable(db, portfolio_code, target_date)
+
+    # 提交时参照值（#976）：写入审计 new_value.reference_cash 的唯一来源。
+    reference_cash = calculate_available_cash(
+        db,
+        portfolio_code,
+        platform_code=platform_code,
+        as_of_date=target_date,
+        exclude_override_on=target_date,
+    )
 
     # 冲突提示（issue #88）：该日该平台存在已确认 CASH 交易时，
     # 覆盖层会绝对替换当日现金并作为后续快照增量基线，压制交易效果
@@ -1078,12 +1202,8 @@ def update_cash_position(
     ).first()
     if manual:
         audit_action = ACTION_UPDATE
-        audit_old = {
-            "market_value": manual.market_value,
-            "computed_value": manual.computed_value,
-        }
+        audit_old = {"market_value": manual.market_value}
         manual.market_value = amount_d
-        manual.computed_value = computed
     else:
         audit_action = ACTION_CREATE
         audit_old = None
@@ -1093,7 +1213,6 @@ def update_cash_position(
             product_code="CASH",
             value_date=target_date,
             market_value=amount_d,
-            computed_value=computed,
             created_by=created_by,
         )
         db.add(manual)
@@ -1108,7 +1227,7 @@ def update_cash_position(
         old_value=audit_old,
         new_value={
             "market_value": manual.market_value,
-            "computed_value": computed,
+            "reference_cash": reference_cash,
             "value_date": target_date,
             **({"warnings": warnings} if warnings else {}),
         },
@@ -1118,9 +1237,10 @@ def update_cash_position(
         "portfolio_code": portfolio_code,
         "platform_code": platform_code,
         "cash_amount": float(manual.market_value),
-        "computed_value": float(computed) if computed is not None else None,
         "update_date": target_date,
         "warnings": warnings,
+        # #976：写入路径先经 SNAPSHOT_DEPENDENCY 闸门，已写入快照的日期不可写，
+        # 因此此处恒为 False；字段保留仅为响应兼容，待后续清理。
         "requires_snapshot_regen": _cash_override_requires_regen(
             db, portfolio_code, target_date
         ),
@@ -1160,9 +1280,9 @@ def list_manual_cash_overrides(
             "platform_code": m.platform_code,
             "value_date": m.value_date,
             "market_value": float(m.market_value),
-            "computed_value": float(m.computed_value) if m.computed_value is not None else None,
             "created_by": m.created_by,
             "created_at": m.created_at,
+            "updated_at": m.updated_at,
         }
         for m in items
     ]
@@ -1175,10 +1295,11 @@ def delete_manual_cash_override(
     platform_code: str,
     value_date: date,
 ) -> dict:
-    """删除现金手动覆盖记录（issue #88）。不 commit。
+    """删除（撤销）现金更新记录（issue #88 / #976）。不 commit。
 
-    删除后该日该平台回退到自然计算值；若覆盖已 baked in 快照
-    （value_date <= 最新快照日），需重算快照才生效（requires_snapshot_regen）。
+    删除后该日该平台可用现金回退到更新前值；已写入快照的更新日（value_date <=
+    最新快照日）不允许撤销（SNAPSHOT_DEPENDENCY），须先删除该日及之后的快照。
+    撤销 = 硬删除行 + ACTION_DELETE 审计（不可恢复）。
     """
     portfolio = db.query(Portfolio).filter(Portfolio.code == portfolio_code).first()
     if not portfolio:
@@ -1200,6 +1321,9 @@ def delete_manual_cash_override(
 
     deleted_value = float(manual.market_value)
 
+    # 快照闸门（#976）：已写入快照的更新日不允许撤销，校验失败零写入。
+    _assert_cash_override_writable(db, portfolio_code, value_date)
+
     record_audit(
         db,
         action=ACTION_DELETE,
@@ -1208,7 +1332,6 @@ def delete_manual_cash_override(
         resource_name=f"{portfolio_code}/{platform_code}/CASH/{value_date.isoformat()}",
         old_value={
             "market_value": manual.market_value,
-            "computed_value": manual.computed_value,
             "value_date": manual.value_date,
             "created_by": manual.created_by,
         },
@@ -1217,7 +1340,7 @@ def delete_manual_cash_override(
     db.delete(manual)
     db.flush()
 
-    # issue #645：与写入侧共用同一判据函数，不再各自内联
+    # #645/#976：与写入侧共用同一判据函数；受闸门约束后此处恒为 False
     requires_regen = _cash_override_requires_regen(db, portfolio_code, value_date)
 
     return {

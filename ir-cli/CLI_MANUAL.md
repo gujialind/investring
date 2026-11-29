@@ -558,7 +558,7 @@ ir position available-shares --portfolio-code <组合代码> --product-code <产
 
 #### `ir position update-cash`
 
-更新非净值类现金市值：写入 `manual_market_value`（绝对替换），**不直接写快照表 `portfolio_position`**。响应含真算的 `requires_snapshot_regen`：仅写入日 ≤ 最新快照日（覆盖已烘焙进快照）时为 true、需重算快照才生效；写入日晚于最新快照日时无需重算（#645）。`false` 只表示「不必重算」，不保证覆盖必然生效——该平台当日需已有 CASH 持仓行、且覆盖日与最新快照日之间能逐交易日生成，语义见 `docs/reference/business-constraints.md#rule-cash`。金额闸门：`0 ≤ --cash-amount ≤ 99999999999.9999`（列 Numeric(15,4) 只有 11 位整数；**可接受的最大值按分为 `99999999999.99`**——填到列容量本身会被「量化到分后超界」那道拒；0 = 清空当日现金；负值、非有限数或超上限拒绝 `INVALID_AMOUNT`，#644）。
+更新非净值类现金的当日可用现金：写入 `manual_market_value`（按 (组合, 平台, 日期) 绝对替换），**不直接写快照表 `portfolio_position`**。更新日 ≤ 最新快照日（已写入快照）时拒绝 `SNAPSHOT_DEPENDENCY`（422），须先在快照管理删除该日及之后的快照；响应字段 `requires_snapshot_regen` 仅为兼容保留、恒为 false（#976；原「写入后重算」形态已退役）。更新日晚于最新快照日仅表示**待生效**，不保证必然生效——该平台当日需已有 CASH 持仓行、且更新日与最新快照日之间能逐交易日连续生成，语义见 `docs/reference/business-constraints.md#rule-cash`。金额闸门：`0 ≤ --cash-amount ≤ 99999999999.9999`（列 Numeric(15,4) 只有 11 位整数；**可接受的最大值按分为 `99999999999.99`**——填到列容量本身会被「量化到分后超界」那道拒；0 = 清空当日现金；负值、非有限数或超上限拒绝 `INVALID_AMOUNT`，#644）。
 
 ```bash
 ir position update-cash <PORTFOLIO_CODE> --platform-code <平台代码> --cash-amount <金额> [--update-date YYYY-MM-DD]
@@ -567,14 +567,14 @@ ir position update-cash <PORTFOLIO_CODE> --platform-code <平台代码> --cash-a
 | 参数 | 必填 | 说明 |
 |------|:----:|------|
 | `--platform-code` | 是 | 所属平台代码 |
-| `--cash-amount` | 是 | 现金金额（绝对值，覆盖当日该平台现金市值） |
+| `--cash-amount` | 是 | 现金金额（绝对值，作为当日该平台可用现金） |
 | `--update-date` | 否 | 更新日期（默认今天，必须是交易日） |
 
 > 同日该平台存在已确认 CASH 交易时，响应 `warnings` 非空（覆盖层优先级高于当日交易，会压制其效果，不阻断写入）。
 
 #### `ir position list-cash-overrides`
 
-查询现金手动覆盖记录（`manual_market_value` 的 CASH 行，issue #88）。
+查询现金更新记录（`manual_market_value` 的 CASH 行，issue #88），返回 `market_value` / `created_by` / `created_at` / `updated_at`（`computed_value` 已随迁移 0030 退役）。
 
 ```bash
 ir position list-cash-overrides --portfolio-code <组合代码> [--platform-code <平台>] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD]
@@ -582,7 +582,7 @@ ir position list-cash-overrides --portfolio-code <组合代码> [--platform-code
 
 #### `ir position delete-cash`
 
-删除现金手动覆盖记录（issue #88）。删除后该日该平台回退到自然计算值；若覆盖已被快照纳入（响应 `requires_snapshot_regen: true`），需重算快照才生效。无对应记录返回 `MANUAL_OVERRIDE_NOT_FOUND`。
+撤销（删除）现金更新记录（issue #88 / #976）：硬删除该行 + 留 `ACTION_DELETE` 审计，不可恢复；该日可用现金回退到更新前值。更新日 ≤ 最新快照日（已写入快照）时拒绝 `SNAPSHOT_DEPENDENCY`（422），须先删除该日及之后的快照。无对应记录返回 `MANUAL_OVERRIDE_NOT_FOUND`。
 
 ```bash
 ir position delete-cash --portfolio-code <组合代码> --platform-code <平台> --update-date YYYY-MM-DD

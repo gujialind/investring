@@ -90,7 +90,7 @@ def _status_of(row: dict) -> dict:
         # settled = 覆盖已烘焙进快照；未烘焙时日终余额与可用现金都还不含它
         return {
             "variant": "neutral" if settled else "warning",
-            "label": "已生效" if settled else "待重算",
+            "label": "已生效" if settled else "待生效",
             "note": note,
         }
     if not settled:
@@ -285,13 +285,16 @@ def _event_rows(db: Session, portfolio_code: str, today: date) -> list:
 
 
 def _revalue_rows(db: Session, portfolio_code: str, today: date) -> list:
-    """手动现金重估 → 重估行（绝对值，不参与求和）。
+    """手动现金更新 → 重估行（绝对值，不参与求和）。
 
-    `settled` = 覆盖已**烘焙进快照**（`value_date <= today` 且 `<= 最新快照日`）：
-    覆盖值只经快照被 `calculate_available_cash` 读到，未烘焙时日终余额与可用现金都
-    不含它，故不得称「已生效」（否则行说已生效、余额列与存量卡都不含它）。仍不进
-    在途——它不是「钱在路上」，混进 in_transit 会把绝对值当增量；未烘焙由 status
-    标「待重算」并保留 note。
+    `settled` = 更新已**写入快照**（`value_date <= today` 且 `<= 最新快照日`）：
+    更新值只经快照被 `calculate_available_cash` 读到，未写入快照时日终余额与可用现金
+    都不含它，故不得称「已生效」。仍不进在途——它不是「钱在路上」，混进 in_transit
+    会把绝对值当增量；未写入快照由 status 标「待生效」并保留 note。
+
+    副标题的「更新前」值（#976）= 该 (平台, 日期) 假设本次更新不存在时的可用现金，
+    由批量入口按 `exclude_override_on_key_date=True` 实时取得（基线严格早于该日），
+    不读任何写入时快照字段；补录 ≤ D 的流水后该值会变化，属预期。
     """
     mmvs = (
         db.query(ManualMarketValue)
@@ -305,25 +308,35 @@ def _revalue_rows(db: Session, portfolio_code: str, today: date) -> list:
     if not mmvs:
         return []
     latest_snapshot = get_latest_snapshot_date(db, portfolio_code)
+    pre_by_key = calculate_available_cash_batch(
+        db,
+        portfolio_code,
+        {(m.platform_code, m.value_date) for m in mmvs},
+        exclude_override_on_key_date=True,
+    )
     rows: list = []
     for m in mmvs:
         baked = latest_snapshot is not None and m.value_date <= latest_snapshot
         settled = m.value_date <= today and baked
-        note = None if baked else "覆盖尚未烘焙进快照，需重算快照后生效"
+        note = None if baked else "该日尚无快照，生成当日快照后生效"
+        pre = pre_by_key.get((m.platform_code, m.value_date))
         rows.append({
             "source_kind": "revalue",
             "flow_type": "revalue",
             "cash_date": m.value_date,
-            "cash_date_label": "覆盖日",
+            "cash_date_label": "更新日",
             "cash_date_sub": None,
             "platform_code": m.platform_code,
             "amount": _dec(m.market_value),
             "is_override": True,
             "settled": settled,
+            "baked": baked,
             "direction": "neutral",
-            "source_main": "手工更新现金市值",
+            "source_main": "手动更新可用现金",
             "source_sub": (
-                f"覆盖前计算值 {m.computed_value}" if m.computed_value is not None else None
+                f"当日可用现金（更新前） {pre}"
+                if pre is not None
+                else "当日可用现金（更新前） —"
             ),
             "origin_kind": "manual_market_value",
             "origin_id": m.id,
@@ -626,7 +639,13 @@ def _enrich_rows(
 
         r["status"] = _status_of(r)
         if flow_type == "revalue":
-            r["action"] = {"label": "撤销", "kind": "revoke"}
+            # #976：未写入快照可撤销（前端据 baked=false 额外渲染「修改」）；
+            # 已写入快照只能看详情——POST/DELETE 都会被 SNAPSHOT_DEPENDENCY 拒绝。
+            r["action"] = (
+                {"label": "撤销", "kind": "revoke"}
+                if not r.get("baked")
+                else {"label": "详情", "kind": "detail"}
+            )
         elif r["trade_status"] == "pending" and flow_type == "transfer":
             r["action"] = {"label": "确认到账", "kind": "confirm"}
         else:
@@ -655,6 +674,7 @@ def _row_payload(row: dict, group_counts: Counter, balances: tuple) -> dict:
         "amount": row["amount"],
         "is_override": row["is_override"],
         "settled": row["settled"],
+        "baked": row.get("baked"),
         "status": row["status"],
         "action": row["action"],
         "origin_ref": {
@@ -703,8 +723,9 @@ def list_cash_flows(
       聚合（不是当页）。组合级流量排除平台间转移（内部搬运，否则一笔被计两次），
       平台级含转移（对该平台是真进出）；两级均排除重估。
     - `platform_breakdown`：默认返回全部平台的构成（不随平台筛选），rows[i] 四值 ==
-      筛该平台时的 overview，total == 组合口径，recon = Σrows − total（= 本期已生效
-      转移腿）；`include_breakdown=False` 时字段存在但为 None，并跳过构成专用查询。
+      筛该平台时的 overview，total == 组合口径，recon = Σrows − total（= 区间内已生效
+      转移腿）；rows 按可用现金降序、同值按平台代码升序排列（#976）。
+      `include_breakdown=False` 时字段存在但为 None，并跳过构成专用查询。
 
     Returns:
         dict（可直接喂 `PaginatedCashFlowResponse`）。
@@ -822,6 +843,9 @@ def list_cash_flows(
                 "inflow": b_inflow,
                 "outflow": b_outflow,
             })
+        # #976：可用现金降序、同值按平台代码升序；桌面表格与移动卡片消费同一顺序，
+        # 前端不再排序。合计行由前端恒置最后。
+        breakdown_rows.sort(key=lambda r: (-r["available"], r["platform_code"]))
         total_inflow, total_outflow = _sum_flows(type_scoped, include_transfer=False)
         breakdown_total = {
             "available": balances[(None, today)],

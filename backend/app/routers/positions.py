@@ -419,12 +419,10 @@ def update_cash_position(
       ⇒ 整数位 11 位；0 合法 = 清空当日现金）。可接受的最大值按分为
       99999999999.99——原值恰好等于列容量时量化到 2 位会进位超界、被第二道闸门拒绝。
       负值、非有限数或超上限拒绝 INVALID_AMOUNT
-    - 写入 manual_market_value 表（绝对替换），不再直接写 portfolio_position
-    - 响应携带真算的 requires_snapshot_regen（issue #645，与撤销侧同一判据：
-      仅写入日 <= 最新快照日、覆盖已烘焙进快照时为 true）；写入日晚于最新
-      快照日时无需重算。注意 false 只表示「不必重算」，不保证覆盖必然生效
-      （该平台当日需已有 CASH 持仓行、且中间快照能逐交易日生成），语义正文见
-      docs/reference/business-constraints.md#rule-cash
+    - 写入 manual_market_value 表（按日期绝对替换），不再直接写 portfolio_position
+    - 快照闸门（#976）：写入日 <= 最新快照日（更新已写入快照）时拒绝
+      SNAPSHOT_DEPENDENCY（422），须先在快照管理删除该日及之后的快照
+    - 响应保留 requires_snapshot_regen 字段（兼容），受上述闸门约束后恒为 false
     - 同日存在已确认现金交易时附 warnings 提示（issue #88，不阻断）
     """
     from app.services.position_service import update_cash_position as update_cash_service
@@ -441,15 +439,42 @@ def update_cash_position(
 
     return {
         "success": True,
-        "message": "现金市值覆盖已写入 manual_market_value",
+        "message": "可用现金更新已写入 manual_market_value",
         "portfolio_code": result["portfolio_code"],
         "platform_code": result["platform_code"],
         "cash_amount": result["cash_amount"],
-        "computed_value": result["computed_value"],
         "update_date": result["update_date"].isoformat(),
         "requires_snapshot_regen": result["requires_snapshot_regen"],
         "warnings": result["warnings"],
     }
+
+
+@router.get("/portfolio/{portfolio_code}/cash-position/reference")
+def get_cash_position_reference(
+    portfolio_code: str,
+    platform_code: str,
+    value_date: date,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_admin),
+):
+    """
+    该日可用现金（更新前）参照值（#976，只读）
+
+    权限：仅admin
+    规则：
+    - 定义 = 截至 value_date、假设该 (组合, 平台, 日期) 的更新不存在时的可用现金；
+      基线取严格早于 value_date 的最新快照日
+    - 非交易日仍返回可用值，不返回 4xx；blocked_reason 优先级
+      non_trading_day > snapshot_covered
+    """
+    from app.services.position_service import calculate_cash_reference
+
+    return calculate_cash_reference(
+        db,
+        portfolio_code=portfolio_code,
+        platform_code=platform_code,
+        value_date=value_date,
+    )
 
 
 @router.get("/portfolio/{portfolio_code}/cash-position")
@@ -487,10 +512,11 @@ def delete_cash_override(
     current_user=Depends(get_current_admin),
 ):
     """
-    删除现金手动覆盖记录（issue #88）
+    删除（撤销）现金更新记录（issue #88 / #976）
 
-    删除后该日该平台回退到自然计算值；若覆盖已 baked in 快照，
-    需重算快照才生效（requires_snapshot_regen）。
+    删除后该日该平台可用现金回退到更新前值；撤销 = 硬删除 + 审计，不可恢复。
+    已写入快照的更新日（update_date <= 最新快照日）拒绝 SNAPSHOT_DEPENDENCY（422），
+    须先在快照管理删除该日及之后的快照。
 
     权限：仅admin
     """
@@ -506,7 +532,7 @@ def delete_cash_override(
 
     return {
         "success": True,
-        "message": f"已删除 {portfolio_code}/{platform_code} 在 {update_date} 的现金覆盖记录",
+        "message": f"已删除 {portfolio_code}/{platform_code} 在 {update_date} 的现金更新记录",
         "portfolio_code": result["portfolio_code"],
         "platform_code": result["platform_code"],
         "update_date": result["value_date"].isoformat(),

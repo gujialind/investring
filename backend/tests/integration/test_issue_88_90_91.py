@@ -100,16 +100,24 @@ class TestManualOverrideListDelete:
         assert result["requires_snapshot_regen"] is False
         assert list_manual_cash_overrides(test_db, "MO_P1") == []
 
-    def test_delete_requires_regen_when_baked_in_snapshot(self, test_db):
-        """覆盖日 <= 最新快照日 → requires_snapshot_regen=True"""
+    def test_delete_rejected_when_baked_in_snapshot(self, test_db):
+        """更新日 <= 最新快照日 → 已烘焙，撤销被拒（SNAPSHOT_DEPENDENCY）"""
         _seed_cash(test_db, "MO_P2", "MO_PL2", 5000)
         create_manual_market_value(
             test_db, "MO_P2", "MO_PL2", "CASH", SNAP, market_value=5000,
         )
-        result = delete_manual_cash_override(
-            test_db, portfolio_code="MO_P2", platform_code="MO_PL2", value_date=SNAP,
-        )
-        assert result["requires_snapshot_regen"] is True
+        with pytest.raises(BusinessError) as exc:
+            delete_manual_cash_override(
+                test_db, portfolio_code="MO_P2", platform_code="MO_PL2",
+                value_date=SNAP,
+            )
+        assert exc.value.code == "SNAPSHOT_DEPENDENCY"
+        assert exc.value.details == {
+            "from_date": SNAP.isoformat(), "snapshot_count": 1,
+        }
+        # 记录原样保留，提示先删该日及之后快照
+        assert "请先在快照管理删除" in exc.value.message
+        assert len(list_manual_cash_overrides(test_db, "MO_P2")) == 1
 
     def test_delete_not_found(self, test_db):
         """无对应覆盖记录 → MANUAL_OVERRIDE_NOT_FOUND"""
@@ -320,15 +328,18 @@ class TestCashOverrideGuards:
         )
         assert result["requires_snapshot_regen"] is False
 
-    def test_update_requires_regen_true_when_on_latest_snapshot(self, test_db):
-        """写入日 == 最新快照日 → 已烘焙，True（与撤销侧同一判据）"""
+    def test_update_rejected_when_on_latest_snapshot(self, test_db):
+        """更新日 <= 最新快照日 → 已烘焙，写入被拒（SNAPSHOT_DEPENDENCY）"""
         _seed_cash(test_db, "CG_P6", "CG_PL6", 5000)
         ensure_trading_day(test_db, SNAP, is_open=True)
-        result = update_cash_position(
-            test_db, portfolio_code="CG_P6", platform_code="CG_PL6",
-            amount=Decimal("100"), update_date=SNAP,
-        )
-        assert result["requires_snapshot_regen"] is True
+        with pytest.raises(BusinessError) as exc:
+            update_cash_position(
+                test_db, portfolio_code="CG_P6", platform_code="CG_PL6",
+                amount=Decimal("100"), update_date=SNAP,
+            )
+        assert exc.value.code == "SNAPSHOT_DEPENDENCY"
+        assert exc.value.details["from_date"] == SNAP.isoformat()
+        assert list_manual_cash_overrides(test_db, "CG_P6") == []
 
     def test_update_requires_regen_false_without_snapshot(self, test_db):
         """无快照 → False（对齐撤销侧 test_list_and_delete_override_service 口径）"""
@@ -387,17 +398,20 @@ class TestCashOverrideGuards:
         assert list_manual_cash_overrides(test_db, "CG_R3") == []
 
     @pytest.mark.parametrize(
-        "update_date,expected_regen",
+        "update_date,expected_status,expected_regen",
         [
-            (pytest.param(T, False, id="after-snapshot")),   # 晚于最新快照日 → 未烘焙
-            (pytest.param(SNAP, True, id="on-snapshot")),    # == 最新快照日 → 已烘焙
+            # 晚于最新快照日 → 未烘焙，正常写入；requires_snapshot_regen 恒 False
+            (pytest.param(T, 200, False, id="after-snapshot")),
+            # == 最新快照日 → 已烘焙，写入口径被拒
+            (pytest.param(SNAP, 422, None, id="on-snapshot")),
         ],
     )
-    def test_rest_post_returns_real_requires_snapshot_regen(
-        self, client, admin_headers, test_db, update_date, expected_regen,
+    def test_rest_post_rejects_snapshot_covered_date(
+        self, client, admin_headers, test_db, update_date, expected_status,
+        expected_regen,
     ):
-        """两支都钉：只钉 False 时「router 再硬编码 False」同样全绿（Q4 盲区）。"""
-        code = f"CG_R2_{'T' if expected_regen else 'F'}"
+        """写入口径按快照覆盖拒绝：D <= 最新快照日 → 422 SNAPSHOT_DEPENDENCY。"""
+        code = f"CG_R2_{'T' if expected_status == 200 else 'S'}"
         _seed_cash(test_db, code, f"{code}_PL", 5000)  # 最新快照日 = SNAP
         ensure_trading_day(test_db, update_date, is_open=True)
         resp = client.post(
@@ -409,10 +423,16 @@ class TestCashOverrideGuards:
             },
             headers=admin_headers,
         )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["requires_snapshot_regen"] is expected_regen
-        assert data["cash_amount"] == 100.0
+        assert resp.status_code == expected_status
+        if expected_status == 200:
+            data = resp.json()
+            assert data["requires_snapshot_regen"] is expected_regen
+            assert data["cash_amount"] == 100.0
+        else:
+            detail = resp.json()["detail"]
+            assert detail["error"] == "SNAPSHOT_DEPENDENCY"
+            assert detail["details"]["from_date"] == update_date.isoformat()
+            assert list_manual_cash_overrides(test_db, code) == []
 
 
 # ============================================================================

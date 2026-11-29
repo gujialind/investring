@@ -13,7 +13,6 @@ class ManualMarketValue(Base):
     product_code = Column(String(20), nullable=False)
     value_date = Column(Date, nullable=False)
     market_value = Column(Numeric(15, 4), nullable=False)
-    computed_value = Column(Numeric(15, 4))  # 隐式计算值（审计用）
     created_by = Column(String(50))
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())

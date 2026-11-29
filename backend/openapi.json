@@ -6066,7 +6066,7 @@
           "持仓管理"
         ],
         "summary": "Update Cash Position",
-        "description": "更新非净值型资产（现金）金额\n\n权限：仅admin\n规则：\n- 必须在交易日进行\n- 必须指定平台代码\n- 金额闸门（issue #644）：0 <= cash_amount <= 99999999999.9999\n  （manual_market_value 列 Numeric(15,4) 容量：15 位总数字减 4 位小数\n  ⇒ 整数位 11 位；0 合法 = 清空当日现金）。可接受的最大值按分为\n  99999999999.99——原值恰好等于列容量时量化到 2 位会进位超界、被第二道闸门拒绝。\n  负值、非有限数或超上限拒绝 INVALID_AMOUNT\n- 写入 manual_market_value 表（绝对替换），不再直接写 portfolio_position\n- 响应携带真算的 requires_snapshot_regen（issue #645，与撤销侧同一判据：\n  仅写入日 <= 最新快照日、覆盖已烘焙进快照时为 true）；写入日晚于最新\n  快照日时无需重算。注意 false 只表示「不必重算」，不保证覆盖必然生效\n  （该平台当日需已有 CASH 持仓行、且中间快照能逐交易日生成），语义正文见\n  docs/reference/business-constraints.md#rule-cash\n- 同日存在已确认现金交易时附 warnings 提示（issue #88，不阻断）",
+        "description": "更新非净值型资产（现金）金额\n\n权限：仅admin\n规则：\n- 必须在交易日进行\n- 必须指定平台代码\n- 金额闸门（issue #644）：0 <= cash_amount <= 99999999999.9999\n  （manual_market_value 列 Numeric(15,4) 容量：15 位总数字减 4 位小数\n  ⇒ 整数位 11 位；0 合法 = 清空当日现金）。可接受的最大值按分为\n  99999999999.99——原值恰好等于列容量时量化到 2 位会进位超界、被第二道闸门拒绝。\n  负值、非有限数或超上限拒绝 INVALID_AMOUNT\n- 写入 manual_market_value 表（按日期绝对替换），不再直接写 portfolio_position\n- 快照闸门（#976）：写入日 <= 最新快照日（更新已写入快照）时拒绝\n  SNAPSHOT_DEPENDENCY（422），须先在快照管理删除该日及之后的快照\n- 响应保留 requires_snapshot_regen 字段（兼容），受上述闸门约束后恒为 false\n- 同日存在已确认现金交易时附 warnings 提示（issue #88，不阻断）",
         "operationId": "update_cash_position_api_positions_portfolio__portfolio_code__cash_position_post",
         "security": [
           {
@@ -6214,7 +6214,7 @@
           "持仓管理"
         ],
         "summary": "Delete Cash Override",
-        "description": "删除现金手动覆盖记录（issue #88）\n\n删除后该日该平台回退到自然计算值；若覆盖已 baked in 快照，\n需重算快照才生效（requires_snapshot_regen）。\n\n权限：仅admin",
+        "description": "删除（撤销）现金更新记录（issue #88 / #976）\n\n删除后该日该平台可用现金回退到更新前值；撤销 = 硬删除 + 审计，不可恢复。\n已写入快照的更新日（update_date <= 最新快照日）拒绝 SNAPSHOT_DEPENDENCY（422），\n须先在快照管理删除该日及之后的快照。\n\n权限：仅admin",
         "operationId": "delete_cash_override_api_positions_portfolio__portfolio_code__cash_position_delete",
         "security": [
           {
@@ -6248,6 +6248,71 @@
               "type": "string",
               "format": "date",
               "title": "Update Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/positions/portfolio/{portfolio_code}/cash-position/reference": {
+      "get": {
+        "tags": [
+          "持仓管理"
+        ],
+        "summary": "Get Cash Position Reference",
+        "description": "该日可用现金（更新前）参照值（#976，只读）\n\n权限：仅admin\n规则：\n- 定义 = 截至 value_date、假设该 (组合, 平台, 日期) 的更新不存在时的可用现金；\n  基线取严格早于 value_date 的最新快照日\n- 非交易日仍返回可用值，不返回 4xx；blocked_reason 优先级\n  non_trading_day > snapshot_covered",
+        "operationId": "get_cash_position_reference_api_positions_portfolio__portfolio_code__cash_position_reference_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Code"
+            }
+          },
+          {
+            "name": "platform_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Platform Code"
+            }
+          },
+          {
+            "name": "value_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Value Date"
             }
           }
         ],
@@ -6351,6 +6416,7 @@
           "系统日志"
         ],
         "summary": "Get Audit Logs",
+        "description": "审计日志（#976 起支持按资源过滤，供更新记录详情取单条记录历史）。\n\nresource_type / resource_id 均可选、可单独使用；不传时行为与现状一致（全量倒序）。",
         "operationId": "get_audit_logs_api_system_logs_audit_get",
         "security": [
           {
@@ -6390,6 +6456,38 @@
               ],
               "default": 20,
               "title": "Page Size"
+            }
+          },
+          {
+            "name": "resource_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Id"
             }
           }
         ],
@@ -10057,7 +10155,7 @@
           "outflow"
         ],
         "title": "CashFlowRecon",
-        "description": "行和 − 合计 的差（= 本期已生效的平台间转移腿净额），供弹窗注记命名差异。"
+        "description": "行和 − 合计 的差（= 区间内已生效的平台间转移腿净额），供弹窗注记命名差异。"
       },
       "CashFlowRow": {
         "properties": {
@@ -10135,6 +10233,17 @@
           "settled": {
             "type": "boolean",
             "title": "Settled"
+          },
+          "baked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baked"
           },
           "status": {
             "$ref": "#/components/schemas/CashFlowStatus"
