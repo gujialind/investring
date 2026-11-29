@@ -119,7 +119,7 @@ test.describe("平台详情页", () => {
     await expect(page.getByTestId("overview-market-value")).toHaveCSS("text-align", "left");
     // 4 项指标标签
     await expect(overview).toContainText("持有收益");
-    await expect(overview).toContainText("现金余额");
+    await expect(overview).toContainText("最新快照现金");
     await expect(overview).toContainText("持仓产品数");
     await expect(overview).toContainText("占组合比");
   });
@@ -825,8 +825,34 @@ test.describe("更新可用现金 Dialog", () => {
     await expect(page.getByLabel("平台", { exact: true })).toContainText("华宝证券 (HBZQ)");
   });
 
-  test("表单校验、写入日请求体锚定、成功反馈与同日修改（保存修改）", async ({ page }) => {
-    await page.goto(CASH_PRODUCT_PATH);
+  test("表单校验、写入日请求体锚定、成功反馈与同日修改（保存修改）", async ({ page }, testInfo) => {
+    // #976：默认日期取客户端今天，可能是非交易日（周末 / CI 为 UTC 时区）；这里改用
+    // 自建隔离组合并显式选「最近交易日」，让可写日期与运行日无关。隔离组合同时避免
+    // chromium/mobile 两 project 共享 DB 时同日更新记录互相干扰（第二个 project 会
+    // 进入「保存修改」态，断言口径就变了）。
+    test.setTimeout(60_000);
+    const code = `C976D_${testInfo.project.name}_${testInfo.retry}`;
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const headers = await authHeaders(page);
+    const post = async <T = unknown>(path: string, data?: unknown): Promise<T> => {
+      const resp = await page.request.post(path, { headers, data });
+      await expect(resp, `${path} ${resp.status()} ${await resp.text()}`).toBeOK();
+      return resp.json() as Promise<T>;
+    };
+
+    const upto = await tradingDaysUptoToday(page);
+    expect(upto.length, "交易日历里取不到 4 个 ≤ 今天的交易日").toBeGreaterThanOrEqual(4);
+    const d1 = upto.slice(-4)[0];
+    const d4 = upto.at(-1)!;
+
+    await post("/api/portfolios", { code, name: `#976 更新可用现金 ${code}` });
+    const sub = await post<{ id: number }>("/api/subscriptions", {
+      portfolio_code: code, investor_code: "ADMIN", platform_code: "HBZQ",
+      sub_type: "subscribe", amount: 100000, apply_date: d1,
+    });
+    await post(`/api/subscriptions/${sub.id}/confirm`);
+
+    await page.goto(`/portfolio/${code}/platforms/HBZQ/products/CASH?market=`);
     await page
       .getByTestId("platform-product-action-row")
       .getByRole("button", { name: "更新可用现金" })
@@ -836,17 +862,16 @@ test.describe("更新可用现金 Dialog", () => {
     const dlg = dialogByTitle(page, "更新可用现金");
     await expect(dlg).toBeVisible();
 
-    // S-2：空金额提交——HTML5 required 阻止表单提交，Dialog 不关闭且无成功反馈。
-    // 预填平台无法经 UI 清空（SearchablePlatformSelect 无 clear 按钮），故只覆盖金额校验。
-    const amountInput = page.getByLabel("实际余额（元）");
-    await amountInput.fill("");
-    await dlg.getByRole("button", { name: "提交" }).click();
-    await expect(dlg).toBeVisible();
-    await expect(page.getByTestId("toast-card").getByText("可用现金已更新")).not.toBeVisible();
+    // T-1：每次跑都显式选日。该组合无快照覆盖 → d4 可写（非交易日/已写入快照都会拦截）
+    await pickCalendarDay(page, dialogDateTrigger(dlg), d4);
 
-    // T-1（#640 第三轮收口）：写入日锚定最近交易日，且**每次跑都显式选日**。
-    const target = (await tradingDaysUptoToday(page)).at(-1)!;
-    await pickCalendarDay(page, dialogDateTrigger(dlg), target);
+    // S-2：空金额——#976 起金额非法主按钮即 disable，点不动、无成功反馈。
+    // 预填平台无法经 UI 清空（SearchablePlatformSelect 无 clear 按钮），故只覆盖金额校验。
+    const amountInput = dlg.getByLabel("实际余额（元）");
+    await expect(amountInput).toBeEnabled();
+    await amountInput.fill("");
+    await expect(dlg.getByRole("button", { name: "提交" })).toBeDisabled();
+    await expect(page.getByTestId("toast-card")).not.toBeVisible();
 
     // T-2：R-1 回归锚在请求体——POST 的 update_date 必须等于预期写入日。
     const postReq = page.waitForRequest(
@@ -855,7 +880,7 @@ test.describe("更新可用现金 Dialog", () => {
     await amountInput.fill("40000");
     await dlg.getByRole("button", { name: "提交" }).click();
     const postBody = JSON.parse((await postReq).postData() ?? "{}") as { update_date?: string };
-    expect(postBody.update_date).toBe(target);
+    expect(postBody.update_date).toBe(d4);
 
     // B-5 回归：写入成功必须出现可见反馈（无条件出的成功 toast，
     // 不绑在 warnings/regen 条件分支上——该分支的界面出口由 #660 用例单独钉）。

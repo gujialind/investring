@@ -1012,7 +1012,9 @@ test.describe('更新记录行操作与详情（#976）', () => {
     await bakedRow.getByTestId('row-action').click();
     const detail = dialogByTitle(page, /更新记录详情/);
     await detail.waitFor();
-    await expect(detail.getByTestId('cash-detail-dialog')).toBeVisible();
+    // testid 就落在 DialogContent 自身，detail 是其同一节点而非祖先容器，
+    // 故不能用 detail.getByTestId 锚定（descendant 搜索匹配不到自身）
+    await expect(detail).toHaveAttribute('data-testid', 'cash-detail-dialog');
     await expect(detail).toContainText('已生效');
     await expect(detail).toContainText(`已写入 ${d} 快照`);
     // 生效值 / 对照值 / 差额 / 提交时参照值（审计 reference_cash）
