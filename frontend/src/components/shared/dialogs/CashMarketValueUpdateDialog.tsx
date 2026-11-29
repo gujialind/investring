@@ -100,6 +100,14 @@ export default function CashMarketValueUpdateDialog({
 
   // 未选日期按客户端今天参与查询与写入（R-1 同一时钟）
   const effectiveDate = toDateOnly(selectedDate ?? new Date());
+
+  // 切换目标（平台/日期）才清场：重选同一平台/重新点选同一天也会触发 onChange/onSelect，
+  // 无差别清空会抹掉用户正在输入或已预填修改的金额（OCR 二轮 S1）。
+  const resetForTargetChange = () => {
+    setSubmitResult(null);
+    setPrefillKey(null);
+    setCashAmount("");
+  };
   const overrideParams = selectedPlatform
     ? { platform_code: selectedPlatform, start_date: effectiveDate, end_date: effectiveDate }
     : undefined;
@@ -315,10 +323,9 @@ export default function CashMarketValueUpdateDialog({
               platforms={platforms}
               value={selectedPlatform}
               onChange={(v) => {
+                if (v === selectedPlatform) return;
                 setSelectedPlatform(v);
-                setSubmitResult(null);
-                setPrefillKey(null);
-                setCashAmount("");
+                resetForTargetChange();
               }}
               placeholder="请选择平台"
               id="cash-platform"
@@ -332,10 +339,10 @@ export default function CashMarketValueUpdateDialog({
               id="cash-update-date"
               date={selectedDate}
               onSelect={(d) => {
+                // 目标生效日不变（重选同一天/把默认今天点成显式值/清除回到默认今天）
+                // 只同步回显，不清空用户正在输入的金额
                 setSelectedDate(d);
-                setSubmitResult(null);
-                setPrefillKey(null);
-                setCashAmount("");
+                if (toDateOnly(d ?? new Date()) !== effectiveDate) resetForTargetChange();
               }}
               placeholder="选择日期（默认今天）"
               showTradingDays

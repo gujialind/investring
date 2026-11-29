@@ -882,6 +882,10 @@ test.describe("更新可用现金 Dialog", () => {
       (r) => r.method() === "POST" && r.url().includes("cash-position"),
     );
     await amountInput.fill("40000");
+    // OCR 二轮 S1 回归：重选同一平台也会触发 onChange，但不得清空已输入金额
+    await page.getByTestId("platform-trigger").click();
+    await page.getByTestId("platform-option").filter({ hasText: "HBZQ" }).click();
+    await expect(amountInput).toHaveValue("40000");
     await dlg.getByRole("button", { name: "提交" }).click();
     const postBody = JSON.parse((await postReq).postData() ?? "{}") as { update_date?: string };
     expect(postBody.update_date).toBe(d4);
