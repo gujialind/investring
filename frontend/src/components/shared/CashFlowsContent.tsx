@@ -354,6 +354,9 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
       );
     }
     if (row.action.kind === "revoke") {
+      // #976：更新记录相关入口均依赖 admin 端点（列表 / reference / 审计），
+      // 非 admin 只读浏览时不给写入口与详情，避免点开即 403
+      if (!isAdmin) return null;
       // #976：未写入快照的更新记录 = 原记录上「修改」（同键 upsert，一天一条）+ 撤销（删除）
       return (
         <div className="flex items-center justify-end gap-1">
@@ -379,6 +382,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         </div>
       );
     }
+    if (row.is_override && !isAdmin) return null;
     return (
       <RowActionButton
         icon={Info}
@@ -595,20 +599,22 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         {isMobile ? <List className="mr-2 h-4 w-4" /> : null}
         转移记录
       </Button>
-      <Button
-        variant="outline"
-        size={isMobile ? "sm" : "default"}
-        data-testid="btn-market-value"
-        className={cn(isMobile && "flex-1")}
-        onClick={() => {
-          setMarketValuePlatform(undefined);
-          setMarketValueDate(undefined);
-          setMarketValueOpen(true);
-        }}
-      >
-        {isMobile ? <Pencil className="mr-2 h-4 w-4" /> : null}
-        更新可用现金
-      </Button>
+      {isAdmin && (
+        <Button
+          variant="outline"
+          size={isMobile ? "sm" : "default"}
+          data-testid="btn-market-value"
+          className={cn(isMobile && "flex-1")}
+          onClick={() => {
+            setMarketValuePlatform(undefined);
+            setMarketValueDate(undefined);
+            setMarketValueOpen(true);
+          }}
+        >
+          {isMobile ? <Pencil className="mr-2 h-4 w-4" /> : null}
+          更新可用现金
+        </Button>
+      )}
     </>
   );
 

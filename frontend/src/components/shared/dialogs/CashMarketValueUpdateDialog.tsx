@@ -318,6 +318,7 @@ export default function CashMarketValueUpdateDialog({
                 setSelectedPlatform(v);
                 setSubmitResult(null);
                 setPrefillKey(null);
+                setCashAmount("");
               }}
               placeholder="请选择平台"
               id="cash-platform"
@@ -334,6 +335,7 @@ export default function CashMarketValueUpdateDialog({
                 setSelectedDate(d);
                 setSubmitResult(null);
                 setPrefillKey(null);
+                setCashAmount("");
               }}
               placeholder="选择日期（默认今天）"
               showTradingDays
