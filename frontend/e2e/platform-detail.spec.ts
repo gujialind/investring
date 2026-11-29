@@ -46,7 +46,7 @@ const CASH_PRODUCT_PATH = `/portfolio/${E2E_ACTIVE}/platforms/HBZQ/products/CASH
 
 /**
  * 拉交易日历中 ≤ 今天的全部日历行（升序，#468 口径：交易日经 /api/trading-calendar
- * 取，不写死、不假设周末）。Blocker 1 回归、现金市值写入日锚定与非交易日拒绝共用。
+ * 取，不写死、不假设周末）。Blocker 1 回归、更新可用现金写入日锚定与非交易日拦截共用。
  * 日期口径用 **本地** `toISODate`（与组件侧 `toDateOnly()` 同一时钟，#640 U-2）。
  */
 async function calendarRowsUptoToday(
@@ -806,129 +806,106 @@ test.describe("Blocker 1 回归：pending 场外价格渲染", () => {
   });
 });
 
-// #595 §4.5：现金市值更新 Dialog 验收
-test.describe("现金市值更新 Dialog", () => {
-  test("平台-产品详情页（现金）：操作行含市值更新按钮，点击打开 Dialog", async ({ page }) => {
+// #595 §4.5 / #976：更新可用现金 Dialog 验收
+test.describe("更新可用现金 Dialog", () => {
+  test("平台-产品详情页（现金）：操作行含更新可用现金按钮，点击打开 Dialog", async ({ page }) => {
     await page.goto(CASH_PRODUCT_PATH);
     const actionRow = page.getByTestId("platform-product-action-row");
     await expect(actionRow).toBeVisible();
     await expect(actionRow.getByRole("button", { name: "转入" })).toBeVisible();
     await expect(actionRow.getByRole("button", { name: "转出" })).toBeVisible();
-    await expect(actionRow.getByRole("button", { name: "市值更新" })).toBeVisible();
+    await expect(actionRow.getByRole("button", { name: "更新可用现金" })).toBeVisible();
 
     // 点击打开 Dialog
-    await actionRow.getByRole("button", { name: "市值更新" }).click();
+    await actionRow.getByRole("button", { name: "更新可用现金" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "更新现金市值" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "更新可用现金" })).toBeVisible();
     // 平台应预填 HBZQ（Dialog 的 Label htmlFor="cash-platform"，走 a11y 锚点而非元素类型 + id）
     // exact: true —— #904 P0b 面包屑 aria「返回平台详情」含「平台」子串，松匹配会双命中
     await expect(page.getByLabel("平台", { exact: true })).toContainText("华宝证券 (HBZQ)");
   });
 
-  test("表单校验、成功反馈、写入日请求体锚定与撤销两段式", async ({ page }) => {
+  test("表单校验、写入日请求体锚定、成功反馈与同日修改（保存修改）", async ({ page }) => {
     await page.goto(CASH_PRODUCT_PATH);
-    await page.getByTestId("platform-product-action-row").getByRole("button", { name: "市值更新" }).click();
+    await page
+      .getByTestId("platform-product-action-row")
+      .getByRole("button", { name: "更新可用现金" })
+      .click();
     // 作用域单点取 dialogByTitle：日历弹层也带 role=dialog，page.getByRole("dialog")
     // 在弹层打开期间命中 2 个（#640 U-4 的坑），后续所有 Dialog 内定位一律走 dlg
-    const dlg = dialogByTitle(page, "更新现金市值");
+    const dlg = dialogByTitle(page, "更新可用现金");
     await expect(dlg).toBeVisible();
 
     // S-2：空金额提交——HTML5 required 阻止表单提交，Dialog 不关闭且无成功反馈。
     // 预填平台无法经 UI 清空（SearchablePlatformSelect 无 clear 按钮），故只覆盖金额校验。
-    const amountInput = page.getByLabel("当前金额（元）");
+    const amountInput = page.getByLabel("实际余额（元）");
     await amountInput.fill("");
-    await page.getByRole("button", { name: "确认更新" }).click();
+    await dlg.getByRole("button", { name: "提交" }).click();
     await expect(dlg).toBeVisible();
-    await expect(page.getByTestId("toast-card").getByText("现金市值已更新")).not.toBeVisible();
+    await expect(page.getByTestId("toast-card").getByText("可用现金已更新")).not.toBeVisible();
 
     // T-1（#640 第三轮收口）：写入日锚定最近交易日，且**每次跑都显式选日**。
-    // 上一轮的 `if (target !== today)` 让选日分支在工作日根本不执行（只有周末才第一次
-    // 跑），而该分支当时恒为 0 命中——等于「周末必红」的缺陷从未被执行过。
     const target = (await tradingDaysUptoToday(page)).at(-1)!;
     await pickCalendarDay(page, dialogDateTrigger(dlg), target);
 
-    // T-2：R-1 回归锚在请求体——POST 的 update_date 必须非空且等于预期写入日。
-    // 仅断言面板覆盖块（下一条）在同时钟环境锁不住时钟错开，请求体才是真网
+    // T-2：R-1 回归锚在请求体——POST 的 update_date 必须等于预期写入日。
     const postReq = page.waitForRequest(
       (r) => r.method() === "POST" && r.url().includes("cash-position"),
     );
-    // B-5 回归：写入成功必须出现可见反馈（原实现 requires_snapshot_regen 死分支导致无出口）。
-    // R-3：锚点取无条件出的成功 toast，而非绑在条件性 requires_snapshot_regen 上的 Alert 分支
-    // （条件分支的界面出口由下面 #645 那两条单独钉，两者不互替）
     await amountInput.fill("40000");
-    await page.getByRole("button", { name: "确认更新" }).click();
+    await dlg.getByRole("button", { name: "提交" }).click();
     const postBody = JSON.parse((await postReq).postData() ?? "{}") as { update_date?: string };
     expect(postBody.update_date).toBe(target);
 
-    // B-2/B-5 网：写完面板必须当场见覆盖记录块
+    // B-5 回归：写入成功必须出现可见反馈（无条件出的成功 toast，
+    // 不绑在 warnings/regen 条件分支上——该分支的界面出口由 #660 用例单独钉）。
     await expect(
-      page.getByTestId("toast-card").getByText("现金市值已更新")
+      page.getByTestId("toast-card").getByText("可用现金已更新")
     ).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText("当日已有覆盖记录")).toBeVisible({ timeout: 10_000 });
-
-    // #645 写入侧真算的界面出口。**实测本形态走 warnings 分支，不是「✓ 更新成功」短文案**：
-    // 种子 E2E_ACTIVE 在写入日有 1 笔已确认现金交易，而短分支条件是
-    // `!regen && warnings 为空`（CashMarketValueUpdateDialog 的 submitResult 块），
-    // 日期一支成立不代表整条件成立。
-    // 承重的判别网是「不含需重新生成快照」：regen 若退化成 #645 前的恒真、或后端把
-    // true 写死，长文案 Alert（"覆盖已写入，需重新生成快照才能…"）会渲染并判红。
-    // 两支的完整真/假组合由后端 REST 参数化用例钉（test_issue_88_90_91 的
-    // test_rest_post_returns_real_requires_snapshot_regen）。
-    await expect(dlg.getByText(/覆盖层将压制其效果/)).toBeVisible();
+    // #976：同日已有记录 → 主按钮切「保存修改」（同键原地更新，不新增记录）
+    await expect(dlg.getByRole("button", { name: "保存修改" })).toBeVisible({ timeout: 10_000 });
     await expect(dlg).not.toContainText("需重新生成快照");
 
-    // T-3：撤销覆盖两段式（B-8）——取消不发 DELETE，确认才删；目标记录就在屏上
-    let deleteCount = 0;
-    page.on("request", (r) => {
-      if (r.method() === "DELETE") deleteCount += 1;
-    });
-    const undoBtn = page.getByRole("button", { name: "撤销覆盖" });
-    const confirmDialog = page.getByRole("alertdialog");
-    await undoBtn.click();
-    await expect(confirmDialog.getByText("撤销现金覆盖")).toBeVisible();
-    await confirmDialog.getByRole("button", { name: "取消" }).click();
-    expect(deleteCount).toBe(0);
-    await expect(page.getByText("当日已有覆盖记录")).toBeVisible(); // 记录未删
-    await undoBtn.click();
-    await confirmDialog.getByRole("button", { name: "确认撤销" }).click();
-    // U-3：message 两支都要钉住——只断言标题时，后端字段读错键（requires_snapshot_regen
-    // 拼错）会无声退化成另一条文案。本形态下 target > 最新快照日 →
-    // requires_snapshot_regen=False（position_service::delete_manual_cash_override 经共用
-    // 判据 ::_cash_override_requires_regen 真算，不写行号——该函数体量会变），故应为短文案且不含
-    // 「需重新生成快照」；短文案是长文案的前缀，所以「不含」那条才是判别支的承重断言。
-    // ⚠️ 定位一律 testid + hasText（DOM 口径），**不用 toastByTitle**：Radix modal Dialog
-    // 打开期间把其余子树 aria-hidden，基于 role 的定位器看不见挂在 app root 的 toast
-    const undoToast = page.getByTestId("toast-card").filter({ hasText: "已撤销" });
-    await expect(undoToast).toBeVisible({ timeout: 10_000 });
-    await expect(undoToast).toContainText("覆盖记录已删除，回退到自然计算值");
-    await expect(undoToast).not.toContainText("需重新生成快照");
-    await expect(page.getByText("当日已有覆盖记录")).not.toBeVisible();
+    // 修改路径：同一 (平台, 日期) 再次提交仍走 POST（后端 upsert），刷新成功反馈
+    const modifyReq = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().includes("cash-position"),
+    );
+    await amountInput.fill("41000");
+    await dlg.getByRole("button", { name: "保存修改" }).click();
+    await (await modifyReq).response();
+    await expect(
+      page.getByTestId("toast-card").getByText("修改已保存")
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(dlg).not.toContainText("需重新生成快照");
   });
 
-  // 待确认 2（#640 第三轮显式处置：做）：Dialog 内提示「只能选择交易日，非交易日将被拒绝」
-  // 是对用户作出的承诺，此前两侧均无断言锁定它——后端 position_service::update_cash_position
-  // 抛 NON_TRADING_DAY（符号锚点，不写行号：该函数体量会变）对 cash-position 这条路径没有任何测试，前端也只有文案。
-  // 拒绝由后端作出（不落库、无残留），故本用例可在共享 E2E_ACTIVE 上跑。
-  test("非交易日提交被可见拒绝：透出后端文案、表单不关、无成功反馈", async ({ page }) => {
+  // #976：非交易日从「提交后由后端拒绝」前移为「选定即拦截」——弹窗内 destructive 提示、
+  // 金额与提交均不可用，且不发任何写请求（参照值端点透出 blocked_reason=non_trading_day）。
+  test("非交易日选定即拦截：提示可见、金额与提交禁用、零写请求", async ({ page }) => {
     await page.goto(CASH_PRODUCT_PATH);
-    await page.getByTestId("platform-product-action-row").getByRole("button", { name: "市值更新" }).click();
-    const dlg = dialogByTitle(page, "更新现金市值");
+    await page
+      .getByTestId("platform-product-action-row")
+      .getByRole("button", { name: "更新可用现金" })
+      .click();
+    const dlg = dialogByTitle(page, "更新可用现金");
     await expect(dlg).toBeVisible();
 
-    // 本 Dialog 的 DatePicker 未传 dayDisabled（date-picker.tsx:95 硬禁用仅在给了谓词时
-    // 启用），故非交易日确实可点选——这条拒绝路径在 UI 上真实可达，不是死分支
-    await pickCalendarDay(page, dialogDateTrigger(dlg), await lastNonTradingDayUptoToday(page));
-    await page.getByLabel("当前金额（元）").fill("40000");
-    await page.getByRole("button", { name: "确认更新" }).click();
+    let postCount = 0;
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().includes("cash-position")) postCount += 1;
+    });
 
-    // 定位口径同上方撤销 toast 的注释（Dialog 开着时 role 定位器看不到它）
-    const failToast = page.getByTestId("toast-card").filter({ hasText: "更新失败" });
-    await expect(failToast).toBeVisible({ timeout: 10_000 });
-    // 断的是后端 detail.message 经 request()→ApiException→getErrorMessage 原样透出
-    // ——出现「非交易日」即证明走了一趟服务端并被拒，而不是前端自己拦下
-    await expect(failToast).toContainText("非交易日");
-    await expect(dlg).toBeVisible(); // 拒绝不得连带关掉用户刚填完的表单
-    await expect(page.getByTestId("toast-card").getByText("现金市值已更新")).not.toBeVisible();
+    await pickCalendarDay(page, dialogDateTrigger(dlg), await lastNonTradingDayUptoToday(page));
+    await expect(dlg.getByTestId("cash-nontrading-blocked")).toBeVisible({ timeout: 10_000 });
+    await expect(dlg.getByTestId("cash-nontrading-blocked")).toContainText("非交易日");
+
+    const amountInput = dlg.getByLabel("实际余额（元）");
+    await expect(amountInput).toBeDisabled();
+    // 阻断态底部只剩「前往快照管理」出口，没有提交按钮可点
+    await expect(dlg.getByRole("button", { name: "提交" })).toHaveCount(0);
+    await expect(dlg.getByRole("button", { name: "保存修改" })).toHaveCount(0);
+    expect(postCount).toBe(0);
+    await expect(page.getByTestId("toast-card").getByText("可用现金已更新")).not.toBeVisible();
   });
 
   test("转入/转出打开现金转移 Dialog 且按方向预填本平台", async ({ page }) => {
@@ -952,17 +929,13 @@ test.describe("现金市值更新 Dialog", () => {
     await expect(triggers.nth(1)).toContainText("华宝证券 (HBZQ)");
   });
 
-  test("两支提交反馈的正向可见性：长文案 + 跳转按钮 与 ✓ 更新成功（#660）", async ({ page }, testInfo) => {
-    // 为什么必须自建组合：共享 E2E_ACTIVE 上两支的正向分支都不可达——它在写入日有 1 笔
-    // 已确认现金交易（warnings 恒非空 ⇒ 落 warnings 支，短文案永不渲染），而固定快照形态
-    // 使 regen 恒 false（长文案支永不渲染）。禁止对 E2E_ACTIVE 跑 recalculate/catch-up/
-    // generate-next 来凑形态（frontend/e2e/AGENTS.md §1 红线：固定快照与可编辑窗口是种子契约）。
-    // 选日依据：申购确认同样产生 confirmed CASH 腿，日期 = apply_date 的 T+1
-    // （backend/app/services/subscription_service.py 的 get_next_trading_day），所以
-    // 「不造交易」并不能让 warnings 为空，必须把写入日错开到确认日之后：
+  test("已写入快照的日期拦截；之后日期提交成功并显示 ✓ 可用现金已更新（#660/#976）", async ({ page }, testInfo) => {
+    // #976 把原「regen 长文案 / ✓ 短文案」两支收敛为「快照已覆盖的日期不可写、之后日期可写」：
+    // D ≤ 最新快照日时后端 422 SNAPSHOT_DEPENDENCY，前端按参照值 blocked_reason 直接拦截，
+    // 不发写请求，也不出现任何「需重新生成快照」字样。
+    // 选日依据：申购确认产生 confirmed CASH 腿（日期 = apply_date 的 T+1），
     //   d1 申购 → d2 确认（CASH 腿落 d2）→ 快照 d2、d3 ⇒ 最新快照日 = d3
-    //   支 A 写 d3（≤ 最新快照日 ⇒ regen=true，长文案支）
-    //   支 B 写 d4（> 最新快照日 且 当日无 CASH 腿 ⇒ regen=false + warnings 空，短文案支）
+    //   d3（≤ 最新快照日）→ 拦截态；d4（> 最新快照日 且当日无 CASH 腿）→ warnings 空、✓ 支
     // mobile/webkit 比 chromium 慢 3~4 倍（trade-in-transit.spec.ts 的 CI 实测与同款放宽）
     test.setTimeout(60_000);
     const code = `C660_${testInfo.project.name}_${testInfo.retry}`;
@@ -977,10 +950,9 @@ test.describe("现金市值更新 Dialog", () => {
     const upto = await tradingDaysUptoToday(page);
     expect(upto.length, "交易日历里取不到 4 个 ≤ 今天的交易日").toBeGreaterThanOrEqual(4);
     const [d1, d2, d3, d4] = upto.slice(-4);
-    // 数据前提先钉住：错把 d2 当写入日会落进 warnings 支，用例该红在前提而不是文案上
     expect(d1 < d2 && d2 < d3 && d3 < d4).toBe(true);
 
-    await post("/api/portfolios", { code, name: `#660 现金覆盖 ${code}` });
+    await post("/api/portfolios", { code, name: `#660 更新可用现金 ${code}` });
     const sub = await post<{ id: number }>("/api/subscriptions", {
       portfolio_code: code, investor_code: "ADMIN", platform_code: "HBZQ",
       sub_type: "subscribe", amount: 100000, apply_date: d1,
@@ -991,36 +963,45 @@ test.describe("现金市值更新 Dialog", () => {
 
     await page.goto(`/portfolio/${code}/platforms/HBZQ/products/CASH?market=`);
     await page.getByTestId("platform-product-action-row")
-      .getByRole("button", { name: "市值更新" }).click();
-    const dlg = dialogByTitle(page, "更新现金市值");
+      .getByRole("button", { name: "更新可用现金" }).click();
+    const dlg = dialogByTitle(page, "更新可用现金");
     await expect(dlg).toBeVisible();
-    const amount = dlg.getByLabel("当前金额（元）");
+    const amount = dlg.getByLabel("实际余额（元）");
 
-    // ---- 支 A：写入日 == 最新快照日 → 长文案 + 「前往快照管理」跳转 ----
+    let postCount = 0;
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().includes("cash-position")) postCount += 1;
+    });
+
+    // ---- 快照覆盖日期：拦截态，零写请求 ----
     await pickCalendarDay(page, dialogDateTrigger(dlg), d3);
-    await amount.fill("30000");
-    await dlg.getByRole("button", { name: "确认更新" }).click();
+    await expect(dlg.getByTestId("cash-snapshot-blocked")).toBeVisible({ timeout: 10_000 });
+    await expect(dlg.getByTestId("cash-snapshot-blocked")).toContainText("该日更新已写入快照");
+    await expect(dlg.getByTestId("cash-snapshot-blocked")).toContainText(d3);
     await expect(
-      dlg.getByText("覆盖已写入，需重新生成快照才能在持仓中生效。")
-    ).toBeVisible({ timeout: 10_000 });
-    // 判别性负向：分支条件写反时两支会同时出现或互换，只断正向的那条抓不住
-    await expect(dlg).not.toContainText("✓ 更新成功");
-    // modal 内的链接可以按 role 定位：Radix 的 aria-hidden 只加在 DialogContent **之外**
-    // 的子树（与文件末尾 toast 那条注释的口径相反面）
-    await expect(dlg.getByRole("link", { name: "前往快照管理" })).toBeVisible();
-
-    // ---- 支 B：写入日 > 最新快照日且当日无 confirmed CASH 腿 → 短文案 ----
-    // 不关开 Dialog：onSelect 已把上一支的 submitResult 清掉（省一次浮层开合，#524 面）；
-    // 但 onSuccess 会清空金额，必须重填
-    await pickCalendarDay(page, dialogDateTrigger(dlg), d4);
-    await amount.fill("30000");
-    await dlg.getByRole("button", { name: "确认更新" }).click();
-    // 带「✓ 」、且 scope 到 dlg：简化成「更新成功」会同时命中挂在 app root 的 toast
-    //（getByText 是 DOM 口径，不受 aria-hidden 保护），Dialog 内没渲染也算绿
-    await expect(dlg.getByText("✓ 更新成功")).toBeVisible({ timeout: 10_000 });
+      dlg.getByTestId("cash-snapshot-blocked").getByRole("link", { name: "前往快照管理" })
+    ).toBeVisible();
+    await expect(amount).toBeDisabled();
+    expect(postCount).toBe(0);
     await expect(dlg).not.toContainText("需重新生成快照");
-    // 不再断成功 toast：它是无条件出口，已由上面「表单校验、成功反馈…」那条钉住
-    //（R-3 口径），且本用例提交过两次，同文案 toast 会有两条同时存活。
+
+    // ---- 之后日期：拦截解除，提交成功 → ✓ 可用现金已更新（warnings 空分支） ----
+    await pickCalendarDay(page, dialogDateTrigger(dlg), d4);
+    await expect(dlg.getByTestId("cash-snapshot-blocked")).toHaveCount(0);
+    await amount.fill("30000");
+    const submitReq = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().includes("cash-position"),
+    );
+    await dlg.getByRole("button", { name: "提交" }).click();
+    const submitBody = JSON.parse((await submitReq).postData() ?? "{}") as { update_date?: string };
+    expect(submitBody.update_date).toBe(d4);
+    await expect(dlg.getByTestId("cash-submit-ok")).toContainText("可用现金已更新", {
+      timeout: 10_000,
+    });
+    await expect(
+      page.getByTestId("toast-card").getByText("可用现金已更新")
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(dlg).not.toContainText("需重新生成快照");
   });
 
   test("跨月连续选日翻页方向按控件当前值而非 today（#818 回归）", async ({ page }) => {
@@ -1039,38 +1020,76 @@ test.describe("现金市值更新 Dialog", () => {
     //      明天不在下月网格头 outside 日（≥22 号）内；新基准 明天 < 控件值(下月15) →
     //      previous 命中本月；旧基准 明天 > today → next 翻到下下月超时。
     //
-    // 载体复用「更新现金市值」弹窗：DatePicker 未传 dayDisabled（见上方非交易日用例
-    // 注释），任意日可点；全程只选日不提交、零后端写入，可在共享 E2E_ACTIVE 上跑。
+    // 载体复用「更新可用现金」弹窗：DatePicker 只置灰非交易日（showTradingDays，
+    // #976），本用例构造的邻月 15 日若恰逢非交易日会选不中——故先按交易日历校正到
+    // 最近的交易日再选（不提交、零后端写入，可在共享 E2E_ACTIVE 上跑）。
     // 60s：两次开弹层 + 两次翻页链路，mobile/webkit 帧计费放宽（#763 口径）
     test.setTimeout(60_000);
     await page.goto(CASH_PRODUCT_PATH);
     await page
       .getByTestId("platform-product-action-row")
-      .getByRole("button", { name: "市值更新" })
+      .getByRole("button", { name: "更新可用现金" })
       .click();
-    const dlg = dialogByTitle(page, "更新现金市值");
+    const dlg = dialogByTitle(page, "更新可用现金");
     await expect(dlg).toBeVisible();
     const trigger = dialogDateTrigger(dlg);
 
     const now = new Date();
-    // 邻月 15 日：日号居中，任何月都存在，且必不在本月网格的 outside 补日（≤6 天）内
-    const neighborMid = (monthDelta: number) =>
-      toISODate(new Date(now.getFullYear(), now.getMonth() + monthDelta, 15));
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const today = toISODate(now);
+    const headers = await authHeaders(page);
+    const rows = (
+      await Promise.all(
+        [y - 1, y, y + 1].map(async (yy) => {
+          const resp = await page.request.get(`/api/trading-calendar?year=${yy}`, { headers });
+          await expect(resp).toBeOK();
+          return (await resp.json()) as { calendar_date: string; is_open: boolean }[];
+        }),
+      )
+    ).flat();
+    const openIn = (yy: number, mm: number) => {
+      const key = `${yy}-${String(mm + 1).padStart(2, "0")}`;
+      return rows
+        .filter((r) => r.is_open && r.calendar_date.startsWith(key))
+        .map((r) => r.calendar_date)
+        .sort();
+    };
+    const closestTo15 = (days: string[]) => {
+      expect(days.length, "目标月取不到交易日").toBeGreaterThan(0);
+      return days.reduce((a, b) =>
+        Math.abs(Number(b.slice(8)) - 15) < Math.abs(Number(a.slice(8)) - 15) ? b : a,
+      );
+    };
+    const monthShift = (delta: number) => {
+      const d = new Date(y, m + delta, 1);
+      return [d.getFullYear(), d.getMonth()] as const;
+    };
+
     let firstDay: string;
     let secondDay: string;
+    const currDays = openIn(y, m);
     if (now.getDate() >= 7) {
-      firstDay = neighborMid(-1);
-      secondDay = toISODate(now);
+      // A：上月 15 附近交易日 → 本月 ≥7 的交易日（不在上月网格尾 outside 日内）
+      const [pY, pM] = monthShift(-1);
+      firstDay = closestTo15(openIn(pY, pM));
+      const later = currDays.filter((d) => d <= today && Number(d.slice(8)) >= 7);
+      secondDay = later.at(-1) ?? currDays.filter((d) => d <= today).at(-1) ?? currDays[0];
     } else {
-      firstDay = neighborMid(1);
-      secondDay = toISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+      // B：下月 15 附近交易日 → 本月 today 之后的交易日（不在下月网格头 outside 日内）
+      const [nY, nM] = monthShift(1);
+      firstDay = closestTo15(openIn(nY, nM));
+      secondDay = currDays.find((d) => d > today) ?? currDays.at(-1)!;
     }
 
     // 数据前提先钉住：两日跨月且第二次目标严格晚于/早于构造所需方向，
     // 形态假设破了就红在这里，而不是烧满翻页超时后指向错误原因
     expect(firstDay.slice(0, 7) !== secondDay.slice(0, 7), "两目标日必须跨月").toBe(true);
-    expect(secondDay > toISODate(new Date(now.getFullYear(), now.getMonth(), 1))).toBe(true);
-    expect(secondDay < toISODate(new Date(now.getFullYear(), now.getMonth() + 1, 1))).toBe(true);
+    if (now.getDate() >= 7) {
+      expect(secondDay > firstDay, "A 形态第二次目标应晚于首次").toBe(true);
+    } else {
+      expect(secondDay < firstDay, "B 形态第二次目标应早于首次").toBe(true);
+    }
 
     await pickCalendarDay(page, trigger, firstDay);
     await pickCalendarDay(page, trigger, secondDay);
