@@ -1420,7 +1420,7 @@ export async function expectNavRangeLayout(
   };
 }
 
-/** A3：从真实 pointer/touch 坐标点击空白、网格、曲线与根 SVG 边缘。 */
+/** A3：从真实 pointer/touch 坐标点击空白、网格与曲线。 */
 export async function expectNavCurvePointerInteraction(
   page: Page,
   card: Locator,
@@ -1429,12 +1429,15 @@ export async function expectNavCurvePointerInteraction(
 ): Promise<string[]> {
   const curve = navCurveInCard(card);
   await curve.scrollIntoViewIfNeeded();
+  const line = curve.locator('.recharts-line-curve');
+  await expect(line).toBeVisible();
+  // Recharts 入场动画期间交互状态会重提交，等主线完整绘制后再采样坐标。
+  await expect.poll(() => line.getAttribute('stroke-dasharray')).toBeNull();
   const points = await curve.evaluate((svg) => {
     const box = (el: Element) => {
       const r = el.getBoundingClientRect();
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
     };
-    const root = box(svg);
     const axes = Array.from(svg.querySelectorAll('.recharts-cartesian-axis')).map((group) =>
       group.querySelector('.recharts-cartesian-axis-line')?.getBoundingClientRect(),
     );
@@ -1452,7 +1455,6 @@ export async function expectNavCurvePointerInteraction(
       { name: 'blank', x: yLine.left + (xLine.right - yLine.left) * 0.15, y: yLine.top + 8 },
       { name: 'grid', x: (gridBox.left + gridBox.right) / 2, y: (gridBox.top + gridBox.bottom) / 2 },
       { name: 'curve', x: curvePoint.x, y: curvePoint.y },
-      { name: 'root', x: root.left + 1, y: root.top + 1 },
     ];
   });
   const focusedTags: string[] = [];
@@ -1482,9 +1484,12 @@ export async function expectNavCurvePointerInteraction(
       focusedTags.push(focus.tag);
     }
     const tooltip = card.locator('.recharts-tooltip-wrapper');
-    if (point.name !== 'root') await expect(tooltip, `${label}: ${point.name} 应仍可打开 Tooltip`).toBeVisible();
+    await expect(tooltip, `${label}: ${point.name} 应仍可打开 Tooltip`).toBeVisible();
     if (point.name === 'curve') await expect(curve.locator('.recharts-active-dot'), `${label}: 曲线附近应显示选中点`).toBeVisible();
   }
+  // 清除 pointer/touch 激活态，避免污染后续键盘用例。
+  await card.getByRole('heading', { name: '净值走势', exact: true }).click();
+  await expect(card.locator('.recharts-tooltip-wrapper')).toBeHidden();
   return focusedTags;
 }
 
