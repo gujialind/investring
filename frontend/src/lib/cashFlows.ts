@@ -4,7 +4,13 @@ import type {
   CashFlowType,
 } from "@/types/cash-flow";
 import { CHART_COLORS, chartPalette, type ChartTheme } from "@/lib/colors";
-import { formatCurrency, formatNumber, formatSignedCurrency } from "@/lib/utils";
+import {
+  formatCurrency,
+  formatNumber,
+  formatSignedCurrency,
+  getStatusBadgeVariant,
+  type StatusBadgeVariant,
+} from "@/lib/utils";
 
 /**
  * 现金流水展示层纯函数（issue #725）。只吃后端行、吐展示值，无副作用、可单测。
@@ -31,6 +37,15 @@ export const CASH_FLOW_STATUS_OPTIONS: { value: CashFlowStatusFilter; label: str
   { value: "settled", label: "已生效" },
   { value: "in_transit", label: "在途" },
 ];
+
+export function cashFlowStatusBadgeVariant(
+  row: Pick<CashFlowRow, "flow_type" | "settled">,
+): StatusBadgeVariant {
+  if (row.flow_type === "revalue" && !row.settled) {
+    return getStatusBadgeVariant("revalue_pending");
+  }
+  return getStatusBadgeVariant(row.settled ? "settled" : "in_transit");
+}
 
 /**
  * 区间流量列唯一文案源（#976）：页头四卡、构成表头、移动 KvLine 共用，

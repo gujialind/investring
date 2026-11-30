@@ -73,6 +73,7 @@ import {
   cashFlowAmountText,
   cashFlowDotColor,
   cashFlowRangeCaption,
+  cashFlowStatusBadgeVariant,
   CASH_FLOW_INFLOW_LABEL,
   CASH_FLOW_OUTFLOW_LABEL,
   CASH_FLOW_STATUS_OPTIONS,
@@ -784,7 +785,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                         </div>
                       </div>
                       <div className="mt-2 flex items-center justify-between">
-                        <Badge variant={row.status.variant}>{row.status.label}</Badge>
+                        <Badge variant={cashFlowStatusBadgeVariant(row)}>{row.status.label}</Badge>
                         <span className="number-cell font-medium">{cashFlowAmountText(row)}</span>
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">
@@ -880,7 +881,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                           </TableCell>
                         )}
                         <TableCell className="align-top">
-                          <Badge variant={row.status.variant}>{row.status.label}</Badge>
+                          <Badge variant={cashFlowStatusBadgeVariant(row)}>{row.status.label}</Badge>
                           {row.status.note && (
                             <div className="mt-0.5 whitespace-nowrap text-xs text-muted-foreground">
                               {row.status.note}
@@ -992,7 +993,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                   )}
                 </DetailRow>
                 <DetailRow k="状态">
-                  <Badge variant={detailRow.status.variant}>{detailRow.status.label}</Badge>
+                  <Badge variant={cashFlowStatusBadgeVariant(detailRow)}>{detailRow.status.label}</Badge>
                   {detailRow.status.note && (
                     <div className="text-xs text-muted-foreground">{detailRow.status.note}</div>
                   )}
@@ -1186,7 +1187,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                           </div>
                           <div className="mt-1 text-xs text-muted-foreground">{r.source_main}</div>
                           <div className="mt-1 flex items-center justify-between">
-                            <Badge variant={r.status.variant}>{r.status.label}</Badge>
+                            <Badge variant={cashFlowStatusBadgeVariant(r)}>{r.status.label}</Badge>
                             <span className="number-cell text-sm">{cashFlowAmountText(r)}</span>
                           </div>
                         </div>
@@ -1225,7 +1226,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                               )}
                             </TableCell>
                             <TableCell>
-                              <Badge variant={r.status.variant}>{r.status.label}</Badge>
+                              <Badge variant={cashFlowStatusBadgeVariant(r)}>{r.status.label}</Badge>
                             </TableCell>
                           </TableRow>
                         ))}

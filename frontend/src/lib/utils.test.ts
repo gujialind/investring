@@ -247,6 +247,8 @@ describe("涨跌色与状态徽标", () => {
     expect(getStatusBadgeVariant("pending")).toBe("success");
     expect(getStatusBadgeVariant("running")).toBe("success");
     expect(getStatusBadgeVariant("in_transit")).toBe("success");
+    expect(getStatusBadgeVariant("settled")).toBe("neutral");
+    expect(getStatusBadgeVariant("revalue_pending")).toBe("warning");
     // 需关注 → warning（赭珀）
     expect(getStatusBadgeVariant("partial_success")).toBe("warning");
     expect(getStatusBadgeVariant("interrupted")).toBe("warning");

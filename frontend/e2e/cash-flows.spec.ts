@@ -316,6 +316,15 @@ test.describe('现金流水页（#725，双端）', () => {
       await expect(page.getByTestId('balance-cell')).not.toContainText('+¥');
     }
 
+    await expect(
+      page.getByTestId('cash-flow-row').filter({ hasText: '申购 · 注资入账' }).first()
+        .getByText('已入账', { exact: true }),
+    ).toHaveClass(/\bbg-muted\b/);
+    await expect(
+      page.getByTestId('cash-flow-row').filter({ hasText: '调仓 · 买入扣款' }).first()
+        .getByText('已扣款', { exact: true }),
+    ).toHaveClass(/\bbg-muted\b/);
+
     // #7 的另一半（N=0 不渲染）：筛选前同组两行都在屏 → 无「当日另有 N 笔」次行。
     // `cashFlows.test.ts` 只钉纯函数返回 0，钉不住组件的 `others > 0` 渲染守卫，
     // 删掉守卫这条会红（#728 L2 S3）。
@@ -338,6 +347,8 @@ test.describe('现金流水页（#725，双端）', () => {
     ).toBeVisible({ timeout: 10_000 });
     await expect(sameDay.getByTestId('recon-block')).toBeVisible();
     await expect(sameDay.getByText('申购 · 注资入账').first()).toBeVisible();
+    await expect(sameDay.getByText('已入账', { exact: true })).toHaveClass(/\bbg-muted\b/);
+    await expect(sameDay.getByText('已扣款', { exact: true })).toHaveClass(/\bbg-muted\b/);
     const dayRequests = cashFlowRequests.filter(
       (url) => url.searchParams.get('page_size') === '100',
     );
@@ -359,6 +370,7 @@ test.describe('现金流水页（#725，双端）', () => {
     const detail = dialogByTitle(page, '流水详情');
     await detail.waitFor({ timeout: 10_000 });
     await expect(detail.getByTestId('recon-block')).toBeVisible();
+    await expect(detail.getByText('已扣款', { exact: true })).toHaveClass(/\bbg-muted\b/);
     await expect(detail.getByText('关联业务').first()).toBeVisible();
     await detail.getByRole('button', { name: '关闭' }).click();
     await expect(detail).toBeHidden({ timeout: 15_000 });
@@ -451,6 +463,7 @@ test.describe('现金流水页（#725，双端）', () => {
     await expect(row).toBeVisible({ timeout: 15_000 });
     // #9：未到账行金额注「不计入余额」
     await expect(row.getByText('不计入余额').first()).toBeVisible();
+    await expect(row.getByText('待到账', { exact: true })).toHaveClass(/\bbg-success-soft\b/);
 
     // #10：pending 转入腿详情弹窗投影块 + 明写「不是后端 calculate_available_cash 的结果」。
     // 投影只在 pending 转入腿（action=confirm，余额不含本笔）上数值正确，故走该行的「详情」
@@ -458,6 +471,7 @@ test.describe('现金流水页（#725，双端）', () => {
     await row.getByTestId('row-detail').first().click();
     const detail = dialogByTitle(page, '流水详情');
     await detail.waitFor({ timeout: 10_000 });
+    await expect(detail.getByText('待到账', { exact: true })).toHaveClass(/\bbg-success-soft\b/);
     const projection = detail.getByTestId('projection-block');
     await expect(projection).toBeVisible();
     await expect(projection).toContainText('不是');
@@ -952,6 +966,7 @@ test.describe('更新记录行操作与详情（#976）', () => {
       page.getByTestId('cash-flow-row').filter({ hasText: '手动更新可用现金' });
     await expect(revalueRow()).toBeVisible({ timeout: 15_000 });
     await expect(revalueRow()).toContainText('待生效');
+    await expect(revalueRow().getByText('待生效', { exact: true })).toHaveClass(/\bbg-warning-soft\b/);
     await expect(revalueRow()).toContainText('该日尚无快照，生成当日快照后生效');
 
     // 修改：同一 (平台, 日期) 原地更新，弹窗预填平台 / 更新日期 / 已更新值
@@ -1009,6 +1024,7 @@ test.describe('更新记录行操作与详情（#976）', () => {
       .filter({ hasText: '手动更新可用现金' });
     await expect(bakedRow).toBeVisible({ timeout: 15_000 });
     await expect(bakedRow).toContainText('已生效');
+    await expect(bakedRow.getByText('已生效', { exact: true })).toHaveClass(/\bbg-muted\b/);
     // 已写入快照的行不提供「修改」，只有只读详情
     await expect(bakedRow.getByTestId('row-edit')).toHaveCount(0);
 
@@ -1019,6 +1035,7 @@ test.describe('更新记录行操作与详情（#976）', () => {
     // 故不能用 detail.getByTestId 锚定（descendant 搜索匹配不到自身）
     await expect(detail).toHaveAttribute('data-testid', 'cash-detail-dialog');
     await expect(detail).toContainText('已生效');
+    await expect(detail.getByText('已生效', { exact: true })).toHaveClass(/\bbg-muted\b/);
     await expect(detail).toContainText(`已写入 ${d} 快照`);
     // 生效值 / 对照值 / 差额 / 提交时参照值（审计 reference_cash）
     await expect(detail).toContainText('更新前（实时）');

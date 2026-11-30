@@ -21,7 +21,8 @@
  *             产品/平台产品/快照/绩效说明所在页面）；
  *             portfolio-back-to-top = 移动组合详情页内操作区与三屏回顶（#937，
  *             先截页首，再仅移动端在正文后注入长页空白并滚到阈值截回顶态）；
- *             mobile-filter-draft = 移动流水筛选草稿 sheet 打开态（#944 Phase 8.2）
+ *             mobile-filter-draft = 移动流水筛选草稿 sheet 打开态（#944 Phase 8.2）；
+ *             cash-flow-status = 现金流水普通已生效/未生效状态（#965，API 造隔离组合）
  *   --out     输出目录，默认创建独立临时目录
  *   --base    前端地址，默认 http://localhost:3000（调用方须先启动服务）
  * 每个 --path 每张图出两张：整页 fullPage 与 table 元素裁剪（-table.png 后缀）；
@@ -50,7 +51,7 @@ if (Number(process.versions.node.split('.')[0]) < 24) {
   process.exit(2);
 }
 // 停更夹具造数与认证头与 E2E 共用 helpers 单点（ocr r3/r4 防漂移）
-const { authHeaders, BREADCRUMB_LONG_NAME, E2E_ACTIVE, portfolioPath, staleBaselineDates, seedStaleBaseline } = await import('../e2e/helpers.ts');
+const { authHeaders, BREADCRUMB_LONG_NAME, E2E_ACTIVE, nearestTradingDay, portfolioPath, staleBaselineDates, seedStaleBaseline } = await import('../e2e/helpers.ts');
 const { BACK_TO_TOP_VISIBILITY_MULTIPLIER } = await import('../src/components/mobile/backToTopConfig.ts');
 
 const DEVICES = {
@@ -65,12 +66,14 @@ const DEFAULT_PATHS = [
   portfolioPath(E2E_ACTIVE, 'subscriptions'),
   portfolioPath(E2E_ACTIVE, 'share-change-events'),
 ];
-const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft'];
+const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status'];
 // 停更态目检夹具组合 code（scenario 造数与默认路径单点持有，防漂移，L2 r2）
 const CATCHUP_FIXTURE_CODE = 'VIS906STALE';
 const INFO_TIP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
 const BACK_TO_TOP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
 const FILTER_DRAFT_DEFAULT_PATH = portfolioPath(E2E_ACTIVE, 'trades');
+const CASH_FLOW_STATUS_FIXTURE_CODE = 'VIS965CASH';
+const CASH_FLOW_STATUS_PATH = portfolioPath(CASH_FLOW_STATUS_FIXTURE_CODE, 'cash-flows');
 
 /** --path 可带查询串，故一律按 URL 解析；相对路径以占位 base 补全 */
 function parseUrl(path) {
@@ -146,6 +149,12 @@ if (opts.scenario === 'snapshot-catchup-alert') {
     console.warn(`⚠ scenario snapshot-catchup-alert 忽略 --path，统一截 /portfolio/${CATCHUP_FIXTURE_CODE}`);
   }
   opts.paths = [`/portfolio/${CATCHUP_FIXTURE_CODE}`];
+}
+if (opts.scenario === 'cash-flow-status') {
+  if (pathsExplicit) {
+    console.warn(`scenario cash-flow-status 忽略 --path，统一截 ${CASH_FLOW_STATUS_PATH}`);
+  }
+  opts.paths = [CASH_FLOW_STATUS_PATH];
 }
 if (opts.scenario === 'portfolio-breadcrumb-long-name') {
   if (pathsExplicit) {
@@ -264,6 +273,48 @@ async function runScenario(page, scenario, device) {
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'hidden', timeout: 15_000 });
     } };
+  }
+  if (scenario === 'cash-flow-status') {
+    const headers = await authHeaders(page);
+    const code = CASH_FLOW_STATUS_FIXTURE_CODE;
+    const create = await page.request.post('/api/portfolios', {
+      headers, data: { code, name: '目检现金流水状态夹具' },
+    });
+    if (!create.ok()) {
+      const body = await create.text();
+      let errCode = null;
+      try { errCode = JSON.parse(body)?.detail?.error ?? null; } catch { /* 非 JSON 一律响亮失败 */ }
+      if (!(create.status() === 400 && errCode === 'ALREADY_EXISTS')) {
+        throw new Error(`目检夹具建组合失败: ${create.status()} ${body}`);
+      }
+    } else {
+      const { applyDate, latest } = await staleBaselineDates(page, headers);
+      await seedStaleBaseline(page, headers, code, applyDate, latest);
+      const transferDate = await nearestTradingDay(page, headers);
+      const transfer = await page.request.post(`/api/portfolios/${code}/cash-transfer`, {
+        headers,
+        data: {
+          from_platform: 'HBZQ',
+          to_platform: 'TTJJ',
+          amount: 5000,
+          transfer_date: transferDate,
+          cross_day: true,
+        },
+      });
+      if (!transfer.ok()) {
+        throw new Error(`目检夹具造跨天转移失败: ${transfer.status()} ${await transfer.text()}`);
+      }
+    }
+    await page.goto(CASH_FLOW_STATUS_PATH, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('cash-flow-row')
+      .filter({ hasText: '申购 · 注资入账' })
+      .filter({ hasText: '已入账' })
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByTestId('cash-flow-row')
+      .filter({ hasText: '平台间转移' })
+      .filter({ hasText: '待到账' })
+      .waitFor({ state: 'visible', timeout: 15_000 });
+    return { close: async () => {} };
   }
   if (scenario === 'info-tip') {
     const label = infoTipLabelForPath(page.url());
