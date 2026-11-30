@@ -13,6 +13,7 @@ import {
   cashFlowAmountText,
   dayQueryNotice,
   cashFlowRangeCaption,
+  cashFlowStatusBadgeVariant,
   CASH_FLOW_INFLOW_LABEL,
   CASH_FLOW_OUTFLOW_LABEL,
   CASH_FLOW_DOT_COLORS,
@@ -109,6 +110,29 @@ describe("sameDayOthersCount", () => {
     const a = makeRow({ platform_code: "PF1", cash_date: "2026-08-01" });
     const patched = { ...a, group_total_count: undefined } as unknown as CashFlowRow;
     expect(sameDayOthersCount(patched, [patched])).toBe(0);
+  });
+});
+
+describe("cashFlowStatusBadgeVariant", () => {
+  const cases = [
+    ["rebal_buy", true, "neutral"],
+    ["rebal_buy", false, "success"],
+    ["rebal_sell", true, "neutral"],
+    ["rebal_sell", false, "success"],
+    ["sub_buy", true, "neutral"],
+    ["sub_buy", false, "success"],
+    ["redeem", true, "neutral"],
+    ["redeem", false, "success"],
+    ["dividend", true, "neutral"],
+    ["dividend", false, "success"],
+    ["transfer", true, "neutral"],
+    ["transfer", false, "success"],
+    ["revalue", true, "neutral"],
+    ["revalue", false, "warning"],
+  ] as const;
+
+  it.each(cases)("%s settled=%s -> %s", (flow_type, settled, expected) => {
+    expect(cashFlowStatusBadgeVariant({ flow_type, settled })).toBe(expected);
   });
 });
 

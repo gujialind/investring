@@ -330,6 +330,8 @@ const STATUS_BADGE_VARIANTS: Record<string, StatusBadgeVariant> = {
   pending: "success",
   running: "success",
   in_transit: "success",
+  settled: "neutral",
+  revalue_pending: "warning",
   // #714：任务/作业被启动期回收标记为 interrupted，属"未完成"而非"失败"，需关注取 warning
   interrupted: "warning",
   partial_success: "warning",

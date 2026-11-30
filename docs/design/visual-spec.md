@@ -63,11 +63,15 @@
 |---|---|---|
 | confirmed / active / success / passed / 启用 / cancelled / closed / draft / 停用 | `neutral` | 已确认交易、活跃组合、成功任务、已关闭/草稿/撤销/禁用（正常完成与终态，最高频「一切正常」不抢色） |
 | pending / running / 在途 | `success`（软靛蓝低强调） | 待确认申赎/trade、运行中任务、跨天转移在途（正常等待） |
+| settled（现金流水派生键） | `neutral` | 现金流水普通已生效行、重估已生效行 |
+| revalue_pending（现金流水派生键） | `warning`（赭珀） | 现金重估尚未写入快照、待生效（需关注，不按普通在途降色） |
 | partial_success / interrupted | `warning`（赭珀） | 部分成功、被启动期回收中断的作业（需关注） |
 | failed / error | `destructive` | 失败任务、数据缺失告警、校验未通过 |
 | （操作型危险按钮，非 badge） | solid `bg-destructive-solid text-white` | 删除、关闭组合等确认按钮 |
 
 **#944 D3·S6 降噪口径**：正常完成→中性、正常等待→低强调靛蓝、需关注→琥珀、失败→异常红。现金转移组 `TRANSFER_GROUP_STATUS_META` 同口径（在途→`success`、已完成→`neutral`、已取消→`neutral`、状态异常→`destructive`）。首页待确认议程卡是「需关注议程」载体，显式 `bg-warning-soft` 保持琥珀，不走状态徽章映射。本次仅改映射、**无新 token**，§1.2 色值与 `theme.spec.ts` 金值不变。
+
+**现金流水行派生（#965）**：`lib/cashFlows.ts::cashFlowStatusBadgeVariant` 只按 `flow_type + settled` 产出 `settled` / `in_transit` / `revalue_pending`，再交 `getStatusBadgeVariant()`；普通已生效与重估已生效为 `neutral`，普通未生效为 `success`，重估待生效为 `warning`。页面不直接消费后端 `row.status.variant` 取色，标签与 note 仍由后端提供。
 
 **无状态语义的标识**（买卖方向、管理员角色、资产名目 chip）不许占用状态色：方向/角色用「neutral badge + 彩色小圆点」或 `default` variant，圆点色取自 `lib/colors.ts`（见 §2）。
 

@@ -14,7 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Loader2, ArrowRight } from "lucide-react";
-import { formatCurrency, formatDateTime, formatSignedCurrency } from "@/lib/utils";
+import {
+  formatCurrency,
+  formatDateTime,
+  formatSignedCurrency,
+  getStatusBadgeVariant,
+} from "@/lib/utils";
 import { getErrorMessage } from "@/lib/api";
 import { useCashReference, useListCashOverrides } from "@/hooks/usePosition";
 import { useAuditLogs } from "@/hooks/useLog";
@@ -127,7 +132,7 @@ export default function CashOverrideDetailDialog({
           </DialogTitle>
           <DialogDescription className="space-y-1 text-sm">
             <span className="inline-flex items-center gap-2">
-              <Badge variant={baked ? "neutral" : "warning"}>
+              <Badge variant={getStatusBadgeVariant(baked ? "settled" : "revalue_pending")}>
                 {baked ? "已生效" : "待生效"}
               </Badge>
               {baked && reference?.latest_snapshot_date && (

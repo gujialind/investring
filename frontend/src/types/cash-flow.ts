@@ -6,7 +6,7 @@
  * `formatCurrency`（lib/utils）承担，纯函数运算经 `toAmount` 收敛为 number。
  */
 
-/** 行状态 variant：success=已生效 / warning=在途 / neutral=非流量（重估） */
+/** 后端状态载荷；label/note 用于展示，现金流水徽章不直接消费 variant 取色 */
 export type CashFlowStatusVariant = "success" | "warning" | "neutral";
 
 export interface CashFlowStatus {
