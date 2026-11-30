@@ -47,16 +47,16 @@ export function portfolioPath(code: PortfolioCode, sub?: PortfolioSub): string {
 
 /**
  * 各子页客户端渲染信号：等到其可见再返回，避免首帧空判（列表/表单为客户端 fetch）。
- * positions 信号「更新现金市值」为桌面专属——移动端 positions 是独立实现
+ * positions 信号「更新可用现金」为桌面专属——移动端 positions 是独立实现
  * （m/positions/page.tsx，触发器为纯图标 cash-update-trigger），移动端调用方须用
  * portfolioPath 自行 goto 并等 cash-update-trigger（见 platform-select-search
- * 「移动端：更新现金市值与筛选面板的平台选择框可搜索」用例）。
+ * 「移动端：更新可用现金与筛选面板的平台选择框可搜索」用例）。
  */
 const SUBPAGE_READY: Record<PortfolioSub, (page: Page) => Locator> = {
   trades: (page) => page.getByRole('button', { name: '提交交易' }).first(),
   snapshots: (page) => page.getByRole('button', { name: '追平至日期' }),
   subscriptions: (page) => page.getByRole('button', { name: /提交申请|首次申购激活/ }).first(),
-  positions: (page) => page.getByRole('button', { name: '更新现金市值' }),
+  positions: (page) => page.getByRole('button', { name: '更新可用现金' }),
   'share-change-events': (page) => page.getByRole('button', { name: '新建事件' }),
   // 现金流水页首屏 isLoading 期只渲染 LoadingState，「按平台构成」按钮出现即首帧数据落地（#725）
   'cash-flows': (page) => page.getByTestId('open-breakdown'),
@@ -181,7 +181,7 @@ export function dialogByTitle(page: Page, title: string | RegExp): Locator {
  * 打开期间把 portal 之外的其余子树置 `aria-hidden`，而 `getByRole` 走**无障碍树**——
  * 挂在 app root 的 toast 此刻对 `getByRole('heading')` 完全不可见，本函数恒返回 0 命中，
  * 而 DOM 口径的 `getByTestId('toast-card')` 照常命中。所以在 Dialog 内提交/撤销后断 toast
- * （典型如「更新现金市值」），写 `page.getByTestId('toast-card').filter({ hasText: 标题 })`，
+ * （典型如「更新可用现金」），写 `page.getByTestId('toast-card').filter({ hasText: 标题 })`，
  * 不要改用本函数——它会以「element(s) not found」红在一个其实正确的产品行为上。
  */
 export function toastByTitle(page: Page, title: string | RegExp): Locator {

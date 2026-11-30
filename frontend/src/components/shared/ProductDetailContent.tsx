@@ -259,7 +259,7 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
         转出
       </Button>
       <Button variant="outline" className="flex-1" onClick={() => setIsCashUpdateOpen(true)}>
-        市值更新
+        更新可用现金
       </Button>
     </div>
   ) : (

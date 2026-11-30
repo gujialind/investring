@@ -32,6 +32,28 @@ export const CASH_FLOW_STATUS_OPTIONS: { value: CashFlowStatusFilter; label: str
   { value: "in_transit", label: "在途" },
 ];
 
+/**
+ * 区间流量列唯一文案源（#976）：页头四卡、构成表头、移动 KvLine 共用，
+ * 只改一处即可全页同步，避免同页并存「本期 / 区间」两套术语。
+ */
+export const CASH_FLOW_INFLOW_LABEL = "区间流入";
+export const CASH_FLOW_OUTFLOW_LABEL = "区间流出";
+
+/**
+ * 构成弹窗统计区间标题（#976）：日期直接取筛选器（YYYY-MM-DD），不使用「本期/近一年」。
+ * - 起止都有：`统计区间 2025-11-30 至 2026-11-30`
+ * - 上界开放（默认）：`统计区间 2025-11-30 至今`
+ * - 无起点：`统计区间 全部日期`
+ */
+export function cashFlowRangeCaption(
+  fromDate?: string | null,
+  toDate?: string | null,
+): string {
+  if (fromDate && toDate) return `统计区间 ${fromDate} 至 ${toDate}`;
+  if (fromDate) return `统计区间 ${fromDate} 至今`;
+  return "统计区间 全部日期";
+}
+
 /** dot 色板：C1 靛蓝=流入 / C6 赭橙=流出 / C3 天蓝=在途 / C7 灰蓝=重估（非流量） */
 export const CASH_FLOW_DOT_COLORS = {
   inflow: CHART_COLORS[0],
@@ -133,7 +155,7 @@ export function projectedBalance(row: CashFlowRow): number | null {
 
 /**
  * 展示层把后端 4 位小数的裸数字文本收敛为 2 位货币（不改后端契约）：
- * 重估行 `source_sub` = 「覆盖前计算值 92400.0000」→「覆盖前计算值 ¥92,400.00」，
+ * 重估行 `source_sub` = 「当日可用现金（更新前） 92400.0000」→「…¥92,400.00」，
  * 与 mockup 视觉基线一致。只匹配带小数点的数字串（日期用连字符、代码无小数点，均不误伤）。
  */
 export function normalizeMoneyText(text: string | null | undefined): string {

@@ -214,3 +214,22 @@ def get_latest_snapshot_date_le(
         .scalar()
     )
     return result
+
+
+def get_latest_snapshot_date_lt(
+    db: Session, portfolio_code: str, as_of_date: date
+) -> Optional[date]:
+    """获取组合严格早于 as_of_date 的最新快照日期（#976 参照值基线）。
+
+    as_of_date 当日的快照可能已烘焙该日的手动更新，取更早基线即天然排除它；
+    参照值口径见 docs/reference/business-constraints.md#rule-cash。
+    """
+    result = (
+        db.query(func.max(PortfolioValueSnapshot.snapshot_date))
+        .filter(
+            PortfolioValueSnapshot.portfolio_code == portfolio_code,
+            PortfolioValueSnapshot.snapshot_date < as_of_date,
+        )
+        .scalar()
+    )
+    return result

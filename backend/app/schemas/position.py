@@ -192,3 +192,17 @@ class CashPositionUpdate(BaseModel):
     cash_amount: float
     platform_code: str  # 必填：平台代码
     update_date: Optional[date] = None  # 可选，默认为今天
+
+
+class CashReferenceResponse(BaseModel):
+    """该日可用现金（更新前）参照值（#976，只读端点）"""
+    platform_code: str
+    value_date: str
+    available: str
+    is_trading_day: bool
+    baseline_snapshot_date: Optional[date] = None
+    latest_snapshot_date: Optional[date] = None
+    snapshot_covered: bool
+    has_override: bool
+    override_value: Optional[str] = None
+    blocked_reason: Optional[str] = None

@@ -85,6 +85,8 @@ class CashFlowRow(BaseModel):
     amount: Decimal
     is_override: bool = False
     settled: bool
+    # 仅重估行有值：更新是否已写入快照（#976，前端据此渲染「修改/撤销」或「详情」）
+    baked: Optional[bool] = None
     status: CashFlowStatus
     action: CashFlowAction
     origin_ref: CashFlowOriginRef
@@ -122,7 +124,7 @@ class PlatformCashFlowSummary(BaseModel):
 
 
 class CashFlowRecon(BaseModel):
-    """行和 − 合计 的差（= 本期已生效的平台间转移腿净额），供弹窗注记命名差异。"""
+    """行和 − 合计 的差（= 区间内已生效的平台间转移腿净额），供弹窗注记命名差异。"""
     inflow: Decimal
     outflow: Decimal
 
