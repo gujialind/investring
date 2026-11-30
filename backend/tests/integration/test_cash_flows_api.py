@@ -122,7 +122,7 @@ def api_portfolio(test_db) -> str:
     # ⑥ 手动重估（绝对值）
     create_manual_market_value(
         test_db, portfolio_code=PORTFOLIO, platform_code="HBZQ", product_code="CASH",
-        record_date=D0, market_value=88000, computed_value=70000,
+        record_date=D0, market_value=88000,
     )
     return PORTFOLIO
 
@@ -173,7 +173,7 @@ class TestAccessAndEnvelope:
         assert set(row) == {
             "source_kind", "flow_type", "flow_type_label", "cash_date",
             "cash_date_label", "cash_date_sub", "platform_code", "platform_name",
-            "source_main", "source_sub", "amount", "is_override", "settled",
+            "source_main", "source_sub", "amount", "is_override", "settled", "baked",
             "status", "action", "origin_ref", "pair_ref", "group_total_count",
             "platform_end_of_day_balance", "prev_day_balance",
         }
@@ -294,7 +294,7 @@ class TestTransferRows:
         assert set(leg["status"]) == {"variant", "label", "note"}
         assert leg["status"]["label"] == "待到账"
         # 重估行落 in_transit 档（尚未生效）但对在途金额贡献为 0
-        assert by_type["revalue"]["status"]["label"] == "待重算"
+        assert by_type["revalue"]["status"]["label"] == "待生效"
         assert Decimal(in_transit["overview"]["in_transit"]) == Decimal("1500")
 
         settled = _get(client, admin_headers, status="settled", page_size=100).json()
@@ -343,8 +343,9 @@ class TestFlowTypeFilter:
         (row,) = _get(client, admin_headers, flow_type="revalue").json()["items"]
         assert Decimal(row["amount"]) == Decimal("88000")   # 绝对值，不是增量
         assert row["is_override"] is True
-        assert row["cash_date_label"] == "覆盖日"
-        assert row["source_main"] == "手工更新现金市值"
+        assert row["cash_date_label"] == "更新日"
+        assert row["source_main"] == "手动更新可用现金"
+        assert row["baked"] is False
         assert row["action"] == {"label": "撤销", "kind": "revoke"}
         assert row["origin_ref"]["kind"] == "manual_market_value"
 
@@ -410,6 +411,10 @@ class TestOverviewAndBreakdown:
                 k: Decimal(v) for k, v in scoped.items()
             }, row["platform_code"]
             assert row["platform_name"]
+
+        # #976：构成行按可用现金降序（并列按平台代码升序），弹窗自上而下由大到小
+        availables = [Decimal(str(row["available"])) for row in breakdown["rows"]]
+        assert availables == sorted(availables, reverse=True)
 
         unscoped = _get(client, admin_headers, page_size=1).json()
         assert unscoped["platform_breakdown"] == breakdown   # 不受平台筛选影响

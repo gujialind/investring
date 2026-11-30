@@ -60,6 +60,7 @@ import { useDraftFilters } from "@/hooks/useDraftFilters";
 import CashTransferDialog from "@/components/shared/dialogs/CashTransferDialog";
 import CashTransferListDialog from "@/components/shared/dialogs/CashTransferListDialog";
 import CashMarketValueUpdateDialog from "@/components/shared/dialogs/CashMarketValueUpdateDialog";
+import CashOverrideDetailDialog from "@/components/shared/dialogs/CashOverrideDetailDialog";
 import TradeDetailDialog from "@/components/shared/dialogs/TradeDetailDialog";
 
 import { cn, formatNumber, formatSignedCurrency, getNumberCellClass, toDateOnly } from "@/lib/utils";
@@ -71,6 +72,9 @@ import {
   balanceSpans,
   cashFlowAmountText,
   cashFlowDotColor,
+  cashFlowRangeCaption,
+  CASH_FLOW_INFLOW_LABEL,
+  CASH_FLOW_OUTFLOW_LABEL,
   CASH_FLOW_STATUS_OPTIONS,
   CASH_FLOW_TYPE_OPTIONS,
   dayQueryNotice,
@@ -174,6 +178,13 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
   const [pairTradeId, setPairTradeId] = useState<number | null>(null);
   const [marketValueOpen, setMarketValueOpen] = useState(false);
   const [marketValuePlatform, setMarketValuePlatform] = useState<string | undefined>(undefined);
+  // #976：重估行「修改」预填该平台 + 更新日期
+  const [marketValueDate, setMarketValueDate] = useState<string | undefined>(undefined);
+  // #976：已写入快照的更新记录详情（只读）
+  const [overrideDetail, setOverrideDetail] = useState<{
+    platformCode: string;
+    valueDate: string;
+  } | null>(null);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [detailRow, setDetailRow] = useState<CashFlowRow | null>(null);
   const [sameDayRow, setSameDayRow] = useState<CashFlowRow | null>(null);
@@ -308,14 +319,14 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         },
         {
           key: "inflow",
-          label: "本期流入",
+          label: CASH_FLOW_INFLOW_LABEL,
           value: formatSignedCurrency(overview.inflow),
           note: `${flowScope} · ${flowNote}`,
           warn: false,
         },
         {
           key: "outflow",
-          label: "本期流出",
+          label: CASH_FLOW_OUTFLOW_LABEL,
           value: formatSignedCurrency(overview.outflow),
           note: `${flowScope} · ${flowNote}`,
           warn: false,
@@ -377,22 +388,45 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
       );
     }
     if (row.action.kind === "revoke") {
+      // #976：更新记录相关入口均依赖 admin 端点（列表 / reference / 审计），
+      // 非 admin 只读浏览时不给写入口与详情，避免点开即 403
+      if (!isAdmin) return null;
+      // #976：未写入快照的更新记录 = 原记录上「修改」（同键 upsert，一天一条）+ 撤销（删除）
       return (
-        <RowActionButton
-          icon={Undo}
-          label={row.action.label}
-          destructive
-          testId="row-action"
-          onClick={() => setRevokeRow(row)}
-        />
+        <div className="flex items-center justify-end gap-1">
+          {row.baked === false && (
+            <RowActionButton
+              icon={Pencil}
+              label="修改"
+              testId="row-edit"
+              onClick={() => {
+                setMarketValuePlatform(row.platform_code);
+                setMarketValueDate(row.cash_date);
+                setMarketValueOpen(true);
+              }}
+            />
+          )}
+          <RowActionButton
+            icon={Undo}
+            label={row.action.label}
+            destructive
+            testId="row-action"
+            onClick={() => setRevokeRow(row)}
+          />
+        </div>
       );
     }
+    if (row.is_override && !isAdmin) return null;
     return (
       <RowActionButton
         icon={Info}
         label={row.action.label}
         testId="row-action"
-        onClick={() => openDetail(row)}
+        onClick={() =>
+          row.is_override
+            ? setOverrideDetail({ platformCode: row.platform_code, valueDate: row.cash_date })
+            : openDetail(row)
+        }
       />
     );
   };
@@ -416,7 +450,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
     return (
       <div className="rounded-md border bg-muted/30 p-3 text-sm" data-testid="recon-block">
         <div className="mb-2 font-medium">
-          {pname(origin.platform_code)} · {origin.cash_date} 当日余额对账
+          {pname(origin.platform_code)} · {origin.cash_date} 当日可用现金对账
         </div>
         <div className="flex items-center justify-between py-0.5">
           <span className="text-muted-foreground">
@@ -439,16 +473,16 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         )}
         {hasOverride && (
           <div className="py-0.5 text-xs text-muted-foreground">
-            同日现金重估（绝对值覆盖）吸收当日增量，日终以重估值为准。
+            同日更新可用现金以更新值作为当日可用现金（吸收当日已生效增量），日终以更新值为准。
           </div>
         )}
         {hiddenCount > 0 && (
           <div className="py-0.5 text-xs text-warning-foreground" data-testid="day-truncated">
-            另有 {hiddenCount} 笔超出单次取数上限（{groupRows.length} 笔）未列入，故上方明细加总不等于当日余额；当日余额仍为后端权威值。
+            另有 {hiddenCount} 笔超出单次取数上限（{groupRows.length} 笔）未列入，故上方明细加总不等于当日可用现金；当日可用现金仍为后端权威值。
           </div>
         )}
         <div className="mt-1 flex items-center justify-between border-t pt-1 font-medium">
-          <span>当日余额</span>
+          <span>当日可用现金</span>
           <span className="number-cell">{formatBalanceCurrency(end)}</span>
         </div>
       </div>
@@ -500,7 +534,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
   };
 
   // 同日取数上界 = 后端 MAX_PAGE_SIZE（100）。单平台单日超出时明细与合计会被静默截断，
-  // 而「当日余额」仍取后端权威值 → 期初 + 明细 ≠ 日终，必须显式说出来（#727 L2 N3）。
+  // 而「当日可用现金」仍取后端权威值 → 期初 + 明细 ≠ 日终，必须显式说出来（#727 L2 N3）。
   const dayHiddenCount =
     dayData && dayData.total > dayGroupRows.length ? dayData.total - dayGroupRows.length : 0;
 
@@ -599,19 +633,22 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         {isMobile ? <List className="mr-2 h-4 w-4" /> : null}
         转移记录
       </Button>
-      <Button
-        variant="outline"
-        size={isMobile ? "sm" : "default"}
-        data-testid="btn-market-value"
-        className={cn(isMobile && "flex-1")}
-        onClick={() => {
-          setMarketValuePlatform(undefined);
-          setMarketValueOpen(true);
-        }}
-      >
-        {isMobile ? <Pencil className="mr-2 h-4 w-4" /> : null}
-        {isMobile ? "更新市值" : "更新现金市值"}
-      </Button>
+      {isAdmin && (
+        <Button
+          variant="outline"
+          size={isMobile ? "sm" : "default"}
+          data-testid="btn-market-value"
+          className={cn(isMobile && "flex-1")}
+          onClick={() => {
+            setMarketValuePlatform(undefined);
+            setMarketValueDate(undefined);
+            setMarketValueOpen(true);
+          }}
+        >
+          {isMobile ? <Pencil className="mr-2 h-4 w-4" /> : null}
+          更新可用现金
+        </Button>
+      )}
     </>
   );
 
@@ -677,7 +714,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
             <CardTitle>{isMobile ? "明细" : "现金流水明细"}</CardTitle>
             {!isMobile && (
               <CardDescription>
-                调仓配对现金腿 · 申赎确认 · 现金分红 · 平台间转移 · 手动重估
+                调仓配对现金腿 · 申赎确认 · 现金分红 · 平台间转移 · 手动更新可用现金
               </CardDescription>
             )}
           </div>
@@ -751,7 +788,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                         <span className="number-cell font-medium">{cashFlowAmountText(row)}</span>
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">
-                        当日余额 · {pname(row.platform_code)}{" "}
+                        当日可用现金 · {pname(row.platform_code)}{" "}
                         {formatBalanceCurrency(row.platform_end_of_day_balance)}
                         {note ? ` ｜ ${note}` : ""}
                         {row.status.note ? ` ｜ ${row.status.note}` : ""}
@@ -782,7 +819,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                     <TableHead>流水类型</TableHead>
                     <TableHead>来源 / 去向</TableHead>
                     <TableHead className="number-cell">金额</TableHead>
-                    <TableHead className="number-cell">当日余额</TableHead>
+                    <TableHead className="number-cell">当日可用现金</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
@@ -907,6 +944,19 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         open={marketValueOpen}
         onOpenChange={setMarketValueOpen}
         defaultPlatformCode={marketValuePlatform}
+        defaultValueDate={marketValueDate}
+        onViewDetail={(platformCode, valueDate) => {
+          setMarketValueOpen(false);
+          setOverrideDetail({ platformCode, valueDate });
+        }}
+      />
+      <CashOverrideDetailDialog
+        portfolioCode={code}
+        open={!!overrideDetail}
+        onOpenChange={(o) => !o && setOverrideDetail(null)}
+        platformCode={overrideDetail?.platformCode ?? null}
+        platformName={overrideDetail ? pname(overrideDetail.platformCode) : undefined}
+        valueDate={overrideDetail?.valueDate ?? null}
       />
 
       {/* 流水详情弹窗 */}
@@ -1203,8 +1253,16 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         <DialogContent className="sm:max-w-[760px]" data-testid="breakdown-dialog">
           <DialogHeader>
             <DialogTitle>按平台现金构成</DialogTitle>
-            <DialogDescription>
-              每行 = 页头四卡在「筛选该平台」下会显示的值；合计行 = 组合口径（无平台筛选时与四卡一致）。「看明细」应用该平台筛选并关闭弹窗；「更新」以该平台预选启动「更新现金市值」。
+            <DialogDescription className="space-y-1">
+              <span className="block" data-testid="breakdown-range">
+                {cashFlowRangeCaption(listParams.from_date, listParams.to_date)}
+              </span>
+              <span className="block">
+                每行 = 页头四卡在「筛选该平台」下会显示的值；合计行 = 组合口径（无平台筛选时与四卡一致）。「看明细」应用该平台筛选并关闭弹窗；「更新」以该平台预选启动「更新可用现金」。
+              </span>
+              <span className="block">
+                随状态/类型筛选；区间流入/流出为区间内已生效（不含重估），可用现金、在途资金为当前时点值。
+              </span>
             </DialogDescription>
           </DialogHeader>
           {breakdownIsError && (
@@ -1241,11 +1299,16 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                         updateAppliedFilters({ platformFilter: r.platform_code });
                         setBreakdownOpen(false);
                       }}
-                      onUpdate={() => {
-                        setMarketValuePlatform(r.platform_code);
-                        setBreakdownOpen(false);
-                        setMarketValueOpen(true);
-                      }}
+                      onUpdate={
+                        isAdmin
+                          ? () => {
+                              setMarketValuePlatform(r.platform_code);
+                              setMarketValueDate(undefined);
+                              setBreakdownOpen(false);
+                              setMarketValueOpen(true);
+                            }
+                          : undefined
+                      }
                     />
                   ))}
                   <BreakdownCard
@@ -1264,8 +1327,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                       <TableHead>平台</TableHead>
                       <TableHead className="number-cell">可用现金</TableHead>
                       <TableHead className="number-cell">在途资金</TableHead>
-                      <TableHead className="number-cell">本期流入</TableHead>
-                      <TableHead className="number-cell">本期流出</TableHead>
+                      <TableHead className="number-cell">{CASH_FLOW_INFLOW_LABEL}</TableHead>
+                      <TableHead className="number-cell">{CASH_FLOW_OUTFLOW_LABEL}</TableHead>
                       <TableHead className="text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1294,18 +1357,21 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                           >
                             看明细
                           </Button>
-                          <Button
-                            variant="link"
-                            size="sm"
-                            data-testid="breakdown-update"
-                            onClick={() => {
-                              setMarketValuePlatform(r.platform_code);
-                              setBreakdownOpen(false);
-                              setMarketValueOpen(true);
-                            }}
-                          >
-                            更新
-                          </Button>
+                          {isAdmin && (
+                            <Button
+                              variant="link"
+                              size="sm"
+                              data-testid="breakdown-update"
+                              onClick={() => {
+                                setMarketValuePlatform(r.platform_code);
+                                setMarketValueDate(undefined);
+                                setBreakdownOpen(false);
+                                setMarketValueOpen(true);
+                              }}
+                            >
+                              更新
+                            </Button>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -1322,7 +1388,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
               )}
               {(toAmount(breakdown.recon.inflow) !== 0 || toAmount(breakdown.recon.outflow) !== 0) && (
                 <p className="text-xs text-muted-foreground">
-                  流入/流出各行<b>含</b>平台间转移（对该平台是真进出，与筛该平台时四卡一致）；合计行为<b>组合口径</b>、平台间转移属内部搬运不计，故这两列行和 ≠ 合计：差 = 本期已生效转移（转出{" "}
+                  流入/流出各行<b>含</b>平台间转移（对该平台是真进出，与筛该平台时四卡一致）；合计行为<b>组合口径</b>、平台间转移属内部搬运不计，故这两列行和 ≠ 合计：差 = 区间内已生效转移（转出{" "}
                   {/* 转出/转入按绝对值展示——「转出 -5,000.00」的负号与词义冗余（#727 N3） */}
                   {formatNumber(Math.abs(toAmount(breakdown.recon.outflow)), 2)} / 转入 {formatNumber(Math.abs(toAmount(breakdown.recon.inflow)), 2)}
                   ，在途腿未生效不计）。可用现金 / 在途资金是时点值，行和 = 合计。
@@ -1353,10 +1419,10 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
       <ConfirmDialog
         open={!!revokeRow}
         onOpenChange={(o) => !o && setRevokeRow(null)}
-        title="撤销现金重估"
+        title="撤销更新记录"
         description={
           revokeRow
-            ? `将删除 ${pname(revokeRow.platform_code)} 在 ${revokeRow.cash_date} 的现金覆盖记录，该日现金回退到自然计算值；若已生成快照需重算才生效。`
+            ? `将删除 ${pname(revokeRow.platform_code)} 在 ${revokeRow.cash_date} 的更新记录（留审计，不可恢复），该日可用现金回退到更新前值。`
             : undefined
         }
         confirmText="确认撤销"
@@ -1405,8 +1471,8 @@ function BreakdownCard({
       <div className="mt-2 divide-y text-sm">
         <KvLine k="可用现金" v={formatBalanceCurrency(available)} />
         <KvLine k="在途资金" v={formatBalanceCurrency(inTransit)} />
-        <KvLine k="本期流入" v={formatSignedCurrency(inflow)} />
-        <KvLine k="本期流出" v={formatSignedCurrency(outflow)} />
+        <KvLine k={CASH_FLOW_INFLOW_LABEL} v={formatSignedCurrency(inflow)} />
+        <KvLine k={CASH_FLOW_OUTFLOW_LABEL} v={formatSignedCurrency(outflow)} />
       </div>
       {(onDrill || onUpdate) && (
         <div className="mt-2 flex justify-end gap-2">

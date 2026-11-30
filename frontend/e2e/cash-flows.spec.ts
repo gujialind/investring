@@ -377,6 +377,11 @@ test.describe('现金流水页（#725，双端）', () => {
     const breakdown = dialogByTitle(page, '按平台现金构成');
     await breakdown.waitFor({ timeout: 10_000 });
     await expect(breakdown.getByTestId('breakdown-row').first()).toBeVisible();
+    // #976：区间口径可见——标题直达筛选器日期，流量列统一「区间流入/流出」
+    await expect(breakdown.getByTestId('breakdown-range')).toContainText('统计区间');
+    await expect(breakdown.getByText('区间流入').first()).toBeVisible();
+    await expect(breakdown.getByText('区间流出').first()).toBeVisible();
+    await expect(breakdown).not.toContainText('本期');
     if (!isMobile) {
       // 合计行无「更新」：构成表最后一行（合计）不含 breakdown-update
       const table = breakdown.getByTestId('breakdown-table');
@@ -386,11 +391,11 @@ test.describe('现金流水页（#725，双端）', () => {
     // 「看明细」钻穿：应用该平台筛选并关闭弹窗
     await breakdown.getByTestId('breakdown-drill').first().click();
     await expect(breakdown).toBeHidden({ timeout: 15_000 });
-    // 重新打开 → 「更新」以该平台预选启动更新现金市值
+    // 重新打开 → 「更新」以该平台预选启动更新可用现金
     await page.getByTestId('open-breakdown').click();
     await breakdown.waitFor({ timeout: 10_000 });
     await breakdown.getByTestId('breakdown-update').first().click();
-    const mmv = dialogByTitle(page, '更新现金市值');
+    const mmv = dialogByTitle(page, '更新可用现金');
     await mmv.waitFor({ timeout: 10_000 });
     await expect(mmv.getByTestId('platform-trigger').filter({ hasText: '华宝证券' })).toBeVisible();
 
@@ -918,6 +923,122 @@ test.describe('现金流水页（#725，双端）', () => {
       expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
     });
   }
+});
+
+// #976：手动更新可用现金在流水页的两种行形态——未写入快照可「修改 / 撤销」，
+// 已写入快照只读「详情」（更新前 / 已更新为 / 差额 / 提交时参照值 / 变更历史）。
+test.describe('更新记录行操作与详情（#976）', () => {
+  test('待生效行：修改预填原记录 + 撤销两段式；已生效行：只读记录详情', async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    const errors = collectPageErrors(page);
+    const headers = await openAppAndAuth(page);
+    const d = await nearestTradingDay(page, headers);
+
+    // ---- 组合 A：无快照 → 待生效，「修改」原记录预填 + 「撤销」删除（留审计） ----
+    const codeA = isolatedPortfolioCode('E2E976', testInfo, 'U');
+    await post(page, headers, '/api/portfolios', {
+      code: codeA,
+      name: `更新记录待生效 ${codeA}`,
+    });
+    await seedSubscription(page, headers, codeA, d);
+    await post(page, headers, `/api/positions/portfolio/${codeA}/cash-position`, {
+      platform_code: PLATFORM,
+      cash_amount: 41000,
+      update_date: d,
+    });
+    await gotoPortfolioSubpage(page, codeA as PortfolioCode, 'cash-flows');
+
+    const revalueRow = () =>
+      page.getByTestId('cash-flow-row').filter({ hasText: '手动更新可用现金' });
+    await expect(revalueRow()).toBeVisible({ timeout: 15_000 });
+    await expect(revalueRow()).toContainText('待生效');
+    await expect(revalueRow()).toContainText('该日尚无快照，生成当日快照后生效');
+
+    // 修改：同一 (平台, 日期) 原地更新，弹窗预填平台 / 更新日期 / 已更新值
+    await revalueRow().getByTestId('row-edit').click();
+    const editDlg = dialogByTitle(page, '更新可用现金');
+    await editDlg.waitFor();
+    await expect(editDlg.getByTestId('platform-trigger')).toContainText('华宝证券');
+    await expect(editDlg.locator('#cash-update-date')).toHaveText(d);
+    await expect(editDlg.getByLabel('实际余额（元）')).toHaveValue('41000');
+    await expect(editDlg.getByRole('button', { name: '保存修改' })).toBeVisible();
+    await editDlg.getByRole('button', { name: '取消' }).click();
+    await expect(editDlg).toBeHidden();
+
+    // 撤销两段式：取消不发 DELETE，确认才删
+    let deleteCount = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'DELETE') deleteCount += 1;
+    });
+    const confirmDialog = page.getByRole('alertdialog');
+    await revalueRow().getByTestId('row-action').click();
+    await expect(confirmDialog.getByText('撤销更新记录')).toBeVisible();
+    await expect(confirmDialog).toContainText('留审计，不可恢复');
+    await expect(confirmDialog).toContainText('该日可用现金回退到更新前值');
+    await confirmDialog.getByRole('button', { name: '取消' }).click();
+    expect(deleteCount).toBe(0);
+    await expect(revalueRow()).toBeVisible();
+
+    await revalueRow().getByTestId('row-action').click();
+    await confirmDialog.getByRole('button', { name: '确认撤销' }).click();
+    const undoToast = page.getByTestId('toast-card').filter({ hasText: '已撤销' });
+    await expect(undoToast).toBeVisible({ timeout: 10_000 });
+    await expect(undoToast).toContainText('更新记录已删除');
+    await expect(revalueRow()).toHaveCount(0);
+
+    // ---- 组合 B：写入后生成快照 → 已生效，行内「详情」= 只读记录详情 ----
+    const codeB = isolatedPortfolioCode('E2E976', testInfo, 'B');
+    await post(page, headers, '/api/portfolios', {
+      code: codeB,
+      name: `更新记录已生效 ${codeB}`,
+    });
+    await seedSubscription(page, headers, codeB, d);
+    await post(page, headers, `/api/positions/portfolio/${codeB}/cash-position`, {
+      platform_code: PLATFORM,
+      cash_amount: 41000,
+      update_date: d,
+    });
+    await post(page, headers, '/api/snapshots/generate', {
+      portfolio_code: codeB,
+      target_date: d,
+    });
+    await gotoPortfolioSubpage(page, codeB as PortfolioCode, 'cash-flows');
+
+    const bakedRow = page
+      .getByTestId('cash-flow-row')
+      .filter({ hasText: '手动更新可用现金' });
+    await expect(bakedRow).toBeVisible({ timeout: 15_000 });
+    await expect(bakedRow).toContainText('已生效');
+    // 已写入快照的行不提供「修改」，只有只读详情
+    await expect(bakedRow.getByTestId('row-edit')).toHaveCount(0);
+
+    await bakedRow.getByTestId('row-action').click();
+    const detail = dialogByTitle(page, /更新记录详情/);
+    await detail.waitFor();
+    // testid 就落在 DialogContent 自身，detail 是其同一节点而非祖先容器，
+    // 故不能用 detail.getByTestId 锚定（descendant 搜索匹配不到自身）
+    await expect(detail).toHaveAttribute('data-testid', 'cash-detail-dialog');
+    await expect(detail).toContainText('已生效');
+    await expect(detail).toContainText(`已写入 ${d} 快照`);
+    // 生效值 / 对照值 / 差额 / 提交时参照值（审计 reference_cash）
+    await expect(detail).toContainText('更新前（实时）');
+    await expect(detail).toContainText('¥40,000.00');
+    await expect(detail).toContainText('已更新为');
+    await expect(detail).toContainText('¥41,000.00');
+    await expect(detail).toContainText('+¥1,000.00');
+    await expect(detail).toContainText('提交时参照值');
+    await expect(detail).toContainText('变更历史');
+    await expect(detail).toContainText('提交');
+    await expect(detail.getByRole('link', { name: '前往快照管理' })).toBeVisible();
+    // 已退役口径不得回到界面
+    await expect(detail).not.toContainText('自然值');
+    await expect(detail).not.toContainText('写入时计算值');
+    await expect(detail).not.toContainText('待重算');
+    await detail.getByRole('button', { name: '关闭' }).click();
+    await expect(detail).toBeHidden();
+
+    expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
+  });
 });
 
 test.describe('现金转移撤销（#788，双端）', () => {

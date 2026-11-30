@@ -2,10 +2,12 @@ import { request } from "./client";
 import { PaginatedResponse } from "@/types/common";
 import { LoginLog, AuditLog, ErrorLog } from "@/types/log";
 
-// 日志查询通用分页参数
+// 日志查询通用分页参数；#976 起审计日志支持按资源过滤（供更新记录详情取单条历史）
 interface LogQueryParams {
   page?: number;
   page_size?: number;
+  resource_type?: string;
+  resource_id?: string;
 }
 
 // 三个日志端点后端统一返回 Paginated*Response（{items,total,page,page_size}，#512）。

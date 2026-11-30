@@ -399,7 +399,7 @@ def unbaked_override_portfolio(test_db) -> str:
 
 
 class TestRevalueBaking:
-    """PR #726 评审：重估行 settled = 覆盖已烘焙进快照，未烘焙标「待重算」。"""
+    """PR #726 评审：重估行 settled = 覆盖已烘焙进快照，未烘焙标「待生效」。"""
 
     def test_unbaked_override_is_unsettled_and_leaves_available_alone(
         self, test_db, client, admin_headers, unbaked_override_portfolio
@@ -409,10 +409,12 @@ class TestRevalueBaking:
         )
         assert row["cash_date"] == D1.isoformat()
         assert row["settled"] is False
+        assert row["baked"] is False
+        assert row["action"] == {"label": "撤销", "kind": "revoke"}
         assert row["status"] == {
             "variant": "warning",
-            "label": "待重算",
-            "note": "覆盖尚未烘焙进快照，需重算快照后生效",
+            "label": "待生效",
+            "note": "该日尚无快照，生成当日快照后生效",
         }
         # 可用现金不含未烘焙的覆盖：仍是 D0 基线
         overview = _overview(client, admin_headers, portfolio=BAKE_PORTFOLIO)
@@ -443,7 +445,7 @@ class TestRevalueBaking:
             if row["origin_ref"]["id"] == today_override.id
         )
         assert today_row["settled"] is False
-        assert today_row["status"]["label"] == "待重算"
+        assert today_row["status"]["label"] == "待生效"
 
         result = generate_daily_snapshots(test_db, BAKE_PORTFOLIO, D1)
         assert result["success"] is True, result
@@ -454,6 +456,8 @@ class TestRevalueBaking:
             flow_type="revalue", from_date=D1, to_date=D1,
         )
         assert row["settled"] is True
+        assert row["baked"] is True
+        assert row["action"] == {"label": "详情", "kind": "detail"}
         assert row["status"] == {"variant": "neutral", "label": "已生效", "note": None}
         overview = _overview(client, admin_headers, portfolio=BAKE_PORTFOLIO)
         assert Decimal(overview["available"]) == OVERRIDE
@@ -465,4 +469,4 @@ class TestRevalueBaking:
             if r["origin_ref"]["id"] == today_override.id
         )
         assert still_unbaked["settled"] is False
-        assert still_unbaked["status"]["label"] == "待重算"
+        assert still_unbaked["status"]["label"] == "待生效"
