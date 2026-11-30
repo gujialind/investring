@@ -238,13 +238,17 @@ function shotName(path, device, theme) {
   return `${slug}-${device}${suffix}.png`;
 }
 
+async function openMobileFilterTrigger(page) {
+  const trigger = page.getByRole('button', { name: /^筛选/ });
+  await trigger.waitFor({ state: 'visible', timeout: 15_000 });
+  await trigger.click();
+}
+
 /** 打开态浮层取证：交互同步点沿用 e2e/helpers 的 popper 挂载/卸载语义（不裸 waitFor） */
 async function runScenario(page, scenario, device) {
   if (scenario === 'mobile-filter-draft') {
     if (device !== 'mobile') return { close: async () => {} };
-    const trigger = page.getByRole('button', { name: /^筛选/ });
-    await trigger.waitFor({ state: 'visible', timeout: 15_000 });
-    await trigger.click();
+    await openMobileFilterTrigger(page);
     const sheet = page.getByRole('dialog', { name: '筛选' });
     await sheet.waitFor({ state: 'visible', timeout: 15_000 });
     return { close: async () => {
@@ -355,9 +359,7 @@ async function runScenario(page, scenario, device) {
   // trade-date-range：移动端先展开折叠筛选面板（helpers.openFilterPanelIfMobile 同形态：
   // waitFor visible 再 click，避免 count() 竞态跳过展开）
   if (device === 'mobile') {
-    const filterTrigger = page.getByRole('button', { name: /^筛选/ });
-    await filterTrigger.waitFor({ state: 'visible', timeout: 15_000 });
-    await filterTrigger.click();
+    await openMobileFilterTrigger(page);
   }
   await page.locator('button[title="确认日期"]').click();
   const popper = page.locator('[data-radix-popper-content-wrapper]');
@@ -447,6 +449,8 @@ for (const device of opts.devices) {
         } else {
           console.log(`✔ [${device}/${theme}] portfolio-back-to-top desktop unchanged`);
         }
+      } else if (opts.scenario === 'mobile-filter-draft' && device !== 'mobile') {
+        console.log(`✔ [${device}/${theme}] mobile-filter-draft desktop skipped（移动端专属场景）`);
       } else if (opts.scenario && !loginOnly) {
         const handle = await runScenario(page, opts.scenario, device);
         await page.waitForTimeout(300); // 浮层入场收尾

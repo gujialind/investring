@@ -101,7 +101,7 @@ interface CashFlowFilters {
   flowTypeFilter: CashFlowType | undefined;
 }
 
-function defaultFilters(): CashFlowFilters {
+function createDefaultCashFlowFilters(): CashFlowFilters {
   return {
     range: defaultRange(),
     statusFilter: undefined,
@@ -146,7 +146,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
   const isMobile = variant === "mobile";
 
   // 筛选状态（visual-spec §9）：空字段 undefined，axios 不传参；移动端先编辑草稿，应用后生效
-  const defaults = useMemo(() => defaultFilters(), []);
+  const filterDefaults = useMemo(() => createDefaultCashFlowFilters(), []);
   const {
     applied: filters,
     draft: draftFilters,
@@ -160,7 +160,9 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
     resetDraft,
     resetApplied,
     apply,
-  } = useDraftFilters<CashFlowFilters>(defaults, defaults, (draft) => filterDateRangeError(draft.range));
+  } = useDraftFilters<CashFlowFilters>(filterDefaults, createDefaultCashFlowFilters, (draft) =>
+    filterDateRangeError(draft.range)
+  );
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -508,10 +510,10 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
     values: CashFlowFilters,
     update: (patch: Partial<CashFlowFilters>) => void,
     mobile: boolean,
-    onReset: () => void,
+    onReset?: () => void,
   ) => {
-    const rangeWidth = mobile ? "h-9 w-full" : "h-9 w-[240px]";
-    const selectWidth = mobile ? "h-9 w-full" : "h-9 w-[160px]";
+    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
+    const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[160px]";
     return (
       <>
         <DateRangePicker
@@ -682,7 +684,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
           {isMobile ? (
             <MobileFilterSheet
               trigger={
-                <Button variant="outline" size="sm" className="h-9">
+                <Button variant="outline" size="sm" className="h-10">
                   <Filter className="mr-2 h-4 w-4" />
                   筛选
                   {activeFilterCount > 0 && (
@@ -705,7 +707,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
               }}
             >
               <div className="grid grid-cols-1 gap-2">
-                {renderFilterControls(draftFilters, setDraft, true, resetDraft)}
+                {renderFilterControls(draftFilters, setDraft, true)}
               </div>
             </MobileFilterSheet>
           ) : (

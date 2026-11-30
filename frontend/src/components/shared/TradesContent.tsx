@@ -157,7 +157,7 @@ function defaultTradeRange(): DateRange {
   return { from: subYears(new Date(), 1), to: new Date() };
 }
 
-function defaultTradeFilters(): TradeFilters {
+function createDefaultTradeFilters(): TradeFilters {
   return {
     statusFilter: undefined,
     tradeTypeFilter: undefined,
@@ -225,7 +225,7 @@ export default function TradesContent({
 
   // 筛选状态（#126 服务端筛选）：桌面即时应用，移动 sheet 内先编辑草稿。
   // #595：initial* 仅作 useDraftFilters 初值（一次性），用户进入后可自行清空/改选。
-  const filterDefaults = useMemo(() => defaultTradeFilters(), []);
+  const filterDefaults = useMemo(() => createDefaultTradeFilters(), []);
   const {
     applied: appliedFilters,
     draft: draftFilters,
@@ -246,7 +246,7 @@ export default function TradesContent({
       productFilters: normalizedInitialProduct ? [normalizedInitialProduct] : undefined,
       platformFilter: initialPlatform || undefined,
     },
-    filterDefaults,
+    createDefaultTradeFilters,
     (draft) => filterDateRangeError(draft.tradeRange, draft.confirmRange)
   );
   const [page, setPage] = useState(1);
@@ -576,7 +576,7 @@ export default function TradesContent({
   }, [confirmState, confirmingTrade]);
 
   // 筛选栏控件（visual-spec §9）：顺序 = 交易日期区间 → 确认日期区间 → 状态 → 产品 → 平台 → 类型；
-  // 控件统一 h-9，下拉走 ui/select（「全部 X」用 "all" 哨兵，Radix SelectItem 不允许空串值）；
+  // 控件统一 h-9（桌面）/h-10（移动 sheet），下拉走 ui/select（「全部 X」用 "all" 哨兵，Radix SelectItem 不允许空串值）；
   // 平台为 SearchablePlatformSelect（Popover，null 哨兵）；
   // 产品为 ProductFilterDialog 多选弹窗触发按钮（#155），outline 风格同筛选栏。
   // 同一份控件渲染器只替换值来源与更新回调：桌面写 applied，移动写 draft。
@@ -584,7 +584,7 @@ export default function TradesContent({
     values: TradeFilters,
     update: (patch: Partial<TradeFilters>) => void,
     mobile: boolean,
-    onReset: () => void
+    onReset?: () => void
   ) => {
     const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
@@ -1285,7 +1285,7 @@ export default function TradesContent({
               }}
             >
               <div className="grid grid-cols-1 gap-3">
-                {renderFilterControls(draftFilters, setDraft, true, resetDraft)}
+                {renderFilterControls(draftFilters, setDraft, true)}
               </div>
             </MobileFilterSheet>
           ) : (

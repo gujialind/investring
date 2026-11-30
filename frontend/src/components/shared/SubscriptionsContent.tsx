@@ -164,7 +164,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
     apply: applyFilters,
   } = useDraftFilters<SubscriptionFilters>(
     filterDefaults,
-    filterDefaults,
+    createDefaultSubscriptionFilters,
     (draft) => filterDateRangeError(draft.applyRange, draft.confirmRange)
   );
   const [page, setPage] = useState(1);
@@ -369,7 +369,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
     values: SubscriptionFilters,
     update: (patch: Partial<SubscriptionFilters>) => void,
     mobile: boolean,
-    onReset: () => void
+    onReset?: () => void
   ) => {
     const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
@@ -713,7 +713,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
             <div className="mb-3 space-y-2">
               <MobileFilterSheet
                 trigger={
-                  <Button variant="outline" size="sm" className="h-9">
+                  <Button variant="outline" size="sm" className="h-10">
                     <Filter className="mr-2 h-4 w-4" />
                     筛选
                     {activeFilterCount > 0 && (
@@ -736,7 +736,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
                 }}
               >
                 <div className="grid grid-cols-1 gap-2">
-                  {filterControls(draftFilters, setDraft, true, resetDraft)}
+                  {filterControls(draftFilters, setDraft, true)}
                 </div>
               </MobileFilterSheet>
             </div>

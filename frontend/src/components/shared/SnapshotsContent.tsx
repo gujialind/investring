@@ -99,7 +99,7 @@ interface SnapshotFilters {
   snapshotRange: DateRange | undefined;
 }
 
-function defaultSnapshotFilters(): SnapshotFilters {
+function createDefaultSnapshotFilters(): SnapshotFilters {
   return { snapshotRange: defaultSnapshotRange() };
 }
 
@@ -127,7 +127,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
   const addToast = useUIStore((state) => state.addToast);
 
   // 快照日期筛选（#152）：默认最近 1 年；X 清空 = 不按日期过滤；移动端先编辑草稿，应用后生效
-  const defaults = useMemo(() => defaultSnapshotFilters(), []);
+  const filterDefaults = useMemo(() => createDefaultSnapshotFilters(), []);
   const {
     applied: filters,
     draft: draftFilters,
@@ -141,7 +141,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
     resetDraft,
     resetApplied,
     apply,
-  } = useDraftFilters<SnapshotFilters>(defaults, defaults, (draft) =>
+  } = useDraftFilters<SnapshotFilters>(filterDefaults, createDefaultSnapshotFilters, (draft) =>
     filterDateRangeError(draft.snapshotRange)
   );
   const snapshotRange = filters.snapshotRange;
@@ -538,7 +538,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
             <div className="mb-3">
               <MobileFilterSheet
                 trigger={
-                  <Button type="button" variant="outline" size="sm" className="h-9">
+                  <Button type="button" variant="outline" size="sm" className="h-10">
                     <Filter className="mr-2 h-4 w-4" />
                     筛选
                     {hasNonDefaultRange && (
@@ -563,7 +563,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
                   onChange={(range) => setDraft({ snapshotRange: range })}
                   placeholder="快照日期"
                   numberOfMonths={1}
-                  className="h-9 w-full"
+                  className="h-10 w-full"
                 />
               </MobileFilterSheet>
             </div>

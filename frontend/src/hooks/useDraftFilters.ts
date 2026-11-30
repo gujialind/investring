@@ -8,9 +8,10 @@ import {
   type FilterPatch,
 } from "@/lib/draftFilter";
 
+// 默认值在重置时现算，确保跨午夜后日期区间仍按当前日期计算。
 export function useDraftFilters<T extends object>(
   initial: T,
-  defaults: T,
+  createDefaults: () => T,
   validate?: (draft: T) => string | null | undefined,
 ) {
   const [state, dispatch] = useReducer(
@@ -19,8 +20,9 @@ export function useDraftFilters<T extends object>(
     { applied: initial, draft: initial, open: false },
   );
   const error = validate?.(state.draft) ?? null;
+  const isValid = error === null;
   const apply = () => {
-    if (error) return false;
+    if (!isValid) return false;
     dispatch({ type: "apply" });
     return true;
   };
@@ -30,13 +32,13 @@ export function useDraftFilters<T extends object>(
     draft: state.draft,
     isOpen: state.open,
     error,
-    isValid: error === null,
+    isValid,
     setApplied: (patch: FilterPatch<T>) => dispatch({ type: "setApplied", patch }),
     setDraft: (patch: FilterPatch<T>) => dispatch({ type: "setDraft", patch }),
     openDraft: () => dispatch({ type: "open" }),
     discardDraft: () => dispatch({ type: "discard" }),
-    resetDraft: () => dispatch({ type: "resetDraft", value: defaults }),
-    resetApplied: () => dispatch({ type: "resetApplied", value: defaults }),
+    resetDraft: () => dispatch({ type: "resetDraft", value: createDefaults() }),
+    resetApplied: () => dispatch({ type: "resetApplied", value: createDefaults() }),
     apply,
   };
 }

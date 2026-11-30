@@ -109,13 +109,15 @@ interface ShareChangeEventFilters {
   exRange: DateRange | undefined;
 }
 
-const DEFAULT_EVENT_FILTERS: ShareChangeEventFilters = {
-  status: undefined,
-  eventType: undefined,
-  products: undefined,
-  platform: undefined,
-  exRange: undefined,
-};
+function createDefaultEventFilters(): ShareChangeEventFilters {
+  return {
+    status: undefined,
+    eventType: undefined,
+    products: undefined,
+    platform: undefined,
+    exRange: undefined,
+  };
+}
 
 // 状态徽标统一走 Badge variant 语义映射（#127，visual-spec §1.3）；
 // 文案单点迁至 event-detail-dialog 的 EVENT_STATUS_LABELS（#754，列表列与详情弹窗共用）
@@ -187,7 +189,7 @@ export default function ShareChangeEventsContent({
       platform: initialPlatform || undefined,
       exRange: undefined,
     },
-    DEFAULT_EVENT_FILTERS,
+    createDefaultEventFilters,
     (draft) => filterDateRangeError(draft.exRange)
   );
   const [page, setPage] = useState(1);
@@ -418,7 +420,7 @@ export default function ShareChangeEventsContent({
     values: ShareChangeEventFilters,
     update: (patch: Partial<ShareChangeEventFilters>) => void,
     mobile: boolean,
-    onReset: () => void
+    onReset?: () => void
   ) => {
     const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
@@ -875,7 +877,7 @@ export default function ShareChangeEventsContent({
             <div className="mb-3 space-y-2">
               <MobileFilterSheet
                 trigger={
-                  <Button variant="outline" size="sm" className="h-9">
+                  <Button variant="outline" size="sm" className="h-10">
                     <Filter className="mr-2 h-4 w-4" />
                     筛选
                     {activeFilterCount > 0 && (
@@ -898,7 +900,7 @@ export default function ShareChangeEventsContent({
                 }}
               >
                 <div className="grid grid-cols-1 gap-2">
-                  {filterControls(draftFilters, setDraft, true, resetDraft)}
+                  {filterControls(draftFilters, setDraft, true)}
                 </div>
               </MobileFilterSheet>
             </div>

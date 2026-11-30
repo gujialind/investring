@@ -72,6 +72,7 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
 
       await sheet.getByRole('button', { name: '取消', exact: true }).click();
       await expect(sheet).toBeHidden();
+      await expect(trigger).not.toHaveAttribute('aria-controls');
       await expect(trigger).toBeFocused();
       await page.clock.fastForward(400);
       expect(requests).toHaveLength(0);
@@ -221,6 +222,34 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
     await sheet.getByRole('button', { name: '应用筛选', exact: true }).click();
     await applied;
     await expect(sheet).toBeHidden();
+  });
+
+  test('跨午夜后重置仍按当前日期计算默认区间', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', '移动端草稿重置，桌面即时筛选由单独用例覆盖');
+    test.setTimeout(120_000);
+    const path = '/api/trades';
+    const initial = page.waitForResponse((response) => new URL(response.url()).pathname === path && response.status() === 200);
+    await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
+    await initial;
+    await page.clock.install();
+    const nextDay = new Date();
+    nextDay.setDate(nextDay.getDate() + 1);
+    nextDay.setHours(12, 0, 0, 0);
+    await page.clock.setFixedTime(nextDay);
+    const expectedFrom = new Date(nextDay);
+    expectedFrom.setFullYear(nextDay.getFullYear() - 1);
+
+    const { trigger, sheet } = await openSheet(page);
+    await sheet.getByRole('button', { name: '重置', exact: true }).click();
+    await sheet.getByRole('button', { name: '应用筛选', exact: true }).click();
+    await expect(sheet).toBeHidden();
+    await expect(trigger).toHaveText('筛选');
+
+    const reopened = await openSheet(page);
+    await expect(reopened.sheet.getByRole('button', { name: /~/ }).first())
+      .toHaveText(`${toISODate(expectedFrom)} ~ ${toISODate(nextDay)}`);
+    await page.keyboard.press('Escape');
+    await expect(reopened.sheet).toBeHidden();
   });
 });
 
