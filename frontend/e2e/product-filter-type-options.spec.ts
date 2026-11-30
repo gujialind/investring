@@ -132,25 +132,34 @@ async function confirmProductFilterAndApply(
     return url.pathname === path && (url.searchParams.get("products") ?? "").includes(product);
   };
   const isMobile = testInfo.project.name === "mobile";
+  let applying = false;
   let prematureRequests = 0;
   const recordPrematureRequest = (request: Request) => {
-    if (matches(request)) prematureRequests++;
+    if (matches(request) && !applying) prematureRequests++;
   };
   if (isMobile) page.on("request", recordPrematureRequest);
   const desktopQuery = isMobile ? undefined : page.waitForRequest(matches);
+  void desktopQuery?.catch(() => undefined);
 
-  await dlg.getByRole("button", { name: "确定", exact: true }).click();
-  await expect(dlg).toHaveCount(0);
+  try {
+    await dlg.getByRole("button", { name: "确定", exact: true }).click();
+    await expect(dlg).toHaveCount(0);
+    if (isMobile) {
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+      const appliedQuery = page.waitForRequest(matches);
+      void appliedQuery.catch(() => undefined);
+      applying = true;
+      await closeFilterPanelIfMobile(page, testInfo);
+      await appliedQuery;
+    } else {
+      await desktopQuery;
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    }
+  } finally {
+    if (isMobile) page.off("request", recordPrematureRequest);
+  }
   if (isMobile) {
-    await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
     expect(prematureRequests, "移动端子弹窗确定不得触发列表查询").toBe(0);
-    page.off("request", recordPrematureRequest);
-    const appliedQuery = page.waitForRequest(matches);
-    await closeFilterPanelIfMobile(page, testInfo);
-    await appliedQuery;
-  } else {
-    await desktopQuery;
-    await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
   }
 }
 
