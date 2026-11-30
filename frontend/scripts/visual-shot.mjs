@@ -202,6 +202,16 @@ for (const d of opts.devices) {
     process.exit(2);
   }
 }
+if (opts.scenario === 'mobile-filter-draft') {
+  if (!opts.devices.includes('mobile')) {
+    console.error('mobile-filter-draft 仅支持 mobile device');
+    process.exit(2);
+  }
+  if (opts.devices.includes('desktop')) {
+    console.warn('⚠ mobile-filter-draft 忽略 desktop，仅生成移动端截图');
+  }
+  opts.devices = ['mobile'];
+}
 const THEMES = opts.theme === 'both' ? ['light', 'dark'] : [opts.theme];
 opts.out ??= mkdtempSync(join(tmpdir(), 'investring-visual-'));
 mkdirSync(opts.out, { recursive: true });
@@ -247,7 +257,6 @@ async function openMobileFilterTrigger(page) {
 /** 打开态浮层取证：交互同步点沿用 e2e/helpers 的 popper 挂载/卸载语义（不裸 waitFor） */
 async function runScenario(page, scenario, device) {
   if (scenario === 'mobile-filter-draft') {
-    if (device !== 'mobile') return { close: async () => {} };
     await openMobileFilterTrigger(page);
     const sheet = page.getByRole('dialog', { name: '筛选' });
     await sheet.waitFor({ state: 'visible', timeout: 15_000 });
@@ -449,8 +458,6 @@ for (const device of opts.devices) {
         } else {
           console.log(`✔ [${device}/${theme}] portfolio-back-to-top desktop unchanged`);
         }
-      } else if (opts.scenario === 'mobile-filter-draft' && device !== 'mobile') {
-        console.log(`✔ [${device}/${theme}] mobile-filter-draft desktop skipped（移动端专属场景）`);
       } else if (opts.scenario && !loginOnly) {
         const handle = await runScenario(page, opts.scenario, device);
         await page.waitForTimeout(300); // 浮层入场收尾
