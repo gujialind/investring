@@ -91,7 +91,7 @@ export function useUpdatePosition() {
   });
 }
 
-// #595 §4.5：更新现金市值（现金重估，写 manual_market_value 绝对替换）
+// #595 §4.5/#976：更新可用现金（写 manual_market_value 按日期绝对替换）
 // 返回完整响应供调用方处理 warnings / requires_snapshot_regen。
 // 注意：本 hook 只在 onSuccess 做缓存失效，不内置错误 toast——调用方必须自带
 // onError 反馈（当前唯一调用方 CashMarketValueUpdateDialog 已自带）；新增第二个
@@ -114,7 +114,22 @@ export function useUpdateCashPosition(portfolioCode: string) {
   });
 }
 
-// #595 §4.5：查询现金手动覆盖记录
+// #976：该日可用现金（更新前）参照值；选平台 + 选日期即取，供弹窗三形态判定
+export function useCashReference(
+  portfolioCode: string,
+  platformCode: string | null | undefined,
+  valueDate: string | null | undefined,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: [POSITION_QUERY_KEY, portfolioCode, "cash-reference", platformCode, valueDate],
+    queryFn: () => positionApi.getCashReference(portfolioCode, platformCode!, valueDate!),
+    enabled: enabled && !!portfolioCode && !!platformCode && !!valueDate,
+    staleTime: 10 * 1000,
+  });
+}
+
+// #595 §4.5：查询现金更新记录
 export function useListCashOverrides(
   portfolioCode: string,
   params?: { platform_code?: string; start_date?: string; end_date?: string },
@@ -128,7 +143,7 @@ export function useListCashOverrides(
   });
 }
 
-// #595 §4.5：撤销现金手动覆盖
+// #595 §4.5：撤销更新记录（删除记录 + 审计，不可恢复）
 export function useDeleteCashOverride(portfolioCode: string) {
   const queryClient = useQueryClient();
   const addToast = useUIStore((state) => state.addToast);
@@ -136,19 +151,16 @@ export function useDeleteCashOverride(portfolioCode: string) {
   return useMutation({
     mutationFn: ({ platformCode, updateDate }: { platformCode: string; updateDate: string }) =>
       positionApi.deleteCashOverride(portfolioCode, platformCode, updateDate),
-    onSuccess: (result) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [POSITION_QUERY_KEY, portfolioCode] });
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.root });
       // 现金流水页读侧（#727 Blocker）：撤销覆盖会移除重估行并回退日终余额
       queryClient.invalidateQueries({ queryKey: queryKeys.cashFlows.root });
-      // R-6/T-5：requires_snapshot_regen 由后端真算（仅当 value_date ≤ 最新快照日才需重算），
-      // 仅此时提示重算；未入快照的日期撤销即生效，不作过度告警
+      // #976：写入/撤销路径已由 SNAPSHOT_DEPENDENCY 闸门约束，能删的一定未写入快照
       addToast({
         type: "success",
         title: "已撤销",
-        message: result.requires_snapshot_regen
-          ? "覆盖记录已删除，回退到自然计算值；需重新生成快照后持仓生效"
-          : "覆盖记录已删除，回退到自然计算值",
+        message: "更新记录已删除，该日可用现金回退到更新前值",
       });
     },
     onError: (error: unknown) => {

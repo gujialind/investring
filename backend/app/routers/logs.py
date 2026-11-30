@@ -45,10 +45,20 @@ def get_login_logs(
 def get_audit_logs(
     page: Optional[int] = 1,
     page_size: Optional[int] = 20,
+    resource_type: Optional[str] = None,
+    resource_id: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
+    """审计日志（#976 起支持按资源过滤，供更新记录详情取单条记录历史）。
+
+    resource_type / resource_id 均可选、可单独使用；不传时行为与现状一致（全量倒序）。
+    """
     query = db.query(AuditLog).order_by(AuditLog.created_at.desc())
+    if resource_type:
+        query = query.filter(AuditLog.resource_type == resource_type)
+    if resource_id:
+        query = query.filter(AuditLog.resource_id == resource_id)
     return _paginated_response(query, page, page_size, AuditLogResponse, PaginatedAuditLogResponse)
 
 

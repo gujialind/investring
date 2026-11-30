@@ -442,7 +442,7 @@ def test_cash_own_adjustment_and_manual_revaluation_remain_profit(
     cash = Decimal("80") + Decimal(expected_profit)
     create_manual_market_value(
         test_db, portfolio_code=portfolio, platform_code=A, product_code="CASH",
-        record_date=EX, market_value=cash, computed_value=Decimal("80") + Decimal(adjustment),
+        record_date=EX, market_value=cash,
     )
     for day in (EX, MONDAY):
         # 手动覆盖已经固化到 D 日及后续快照，不再读取/重复应用覆盖表。

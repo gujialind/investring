@@ -27,7 +27,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatCurrency, formatSharesUnit, formatNav, formatProductCodeLabel, formatReturnRate, getReturnColorClass, toDateOnly } from "@/lib/utils";
-import { Plus, Loader2, RefreshCw } from "lucide-react";
+import { Plus, Loader2, Pencil } from "lucide-react";
 import { ApiException } from "@/lib/api";
 import { useUIStore } from "@/stores/uiStore";
 import { usePositionList } from "@/hooks/usePosition";
@@ -199,8 +199,8 @@ export default function PositionsPage() {
               现金转移
             </Button>
             <Button variant="outline" onClick={() => setIsCashUpdateOpen(true)}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              更新现金市值
+              <Pencil className="mr-2 h-4 w-4" />
+              更新可用现金
             </Button>
             <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
               <DialogTrigger asChild>

@@ -12,6 +12,9 @@ import {
   formatBareSigned,
   cashFlowAmountText,
   dayQueryNotice,
+  cashFlowRangeCaption,
+  CASH_FLOW_INFLOW_LABEL,
+  CASH_FLOW_OUTFLOW_LABEL,
   CASH_FLOW_DOT_COLORS,
   CASH_FLOW_TYPE_OPTIONS,
   CASH_FLOW_STATUS_OPTIONS,
@@ -208,6 +211,21 @@ describe("projectedBalance", () => {
   });
 });
 
+describe("cashFlowRangeCaption", () => {
+  it("显式区间 / 开放上界 / 无起点三种文案", () => {
+    expect(cashFlowRangeCaption("2025-11-30", "2026-11-30")).toBe(
+      "统计区间 2025-11-30 至 2026-11-30",
+    );
+    expect(cashFlowRangeCaption("2025-11-30", null)).toBe("统计区间 2025-11-30 至今");
+    expect(cashFlowRangeCaption(null, null)).toBe("统计区间 全部日期");
+  });
+
+  it("区间流量列标签唯一文案源", () => {
+    expect(CASH_FLOW_INFLOW_LABEL).toBe("区间流入");
+    expect(CASH_FLOW_OUTFLOW_LABEL).toBe("区间流出");
+  });
+});
+
 describe("normalizeMoneyText", () => {
   it("空值 → 空串", () => {
     expect(normalizeMoneyText(null)).toBe("");
@@ -215,7 +233,7 @@ describe("normalizeMoneyText", () => {
     expect(normalizeMoneyText("")).toBe("");
   });
   it("4 位小数裸数字收敛为 2 位货币", () => {
-    expect(normalizeMoneyText("覆盖前计算值 92400.0000")).toBe("覆盖前计算值 ¥92,400.00");
+    expect(normalizeMoneyText("当日可用现金（更新前） 92400.0000")).toBe("当日可用现金（更新前） ¥92,400.00");
   });
   it("负数也收敛", () => {
     expect(normalizeMoneyText("差额 -1234.5000")).toBe("差额 -¥1,234.50");

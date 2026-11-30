@@ -145,7 +145,7 @@ def flows_portfolio(test_db) -> str:
     # ⑦ 手动重估（绝对值，非增量）
     create_manual_market_value(
         test_db, portfolio_code=pc, platform_code="HBZQ", product_code="CASH",
-        record_date=PAST, market_value=100000, computed_value=92400,
+        record_date=PAST, market_value=100000,
     )
     return pc
 
@@ -256,17 +256,19 @@ class TestDerivationRules:
         assert row["amount"] == Decimal("100000")       # 绝对值，非增量
         assert row["is_override"] is True
         assert row["cash_date"] == PAST
-        assert row["cash_date_label"] == "覆盖日"
-        assert row["source_main"] == "手工更新现金市值"
-        # computed_value 是 Numeric(15,4) 审计值，原值直出（T3：读侧不量化）
-        assert row["source_sub"] == "覆盖前计算值 92400.0000"
+        assert row["cash_date_label"] == "更新日"
+        assert row["source_main"] == "手动更新可用现金"
+        # 参照值 = 该 (平台, 更新日) 更新前的可用现金（严格早于当日快照，此处无快照）
+        assert row["source_sub"].startswith("当日可用现金（更新前） ")
+        assert row["source_sub"] != "当日可用现金（更新前） —"
         assert row["action"] == {"label": "撤销", "kind": "revoke"}
-        # 无快照 → 覆盖尚未烘焙进快照：不得称「已生效」（余额列与可用现金都不含它）
+        # 无快照 → 尚未烘焙进快照：不得称「已生效」（余额列与可用现金都不含它）
         assert row["settled"] is False
+        assert row["baked"] is False
         assert row["status"] == {
             "variant": "warning",
-            "label": "待重算",
-            "note": "覆盖尚未烘焙进快照，需重算快照后生效",
+            "label": "待生效",
+            "note": "该日尚无快照，生成当日快照后生效",
         }
         assert row["origin_ref"]["kind"] == "manual_market_value"
 
@@ -438,20 +440,23 @@ class TestBalancePricing:
     def test_balance_lookup_deduped_and_always_platform_scoped(
         self, test_db, flows_portfolio, monkeypatch
     ):
-        calls: list[set] = []
+        calls: list[tuple[set, dict]] = []
         real = cash_flow_service.calculate_available_cash_batch
 
-        def spy(db, portfolio_code, keys):
-            calls.append(set(keys))
-            return real(db, portfolio_code, keys)
+        def spy(db, portfolio_code, keys, **kwargs):
+            calls.append((set(keys), kwargs))
+            return real(db, portfolio_code, keys, **kwargs)
 
         monkeypatch.setattr(cash_flow_service, "calculate_available_cash_batch", spy)
         result = list_cash_flows(
             test_db, flows_portfolio, platform_code="MYCF",
             from_date=PAST, to_date=PAST, page_size=100,
         )
-        assert len(calls) == 1
-        keys = calls[0]
+        # 余额批量取数（无额外参数）只有一次；重估行的参照值另走一次排除当日快照的批量
+        balance_calls = [c for c in calls if not c[1]]
+        assert len(balance_calls) == 1
+        keys = balance_calls[0][0]
+        assert [c[1] for c in calls if c[1]] == [{"exclude_override_on_key_date": True}]
         assert ("MYCF", PAST) in keys
         assert ("MYCF", TODAY) in keys
         assert (None, TODAY) in keys

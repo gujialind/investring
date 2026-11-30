@@ -201,7 +201,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
             </div>
           </div>
           <div>
-            <div className="text-sm text-muted-foreground">现金余额</div>
+            <div className="text-sm text-muted-foreground">最新快照现金</div>
             <div className="text-sm font-medium tabular-nums">
               {formatCurrency(platform.cash_balance)}
             </div>
@@ -292,7 +292,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
                       {productPercents[platformProducts.length]?.toFixed(1) ?? "0.0"}%
                     </span>
                   </div>
-                  <div className="mt-2 text-xs text-muted-foreground">现金余额</div>
+                  <div className="mt-2 text-xs text-muted-foreground">最新快照现金</div>
                   <div className="mt-0.5 text-lg font-bold number-cell text-foreground">
                     {formatCurrency(cashProduct._slice.cash_amount ?? cashProduct._slice.market_value)}
                   </div>

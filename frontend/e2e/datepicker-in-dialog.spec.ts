@@ -43,6 +43,25 @@ async function openCalendar(page: Page, trigger: Locator): Promise<void> {
   await openPopover(page, trigger, page.locator('button.rdp-day_button').first());
 }
 
+/**
+ * #976：更新可用现金弹窗的 DatePicker 只允许选交易日（showTradingDays），
+ * 固定「当月 18 号」在周末/节假日会置灰。改为在当月视图里取第一个未禁用日
+ * （日历随控件当前值展示当月；该弹窗首开无预填），以它的 data-day 断言回显。
+ */
+async function pickFirstOpenDayInCurrentMonth(page: Page, dlg: Locator): Promise<Locator> {
+  const trig = pickerTrigger(dlg);
+  await openCalendar(page, trig);
+  const now = new Date();
+  const prefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-`;
+  const day = page.locator(`button.rdp-day_button:not([disabled])[data-day^="${prefix}"]`).first();
+  const iso = await day.getAttribute('data-day');
+  expect(iso, '当月日历没有可选交易日').toBeTruthy();
+  await day.click({ timeout: 10_000 });
+  await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
+  await expect(trig).toHaveText(iso!);
+  return trig;
+}
+
 /** 打开日历并点选当日视图中的某日（day 选择器见 DAY_18/DAY_17），断言日历关闭 */
 async function pickDay(page: Page, dlg: Locator, daySelector: string, trigger?: Locator): Promise<Locator> {
   const trig = trigger ?? pickerTrigger(dlg);
@@ -154,7 +173,7 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
 
   // ---- 用例 6：modal={false} 弹窗选日写入不回归（issue 原断言 6；
   //      Task 0.3 实测修正：modal={false} 弹窗选日本来就可用，此处为防回归）----
-  test('modal={false} 弹窗：提交交易/申购/事件/现金修正/转移选日写入', async ({ page }, testInfo) => {
+  test('modal={false} 弹窗：提交交易/申购/事件/更新可用现金/转移选日写入', async ({ page }, testInfo) => {
     const isMobile = testInfo.project.name === 'mobile';
     // 提交交易（TradesContent L575）
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
@@ -193,26 +212,25 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
     await page.keyboard.press('Escape');
     await page.goto(page.url().replace(/\/share-change-events.*$/, '/positions'));
 
-    // 持仓页：现金修正 + 平台间现金转移（桌面 positions 页两个 Dialog 触发器；
+    // 持仓页：更新可用现金 + 平台间现金转移（桌面 positions 页两个 Dialog 触发器；
     // R-7：移动端 positions 子页无现金转移入口，移动端现金转移经产品详情页 Dialog——
     // 「转入/转出打开现金转移 Dialog 且按方向预填本平台」用例双端覆盖）
-    // 「更新现金市值」触发器是纯图标按钮（data-testid="cash-update-trigger"，#382 起
-    // 不按 lucide 类名定位）；现金市值 Dialog 双端共享 CashMarketValueUpdateDialog
+    // 「更新可用现金」触发器是纯图标按钮（data-testid="cash-update-trigger"，#382 起
+    // 不按 lucide 类名定位）；该 Dialog 双端共享 CashMarketValueUpdateDialog。
+    // #976：其 DatePicker 只允许选交易日，故按当月首个可选日选（不写死 18 号）。
     if (isMobile) {
       await page.getByTestId('cash-update-trigger').click();
-      dlg = dialogByTitle(page, '更新现金市值');
+      dlg = dialogByTitle(page, '更新可用现金');
       await dlg.waitFor();
-      trig = await pickDay(page, dlg, DAY_18);
+      trig = await pickFirstOpenDayInCurrentMonth(page, dlg);
       await expect(dlg).toBeVisible();
-      await expect(trig).toHaveText(/20\d{2}-\d{2}-18/);
       return;
     }
-    await page.getByRole('button', { name: '更新现金市值' }).click();
-    dlg = dialogByTitle(page, '更新现金市值');
+    await page.getByRole('button', { name: '更新可用现金' }).click();
+    dlg = dialogByTitle(page, '更新可用现金');
     await dlg.waitFor();
-    trig = await pickDay(page, dlg, DAY_18);
+    trig = await pickFirstOpenDayInCurrentMonth(page, dlg);
     await expect(dlg).toBeVisible();
-    await expect(trig).toHaveText(/20\d{2}-\d{2}-18/);
     await page.keyboard.press('Escape');
 
     await page.getByRole('button', { name: '现金转移' }).click();
