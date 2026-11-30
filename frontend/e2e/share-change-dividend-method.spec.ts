@@ -8,6 +8,7 @@ import { test, expect, type Locator, type Page, type TestInfo } from '@playwrigh
 import type { ShareChangeEvent, ShareChangeEventPreview } from '../src/types/share-change-event';
 import {
   collectPageErrors,
+  closeFilterPanelIfMobile,
   dialogByTitle,
   gotoPortfolioSubpage,
   openAppAndAuth,
@@ -165,13 +166,13 @@ test.describe('逐笔选择分红方式（#775，桌面/移动共用）', () => 
 
     await openFilterPanelIfMobile(page, info);
     await openPopover(page, page.getByRole('combobox').filter({ hasText: '全部类型' }), page.getByRole('listbox'));
-    const [filtered] = await Promise.all([
-      page.waitForResponse((r) => new URL(r.url()).pathname === '/api/share-change-events'
-        && new URL(r.url()).searchParams.get('event_type') === 'dividend_pending'),
-      page.getByRole('option', { name: '分红方式待定', exact: true }).click(),
-    ]);
-    expect(filtered.ok()).toBe(true);
+    const filteredResponse = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/share-change-events'
+      && new URL(r.url()).searchParams.get('event_type') === 'dividend_pending');
+    await page.getByRole('option', { name: '分红方式待定', exact: true }).click();
     await settlePopovers(page);
+    await closeFilterPanelIfMobile(page, info);
+    const filtered = await filteredResponse;
+    expect(filtered.ok()).toBe(true);
     await expect(row).toBeVisible();
     await expect(rowFor(page, known.id)).toHaveCount(0);
 

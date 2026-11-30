@@ -666,10 +666,11 @@ test.describe('调仓在途资金生命周期（#493）', () => {
     // D+2 快照是连续性必需的一格（快照必须逐交易日连续）：此时基金腿已 confirmed
     // 但 C = D+3 > D+2，卖出尚未生效 ⇒ **无在途**、份额与现金都不动。
     await gotoPortfolioSubpage(page, code as PortfolioCode, 'snapshots');
-    // 快照列表默认「近1年」区间（end_date = today）会滤掉 D+1..D+4 的未来快照行，
-    // 先清除区间让下方的在途金额文本断言可见（快照页日期选择器双端直渲染，
-    // 不在移动端折叠筛选面板内，无需 openFilterPanelIfMobile）
+    // 快照列表默认「近1年」区间（end_date = today）会滤掉 D+1..D+4 的未来快照行；
+    // 移动端日期筛选现位于折叠 Sheet，先打开、清除，再应用并关闭。
+    await openFilterPanelIfMobile(page, testInfo);
     await page.getByRole('button', { name: '清除日期区间' }).click();
+    await closeFilterPanelIfMobile(page, testInfo);
     await generateSnapshot(page, d2);
     const snaps = await listSnapshots(page, headers, code);
     const snapD2 = snaps.find((s) => s.snapshot_date === d2);
