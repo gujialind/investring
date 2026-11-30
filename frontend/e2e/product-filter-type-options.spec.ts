@@ -206,7 +206,7 @@ test.describe("高级筛选弹窗滚动契约（#910）", () => {
     await dlg.getByRole("button", { name: "取消全选", exact: true }).click();
     await expect(dlg.getByText("已选 1")).toBeVisible();
 
-    // 清关键字回 15 条，确定 → 父级查询应用（products=code|market）且触发器回显
+    // 子弹窗确定只更新父级草稿；桌面即时应用，移动端再由宿主 Sheet「应用筛选」提交
     await dlg.getByPlaceholder("搜索产品代码/名称").fill("");
     await expect(results.getByRole("checkbox")).toHaveCount(15);
     const tradesQuery = page.waitForRequest(
@@ -215,11 +215,18 @@ test.describe("高级筛选弹窗滚动契约（#910）", () => {
         (new URL(r.url()).searchParams.get("products") ?? "").includes("E2E900.OF|CN_OTC")
     );
     await dlg.getByRole("button", { name: "确定", exact: true }).click();
-    await tradesQuery;
     await expect(dlg).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    if (testInfo.project.name === "mobile") {
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+      await closeFilterPanelIfMobile(page, testInfo);
+    }
+    await tradesQuery;
+    if (testInfo.project.name !== "mobile") {
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    }
 
     // 重开恢复已确认选择；改选后 Escape 不应用草稿
+    if (testInfo.project.name === "mobile") await openFilterPanelIfMobile(page, testInfo);
     await page.getByRole("button", { name: "高级筛选" }).click();
     const reopened = dialogByTitle(page, "筛选产品");
     const results2 = reopened.getByTestId("product-filter-results");
@@ -281,18 +288,25 @@ test.describe("高级筛选弹窗滚动契约（#910）", () => {
     await expect(results.getByText("无符合条件的产品")).toBeVisible({ timeout: 10_000 });
     await expect(dlg.getByText("已选 1")).toBeVisible();
 
-    // 确定 → 父级事件查询应用
+    // 确定 → 桌面即时应用；移动端只更新草稿，宿主 Sheet「应用筛选」才查询
     const eventsQuery = page.waitForRequest(
       (r) =>
         /\/api\/share-change-events\?/.test(r.url()) &&
         (new URL(r.url()).searchParams.get("products") ?? "").includes("E2E929.OF|CN_OTC")
     );
     await dlg.getByRole("button", { name: "确定", exact: true }).click();
-    await eventsQuery;
     await expect(dlg).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    if (testInfo.project.name === "mobile") {
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+      await closeFilterPanelIfMobile(page, testInfo);
+    }
+    await eventsQuery;
+    if (testInfo.project.name !== "mobile") {
+      await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    }
 
     // 重开改选后取消不应用；宿主面板/入口可继续操作
+    if (testInfo.project.name === "mobile") await openFilterPanelIfMobile(page, testInfo);
     await page.getByRole("button", { name: "高级筛选" }).click();
     const reopened = dialogByTitle(page, "筛选产品");
     await reopened
@@ -302,6 +316,7 @@ test.describe("高级筛选弹窗滚动契约（#910）", () => {
     await reopened.getByRole("button", { name: "取消", exact: true }).click();
     await expect(reopened).toHaveCount(0);
     await expect(page.getByRole("button", { name: /产品 · 已选 1/ })).toBeVisible();
+    await closeFilterPanelIfMobile(page, testInfo);
     await expect(page.getByRole("button", { name: "新建事件" })).toBeVisible();
     expect(errors, `页面抛出未捕获异常: ${errors.join(" | ")}`).toHaveLength(0);
   });
