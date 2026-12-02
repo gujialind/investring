@@ -631,6 +631,7 @@ ir sub create --portfolio-code <组合> --investor-code <投资人> --type redee
 | `--shares` | 赎回时必填 | 赎回份额（必须 > 0；先量化到 2 位小数再校验，不可超过可用份额） |
 | `--apply-date` | 是 | 申请日期（必须是交易日） |
 | `--notes` | 否 | 备注 |
+| `--allow-duplicate` | 否 | 跳过重复申赎检测；后端报 `DUPLICATE_SUBSCRIPTION` 且确需重复录入时使用 |
 
 > **业务规则**：
 > - 申请日期必须是交易日

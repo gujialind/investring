@@ -64,6 +64,7 @@ def create(
     platform_code: Optional[str] = typer.Option(None, "--platform-code", help="交易平台代码(必填)"),
     notes: Optional[str] = typer.Option(None, "--notes", help="备注"),
     json_body: Optional[str] = typer.Option(None, "--json", help="完整 JSON 请求体，优先于逐项参数"),
+    allow_duplicate: bool = typer.Option(False, "--allow-duplicate", help="跳过重复申赎检测（后端报 DUPLICATE_SUBSCRIPTION 且确需重复录入时使用）"),
     auto_confirm: bool = typer.Option(False, "--confirm", help="创建成功后立即确认（快捷组合）"),
     quiet: bool = typer.Option(False, "--quiet", help="仅输出 id/status/confirm_date"),
 ):
@@ -87,6 +88,8 @@ def create(
         platform_code=platform_code,
         notes=notes,
     )
+    if allow_duplicate:
+        body["allow_duplicate"] = True
     result = client.post("/api/subscriptions", json_data=body)
     created = result["data"]
     if auto_confirm and isinstance(created, dict) and created.get("id"):

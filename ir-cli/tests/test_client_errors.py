@@ -257,3 +257,66 @@ class TestAllowDuplicate:
     def test_default_omits_allow_duplicate(self, monkeypatch, capsys, cli):
         body = self._run_create(monkeypatch, cli, [])
         assert "allow_duplicate" not in body
+
+
+class TestSubscriptionAllowDuplicate:
+    """ir sub create --allow-duplicate（#994）：请求体透传与重复错误提示"""
+
+    SUB_CREATE_ARGS = [
+        "sub", "create",
+        "--portfolio-code", "P1", "--investor-code", "I1",
+        "--type", "subscribe", "--apply-date", "2026-07-28",
+        "--amount", "1000", "--platform-code", "PF1",
+    ]
+
+    @pytest.fixture()
+    def cli(self):
+        return typer.main.get_command(app)
+
+    def _run_create(self, monkeypatch, cli, extra_args, status_code=200, response=None):
+        seen = {}
+
+        def handler(request):
+            if request.method == "POST" and request.url.path == "/api/subscriptions":
+                seen["body"] = json.loads(request.content)
+                return httpx.Response(
+                    status_code,
+                    json=response if response is not None else {"id": 1, "status": "pending"},
+                )
+            return httpx.Response(404, json={"detail": "not found"})
+
+        TestChainedConfirm._patch_from_config(monkeypatch, handler)
+        with pytest.raises(SystemExit) as ei:
+            cli.main(self.SUB_CREATE_ARGS + extra_args, standalone_mode=False)
+        return ei.value.code, seen.get("body")
+
+    def test_flag_adds_allow_duplicate_to_body(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, ["--allow-duplicate"])
+        assert code == 0
+        assert body["allow_duplicate"] is True
+
+    def test_default_omits_allow_duplicate(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, [])
+        assert code == 0
+        assert "allow_duplicate" not in body
+
+    def test_duplicate_error_exits_with_hint(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(
+            monkeypatch,
+            cli,
+            [],
+            status_code=422,
+            response={
+                "detail": {
+                    "error": "DUPLICATE_SUBSCRIPTION",
+                    "message": "已存在相同参数的申购记录（id=9，状态 pending）",
+                    "details": {"existing_id": 9, "existing_status": "pending"},
+                }
+            },
+        )
+        assert code == 1
+        doc, _ = _read_stdout_json(capsys)
+        assert doc["ok"] is False
+        assert doc["error"]["code"] == "DUPLICATE_SUBSCRIPTION"
+        assert doc["error"]["details"]["existing_id"] == 9
+        assert any("--allow-duplicate" in h for h in doc["error"]["hints"])
