@@ -149,6 +149,8 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 
 * 申赎必填 `platform_code`（现金归属平台）；申请日快照要求按上述首窗判据处理，不以“是否第一笔申购”代替。
 
+* **录入防重（#994 Phase A）**：同组合/投资人/平台/类型/申请日，且申购金额或赎回份额（均量化到 2 位）相同的 `pending`/`confirmed` 申赎，未传 `allow_duplicate` 报 `DUPLICATE_SUBSCRIPTION`（422，`details.existing_id` 指向已有记录）；`cancelled` 不阻塞重新录入。申购只比金额、赎回只比份额，两者不互相碰撞；并发竞态留给 Phase B（#997）的 `dedupe_key` 唯一索引。
+
 <a id="rule-trade"></a>
 ## 调仓交易
 
@@ -323,6 +325,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 | `DIMENSION_VALUE_IN_USE` | 422 | 维度值 PUT 缩减 `applicable_asset_classes`（全量替换语义）时，被移除的 asset_class 下仍有产品引用该维度值（`details` 带产品清单） | services/asset_classification_service.py::update_classification |
 | `DIVIDEND_METHOD_REQUIRED` | 422 | `dividend_pending` 未提供现金/再投候选时，确认、预览与计算单点拒绝；自动确认输出同码 skip 指引，不改账务 | services/share_change_event_service.py::_validate_confirm_preconditions; ::compute_event_fields |
 | `DUPLICATE_TRADE` | 422 | 自然键防重：同组合/产品/市场/平台/方向/交易日下已有 `pending`/`confirmed` 交易，买入比 `actual_amount`、卖出比量化后 `shares` 相等即命中。创建路径可传 `allow_duplicate` 放行；PUT 因改日期 / 买入金额 / 卖出份额而与他人（排除自身 id）撞车时无放行口 | services/trade_service.py::create_trade; ::update_trade |
+| `DUPLICATE_SUBSCRIPTION` | 422 | 自然键防重：同组合/投资人/平台/类型/申请日下已有 `pending`/`confirmed` 申赎，申购比量化后金额、赎回比量化后份额相等即命中；`cancelled` 不算。创建路径可传 `allow_duplicate` 放行；PUT 不查重（Phase B 可选项） | services/subscription_service.py::create_subscription |
 | `EMPTY_ADJUSTMENT` | 422 | `event_type == "forced_adjustment"` 且 `shares_change` 与 `cash_change` 均为 None（否则确认后零效果且无告警）；创建、PUT（按合并后生效值）、confirm（兜底防存量脏数据）三处共用同一校验 | services/share_change_event_service.py::_validate_adjustment_not_empty |
 | `AUTH_REQUIRED` | 401 | 密码 Token 无效、过期、缺少持久化会话标识，或会话已过期/撤销/删除；代理 Key 无效、过期或撤销。必须重新登录或由管理员提供有效 Key，不能以续期恢复已失效凭证 | services/auth_service.py::authenticate_session; ::renew_session; ::authenticate_api_key |
 | `FORBIDDEN` | 403 | 权限门（非资源不存在）：`get_current_admin` 要求 `current_user.role == "admin"`，非 admin 访问 admin-only 端点即拒；改密端点非 admin 且 `target_code` 指向他人；代理 Key 的 scope 不允许当前方法/路由（未知路由默认拒绝；#855 起 `snapshot:ops` 也只放行白名单内两个端点，其余无论读写一律拒绝） | dependencies.py::get_current_admin; ::get_current_user; routers/auth.py::change_password |
