@@ -25,6 +25,8 @@ export interface SubscriptionCreate {
   unit_price?: number;
   apply_date: string;
   notes?: string;
+  /** #994：命中 DUPLICATE_SUBSCRIPTION 后由用户确认“仍要提交”时置 true */
+  allow_duplicate?: boolean;
 }
 
 // 字段与后端 schemas 的 SubscriptionUpdate 对齐：

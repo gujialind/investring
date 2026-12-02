@@ -54,8 +54,9 @@ import { Plus, CheckCircle, XCircle, Loader2, Pencil, Trash2, Undo, Filter } fro
 import RowActionButton from "@/components/shared/RowActionButton";
 import type { DateRange } from "react-day-picker";
 import { isSameDay, subYears } from "date-fns";
-import type { SubscriptionListParams } from "@/lib/api";
-import type { Subscription, SubscriptionUpdate } from "@/types/subscription";
+import { ApiException, type SubscriptionListParams } from "@/lib/api";
+import type { Subscription, SubscriptionCreate, SubscriptionUpdate } from "@/types/subscription";
+import { buildSubscriptionDuplicateRetryPayload } from "@/lib/subscriptionDedupe";
 import {
   useSubscriptionList,
   useCreateSubscription,
@@ -95,6 +96,13 @@ type ConfirmState =
   | { action: "unconfirm"; id: number }
   | { action: "delete"; id: number }
   | null;
+
+/** 命中 DUPLICATE_SUBSCRIPTION 时暂存原 payload 与后端已有的记录标识，供确认框展示/重试 */
+interface DuplicateSubscriptionState {
+  payload: SubscriptionCreate;
+  existingId?: number;
+  existingStatus?: string;
+}
 
 const CONFIRM_TEXT: Record<"confirm" | "cancel" | "unconfirm" | "delete", { title: string; desc: string }> = {
   confirm: { title: "确认申请", desc: "确定要确认该申请吗？" },
@@ -251,6 +259,8 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
     apply_date: toDateOnly(new Date()),
   });
   const [confirmState, setConfirmState] = useState<ConfirmState>(null);
+  // #994：命中重复时不直接失败，暂存 payload 由确认框引导 allow_duplicate 重试
+  const [duplicateSubscription, setDuplicateSubscription] = useState<DuplicateSubscriptionState | null>(null);
   // #248 确认弹窗门控：记录须仍在当前列表中（列表 refetch/翻页导致行消失时弹窗随之关闭，
   // 防止空内容弹窗仍可触发确认）
   const confirmingSub =
@@ -294,6 +304,30 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
   const deleteSubscriptionMutation = useDeleteSubscription();
   const addToast = useUIStore((state) => state.addToast);
 
+  const submitCreate = (payload: SubscriptionCreate) => {
+    createSubscription.mutate(payload, {
+      onSuccess: () => {
+        setDuplicateSubscription(null);
+        setIsDialogOpen(false);
+        setFormData({ investor_code: "", platform_code: "", amount: "", shares: "", apply_date: toDateOnly(new Date()) });
+        if (isDraft) router.push(`${basePath}/${code}`);
+      },
+      onError: (error: unknown) => {
+        // 重复申赎：hook 已抑制该错误码的 toast，这里只弹确认框
+        if (error instanceof ApiException && error.code === "DUPLICATE_SUBSCRIPTION") {
+          const details = error.details as
+            | { existing_id?: number; existing_status?: string }
+            | undefined;
+          setDuplicateSubscription({
+            payload,
+            existingId: details?.existing_id,
+            existingStatus: details?.existing_status,
+          });
+        }
+      },
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const platformError = validatePlatformCode(formData.platform_code);
@@ -301,7 +335,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
       addToast({ type: "error", title: "表单校验失败", message: platformError });
       return;
     }
-    const payload = {
+    const payload: SubscriptionCreate = {
       portfolio_code: code,
       investor_code: formData.investor_code,
       platform_code: formData.platform_code,
@@ -309,13 +343,14 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
       apply_date: formData.apply_date,
       ...(subType === "subscribe" ? { amount: parseFloat(formData.amount) } : { shares: parseFloat(formData.shares) }),
     };
-    createSubscription.mutate(payload, {
-      onSuccess: () => {
-        setIsDialogOpen(false);
-        setFormData({ investor_code: "", platform_code: "", amount: "", shares: "", apply_date: toDateOnly(new Date()) });
-        if (isDraft) router.push(`${basePath}/${code}`);
-      },
-    });
+    submitCreate(payload);
+  };
+
+  const retryDuplicateSubscription = () => {
+    if (!duplicateSubscription) return;
+    const payload = buildSubscriptionDuplicateRetryPayload(duplicateSubscription.payload);
+    setDuplicateSubscription(null);
+    submitCreate(payload);
   };
 
   // confirm 动作由 SubscriptionConfirmDialog 内部触发（#248），此处仅处理其余三个动作
@@ -975,6 +1010,72 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
             >
               确认
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!duplicateSubscription} onOpenChange={(open) => !open && setDuplicateSubscription(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>检测到重复申赎</AlertDialogTitle>
+            <AlertDialogDescription>
+              存在同组合/投资人/平台/类型/申请日且
+              {duplicateSubscription?.payload.sub_type === "subscribe" ? "金额" : "份额"}相同的记录。
+              若上次提交超时，可能已成功，请先核对；确为两笔独立记录可继续提交。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {duplicateSubscription && (
+            <div className="space-y-2 text-sm">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">组合</span>
+                <span>{duplicateSubscription.payload.portfolio_code}</span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">投资人</span>
+                <span>
+                  {investorNameMap.get(duplicateSubscription.payload.investor_code) ??
+                    duplicateSubscription.payload.investor_code}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">平台</span>
+                <span>
+                  {platformNameMap.get(duplicateSubscription.payload.platform_code) ??
+                    duplicateSubscription.payload.platform_code}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">类型</span>
+                <span>{duplicateSubscription.payload.sub_type === "subscribe" ? "申购" : "赎回"}</span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">申请日期</span>
+                <span>{formatDate(duplicateSubscription.payload.apply_date)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">
+                  {duplicateSubscription.payload.sub_type === "subscribe" ? "金额" : "份额"}
+                </span>
+                <span className="number-cell">
+                  {duplicateSubscription.payload.sub_type === "subscribe"
+                    ? formatCurrency(duplicateSubscription.payload.amount)
+                    : formatSharesUnit(duplicateSubscription.payload.shares)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground">已有记录</span>
+                <span>
+                  {duplicateSubscription.existingId != null ? `#${duplicateSubscription.existingId}` : "--"}
+                  {duplicateSubscription.existingStatus
+                    ? `（${duplicateSubscription.existingStatus === "pending" ? "待确认" : "已确认"}）`
+                    : ""}
+                </span>
+              </div>
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>返回核对</AlertDialogCancel>
+            <AlertDialogAction onClick={retryDuplicateSubscription}>仍要提交</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
