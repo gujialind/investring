@@ -149,7 +149,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 
 * 申赎必填 `platform_code`（现金归属平台）；申请日快照要求按上述首窗判据处理，不以“是否第一笔申购”代替。
 
-* **录入防重（#994 Phase A）**：同组合/投资人/平台/类型/申请日，且申购金额或赎回份额（均量化到 2 位）相同的 `pending`/`confirmed` 申赎，未传 `allow_duplicate` 报 `DUPLICATE_SUBSCRIPTION`（422，`details.existing_id` 指向已有记录）；`cancelled` 不阻塞重新录入。申购只比金额、赎回只比份额，两者不互相碰撞；并发竞态留给 Phase B（#997）的 `dedupe_key` 唯一索引。
+* **录入防重（#994 Phase A）**：同组合/投资人/平台/类型/申请日，且申购金额或赎回份额（均量化到 2 位）相同的 `pending`/`confirmed` 申赎，未传 `allow_duplicate` 报 `DUPLICATE_SUBSCRIPTION`（422，`details.existing_id` 指向已有记录）；`cancelled` 不阻塞重新录入。申购只比金额、赎回只比份额，两者不互相碰撞；并发竞态留给 Phase B（#997）的 `dedupe_key` 唯一索引。校验顺序沿用既有流程、查重在可用份额校验之后，故全额/接近全额赎回的同键重试可能先报 `INSUFFICIENT_SHARES` 而非重复错误，`allow_duplicate` 也不放宽真实可用份额上限。
 
 <a id="rule-trade"></a>
 ## 调仓交易

@@ -610,7 +610,14 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
               {isDraft ? "首次申购激活" : "提交申请"}
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          {/* 非 modal Dialog 在弹层外 focus/pointerdown 时自行关闭；重复确认 AlertDialog
+              是独立 portal，打开时抢焦点、点其按钮都算「外部交互」，会把创建框一并关掉。
+              确认框打开期间拦住这次外部关闭，「返回核对」才能真正回到保留输入的创建框。 */}
+          <DialogContent
+            onInteractOutside={(event) => {
+              if (duplicateSubscription) event.preventDefault();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>{isDraft ? "首次申购激活" : "提交申请"}</DialogTitle>
               <DialogDescription>

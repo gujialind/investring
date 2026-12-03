@@ -1,5 +1,6 @@
 # ============ 集成测试：申赎自然键防重（#994 Phase A） ============
-# 覆盖同键重复/取消后重建/confirmed 拒绝/不同维度放行/量化一致/allow_duplicate。
+# 覆盖同键重复/取消后重建/confirmed 拒绝/不同维度放行/量化一致/allow_duplicate/
+# 全额赎回重试先撞可用份额校验的边界。
 # 无迁移：防重只在服务层查询，唯一索引留给 Phase B（#997）。
 
 from datetime import date
@@ -166,3 +167,32 @@ class TestSubscriptionDedupe:
         resp = _post_subscribe(client, admin_headers, code, investor)
         assert resp.status_code == 422
         assert "allow_duplicate" in resp.json()["detail"]["message"]
+
+    def test_full_redeem_retry_hits_insufficient_shares_before_dedupe(
+        self, client, admin_headers, test_db
+    ):
+        """边界（#994 评审 S1）：可用份额校验先于防重。
+
+        全额赎回首次 pending 已占用全部可用份额，同键重试先撞 INSUFFICIENT_SHARES
+        而非 DUPLICATE_SUBSCRIPTION；allow_duplicate 也不绕过真实可用份额上限。
+        详细 SPEC §4 明确「可用份额校验在查重之前」，此用例钉住该口径。
+        """
+        code, investor = _base(test_db, "DEDUPE_P10")
+        create_value_snapshot(
+            test_db, code, date(2025, 8, 29),
+            total_value=10000, total_shares=100, unit_price=100.0,
+        )
+        create_investor_holding(test_db, code, investor, date(2025, 8, 29), shares=100)
+
+        first = _post_redeem(client, admin_headers, code, investor, shares=100)
+        assert first.status_code in (200, 201), first.json()
+
+        second = _post_redeem(client, admin_headers, code, investor, shares=100)
+        assert second.status_code == 422
+        assert second.json()["detail"]["error"] == "INSUFFICIENT_SHARES"
+
+        retried = _post_redeem(
+            client, admin_headers, code, investor, shares=100, allow_duplicate=True
+        )
+        assert retried.status_code == 422
+        assert retried.json()["detail"]["error"] == "INSUFFICIENT_SHARES"

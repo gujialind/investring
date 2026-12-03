@@ -121,7 +121,8 @@ async function purgePendingSameBuys(
  * 校验可用现金）。申购确认日为申请日下一交易日（T+1），故申请日取交易日前一
  * 工作日，使 CASH 腿 confirm_date 恰落交易日当天计入可用现金；种子日历工作日
  * 即交易日，倒推跳周末即可。残留申购不清理：E2E 库每次运行重建，双 project
- * 重复注入只是现金叠加，无防重约束冲突。
+ * 会以同一自然键再注入一次——本 helper 的语义就是重复注资，故显式
+ * `allow_duplicate` 放行（#994 默认按自然键拦截，不全局关闭防重）。
  */
 async function injectCashViaSubscription(
   page: Page,
@@ -143,6 +144,7 @@ async function injectCashViaSubscription(
       sub_type: 'subscribe',
       amount: 20000,
       apply_date: toISODate(apply),
+      allow_duplicate: true,
     },
     headers,
   });
