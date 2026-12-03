@@ -18,7 +18,9 @@ class SubscriptionBase(BaseModel):
 
 
 class SubscriptionCreate(SubscriptionBase):
-    pass
+    # 服务层自然键防重（#994）：命中重复时显式放行；不进入 Base/Response，
+    # 避免响应多出与记录无关的字段。
+    allow_duplicate: bool = False
 
 
 class SubscriptionUpdate(BaseModel):

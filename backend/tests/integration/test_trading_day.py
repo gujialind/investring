@@ -91,9 +91,19 @@ def _assert_closed_date_rejected(
 
     error_code / invalid_date 可换，使「这天不开放」与「日历没覆盖到这天之后」
     两种拒绝走同一形状断言（#591），不因形状不同而互相掩盖。
+
+    申赎创建自 #994 起默认按自然键防重：本 helper 会在 update 的 setup 与 create
+    的正对照里重复创建同一 payload（TestExhaustedCalendarWrites 还在同一用例调用两次）。
+    这些创建的本意就是再建一条，故对申赎显式放行重复；非法日期请求仍用原始 payload，
+    不受影响。调仓/事件等无该字段的端点保持原样。
     """
+    setup_payload = (
+        {**payload, "allow_duplicate": True}
+        if endpoint == "/api/subscriptions"
+        else payload
+    )
     if operation == "update":
-        created = client.post(endpoint, json=payload, headers=headers)
+        created = client.post(endpoint, json=setup_payload, headers=headers)
         assert created.status_code == 200, created.text
         assert created.json()["status"] == "pending"
         endpoint = f"{endpoint}/{created.json()['id']}"
@@ -111,7 +121,7 @@ def _assert_closed_date_rejected(
     assert _business_rows(db, portfolio_code) == before
 
     if operation == "create":
-        control = client.post(endpoint, json=payload, headers=headers)
+        control = client.post(endpoint, json=setup_payload, headers=headers)
         assert control.status_code == 200, control.text
 
     return resp
