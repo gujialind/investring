@@ -201,15 +201,20 @@ test.describe('只读交易详情弹窗与深链（#789，双端）', () => {
     await list.getByRole('button', { name: 'Close' }).click();
     await expect(list).toBeHidden({ timeout: 15_000 });
 
-    await page.getByTestId('btn-transfer-list').click();
-    await expect(list).toHaveAccessibleDescription('平台间现金转移历史；跨天转移需在到账后手动确认');
-    await expect(list.locator('[data-transfer-group]')).toHaveCount(2);
-    await expect(list.locator(`[data-transfer-group="${target.transfer_group}"]`)).toContainText('¥5,000.00');
-    await expect(list.locator(`[data-transfer-group="${other.transfer_group}"]`)).toContainText('¥1,000.00');
-    await expect(list.locator('[aria-current="true"], [data-state="selected"]')).toHaveCount(0);
-    await expect(list).not.toContainText('仅显示当前流水关联的转移记录');
-    await list.getByRole('button', { name: 'Close' }).click();
-    await expect(list).toBeHidden({ timeout: 15_000 });
+    if (testInfo.project.name === 'mobile') {
+      // #984：移动端不再提供全局「转移记录」入口；具体转移组只经详情「关联业务」进入
+      await expect(page.getByTestId('btn-transfer-list')).toHaveCount(0);
+    } else {
+      await page.getByTestId('btn-transfer-list').click();
+      await expect(list).toHaveAccessibleDescription('平台间现金转移历史；跨天转移需在到账后手动确认');
+      await expect(list.locator('[data-transfer-group]')).toHaveCount(2);
+      await expect(list.locator(`[data-transfer-group="${target.transfer_group}"]`)).toContainText('¥5,000.00');
+      await expect(list.locator(`[data-transfer-group="${other.transfer_group}"]`)).toContainText('¥1,000.00');
+      await expect(list.locator('[aria-current="true"], [data-state="selected"]')).toHaveCount(0);
+      await expect(list).not.toContainText('仅显示当前流水关联的转移记录');
+      await list.getByRole('button', { name: 'Close' }).click();
+      await expect(list).toBeHidden({ timeout: 15_000 });
+    }
 
     // CASH 腿详情（调仓页行内入口）：转移卖出主行 = 现金类资产产品行
     await gotoPortfolioSubpage(page, code as PortfolioCode, 'trades');
