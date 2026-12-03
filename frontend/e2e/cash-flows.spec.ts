@@ -22,7 +22,7 @@
  * 「跑 E2E 前重启后端重灌种子」是幂等前提。日期经 /api/trading-calendar 锚定（#468），
  * 净值夹具由后端 seed_e2e_active 提供（000300.OF/CN_OTC）。
  */
-import { test, expect, type Page, type TestInfo } from '@playwright/test';
+import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
   collectPageErrors,
   closeFilterPanelIfMobile,
@@ -138,6 +138,29 @@ async function generateSnapshot(
   expect(r.success, `${target} 快照生成失败`).toBe(true);
 }
 
+/**
+ * #984：移动端移除全局「转移记录」入口后，经流水行详情「关联业务」进入具体转移组。
+ * 返回已打开的转移记录弹窗；桌面仍可走 CardHeader 的全局入口。
+ */
+async function openTransferListViaDetail(page: Page, row: Locator): Promise<Locator> {
+  // 在途行（confirm）的 row-action 是「确认到账」写操作，详情入口是 row-detail；
+  // 已生效行没有 row-detail，详情入口就是 row-action（纯只读）。
+  const detailEntry = row.getByTestId('row-detail');
+  if ((await detailEntry.count()) > 0) {
+    await detailEntry.click();
+  } else {
+    await row.getByTestId('row-action').click();
+  }
+  const detail = dialogByTitle(page, '流水详情');
+  await detail.waitFor({ timeout: 10_000 });
+  await expect(detail.getByTestId('pair-ref-transfer-leg')).toBeVisible();
+  await detail.getByTestId('pair-ref-transfer-leg').click();
+  await expect(detail).toBeHidden({ timeout: 15_000 });
+  const list = dialogByTitle(page, '现金转移记录');
+  await list.waitFor({ timeout: 10_000 });
+  return list;
+}
+
 async function ensureCashFlowFiltersOpen(page: Page, testInfo: TestInfo): Promise<void> {
   if (testInfo.project.name !== 'mobile') return;
   const trigger = page.getByRole('button', { name: /^筛选/ });
@@ -234,6 +257,72 @@ test.describe('现金流水页（#725，双端）', () => {
       `${testInfo.project.name === 'mobile' ? '/m' : ''}/portfolio/${E2E_ACTIVE}`,
     );
     expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
+  });
+
+  // #984：移动端操作区移到概览卡与明细卡之间，仅 admin 两枚短文案按钮；
+  // 全局「转移记录」入口移除；桌面三入口与文案不变。
+  test('操作区布局与移动端入口（#984）', async ({ page }, testInfo) => {
+    const isMobile = testInfo.project.name === 'mobile';
+    await gotoPortfolioSubpage(page, E2E_ACTIVE, 'cash-flows');
+    await expect(page.getByTestId('stat-available')).toBeVisible({ timeout: 15_000 });
+
+    const actions = page.getByTestId('cash-flow-actions');
+    if (!isMobile) {
+      await expect(actions).toHaveCount(0);
+      await expect(page.getByTestId('btn-transfer')).toHaveText('现金转移');
+      await expect(page.getByTestId('btn-transfer-list')).toHaveText('转移记录');
+      await expect(page.getByTestId('btn-market-value')).toHaveText('更新可用现金');
+      return;
+    }
+
+    await expect(actions).toBeVisible();
+    await expect(actions.getByRole('button')).toHaveCount(2);
+    await expect(actions.getByTestId('btn-transfer')).toHaveText('转移');
+    await expect(actions.getByTestId('btn-market-value')).toHaveText('更新');
+    await expect(page.getByTestId('btn-transfer-list')).toHaveCount(0);
+
+    const order = await page.evaluate(() => {
+      const actionRow = document.querySelector('[data-testid="cash-flow-actions"]');
+      const overview = document.querySelector('[data-testid="stat-available"]');
+      const detailTitle = Array.from(document.querySelectorAll('h3')).find(
+        (el) => el.textContent?.trim() === '明细',
+      );
+      if (!actionRow || !overview || !detailTitle) return null;
+      return {
+        overviewBeforeActions: Boolean(
+          overview.compareDocumentPosition(actionRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+        actionsBeforeDetail: Boolean(
+          actionRow.compareDocumentPosition(detailTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      };
+    });
+    expect(order, '应同时找到概览卡、操作区与明细卡标题').not.toBeNull();
+    expect(order?.overviewBeforeActions, '操作区应在概览卡之后').toBe(true);
+    expect(order?.actionsBeforeDetail, '操作区应在明细卡之前').toBe(true);
+
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForFunction((w) => window.innerWidth === w, width);
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      );
+      const geometry = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        buttons: Array.from(
+          document.querySelectorAll<HTMLElement>('[data-testid="cash-flow-actions"] button'),
+        ).map((el) => {
+          const box = el.getBoundingClientRect();
+          return { right: box.right, height: box.height };
+        }),
+      }));
+      expect(geometry.overflow, `${width}px 不应横向溢出`).toBeLessThanOrEqual(1);
+      expect(geometry.buttons).toHaveLength(2);
+      for (const button of geometry.buttons) {
+        expect(button.right).toBeLessThanOrEqual(width + 0.5);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+      }
+    }
   });
 
   // #2/#6/#7/#8/#13/#14：同日两笔（首购 + 调仓买入）→ 合并段 / 当日另有 / 详情 / 构成弹窗
@@ -1168,9 +1257,21 @@ test.describe('现金转移撤销（#788，双端）', () => {
     await expect(page.getByTestId('stat-available')).toContainText('¥35,000.00');
     await expect(page.getByTestId('stat-in_transit')).toContainText('¥5,000.00');
 
-    await page.getByTestId('btn-transfer-list').click();
-    const list = dialogByTitle(page, '现金转移记录');
-    await list.waitFor({ timeout: 10_000 });
+    let list: Locator;
+    if (testInfo.project.name === 'mobile') {
+      // #984：移动端无全局转移记录入口，改从跨天转移腿的流水详情进入该组
+      await expect(page.getByTestId('btn-transfer-list')).toHaveCount(0);
+      const transferRow = page
+        .getByTestId('cash-flow-row')
+        .filter({ hasText: '平台间转移' })
+        .filter({ hasText: '5,000.00' })
+        .first();
+      list = await openTransferListViaDetail(page, transferRow);
+    } else {
+      await page.getByTestId('btn-transfer-list').click();
+      list = dialogByTitle(page, '现金转移记录');
+      await list.waitFor({ timeout: 10_000 });
+    }
     const crossRow = list.getByRole('row').filter({ hasText: '跨天到账' });
     await expect(crossRow.getByText('在途')).toBeVisible();
     // #787：修复前跨天在途恒显「已完成」、确认按钮从不出现
@@ -1286,17 +1387,25 @@ test.describe('现金转移撤销（#788，双端）', () => {
       page.getByTestId('cash-flow-row').filter({ hasText: '平台间转移' }),
     ).toHaveCount(2, { timeout: 15_000 });
 
-    await page.getByTestId('btn-transfer-list').click();
-    const list = dialogByTitle(page, '现金转移记录');
-    await list.waitFor({ timeout: 10_000 });
+    const flowRow = page.getByTestId('cash-flow-row').filter({ hasText: '平台间转移' }).first();
+    let list: Locator;
+    if (testInfo.project.name === 'mobile') {
+      // #984：移动端无全局入口，也无 admin 操作区；经详情「关联业务」进入转移组
+      await expect(page.getByTestId('cash-flow-actions')).toHaveCount(0);
+      await expect(page.getByTestId('btn-transfer-list')).toHaveCount(0);
+      list = await openTransferListViaDetail(page, flowRow);
+    } else {
+      await page.getByTestId('btn-transfer-list').click();
+      list = dialogByTitle(page, '现金转移记录');
+      await list.waitFor({ timeout: 10_000 });
+    }
     // 转移列表端点（GET /cash-transfers）本就 admin-only（#788 未改此门禁）：
-    // viewer 拿不到列表、弹窗呈空态，无「撤销转移」按钮
+    // viewer 拿不到列表、弹窗呈空态/错误态，无「撤销转移」按钮
     await expect(list.getByRole('button', { name: '撤销转移' })).toHaveCount(0);
     await list.getByRole('button', { name: 'Close' }).click();
     await expect(list).toBeHidden({ timeout: 15_000 });
 
     // 流水详情弹窗同样无危险操作区（这里数据可读，isAdmin 门控是真实区分度）
-    const flowRow = page.getByTestId('cash-flow-row').filter({ hasText: '平台间转移' }).first();
     await flowRow.getByTestId('row-action').click();
     const detail = dialogByTitle(page, '流水详情');
     await detail.waitFor({ timeout: 10_000 });

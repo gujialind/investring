@@ -11,7 +11,6 @@ import {
   ArrowLeftRight,
   Filter,
   Info,
-  List,
   Loader2,
   Pencil,
   Undo,
@@ -613,9 +612,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
   const entryButtons = (
     <>
       <Button
-        size={isMobile ? "sm" : "default"}
         data-testid="btn-transfer"
-        className={cn(isMobile && "flex-1")}
         onClick={() => setTransferOpen(true)}
       >
         <ArrowLeftRight className="mr-2 h-4 w-4" />
@@ -623,33 +620,57 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
       </Button>
       <Button
         variant="outline"
-        size={isMobile ? "sm" : "default"}
         data-testid="btn-transfer-list"
-        className={cn(isMobile && "flex-1")}
         onClick={() => {
           setTransferGroup(undefined);
           setTransferListOpen(true);
         }}
       >
-        {isMobile ? <List className="mr-2 h-4 w-4" /> : null}
         转移记录
       </Button>
       {isAdmin && (
         <Button
           variant="outline"
-          size={isMobile ? "sm" : "default"}
           data-testid="btn-market-value"
-          className={cn(isMobile && "flex-1")}
           onClick={() => {
             setMarketValuePlatform(undefined);
             setMarketValueDate(undefined);
             setMarketValueOpen(true);
           }}
         >
-          {isMobile ? <Pencil className="mr-2 h-4 w-4" /> : null}
           更新可用现金
         </Button>
       )}
+    </>
+  );
+
+  // 移动端操作区（#984）：概览卡与明细卡之间，仅 admin 可见（转移/可用现金接口均 admin-only）；
+  // 全局「转移记录」入口在移动端移除，具体转移组仍经流水详情「关联业务」进入。
+  const mobileEntryButtons = (
+    <>
+      <Button
+        size="sm"
+        data-testid="btn-transfer"
+        className="h-11 flex-1"
+        onClick={() => setTransferOpen(true)}
+      >
+        <ArrowLeftRight className="mr-2 h-4 w-4" />
+        转移
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="btn-market-value"
+        className="h-11 flex-1"
+        onClick={() => {
+          setMarketValuePlatform(undefined);
+          setMarketValueDate(undefined);
+          setMarketValueOpen(true);
+        }}
+      >
+        <Pencil className="mr-2 h-4 w-4" />
+        更新
+      </Button>
     </>
   );
 
@@ -708,6 +729,13 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         </CardContent>
       </Card>
 
+      {/* 移动端操作区（#984）：概览卡与明细卡之间；admin-only，viewer 无可用的写入口 */}
+      {isMobile && isAdmin && (
+        <div data-testid="cash-flow-actions" className="flex gap-2">
+          {mobileEntryButtons}
+        </div>
+      )}
+
       {/* 明细卡 */}
       <Card>
         <CardHeader className={cn(isMobile ? "flex-row items-center justify-between space-y-0" : "flex-row items-start justify-between space-y-0")}>
@@ -753,7 +781,6 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
           )}
         </CardHeader>
         <CardContent>
-          {isMobile && <div className="mb-3 flex gap-2">{entryButtons}</div>}
           {/* 筛选栏（§9）：桌面平铺即时生效；移动端在页头筛选 Sheet 中编辑草稿 */}
           {!isMobile && (
             <div className="mb-3 flex flex-wrap items-center gap-2">
