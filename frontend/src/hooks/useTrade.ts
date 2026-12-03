@@ -377,6 +377,10 @@ export function useCreateSubscription() {
       });
     },
     onError: (error: unknown) => {
+      // 重复申赎：由页面弹确认框引导 allow_duplicate 重试，这里不再叠加 error toast
+      if (error instanceof ApiException && error.code === "DUPLICATE_SUBSCRIPTION") {
+        return;
+      }
       addToast({
         type: "error",
         title: "申请提交失败",

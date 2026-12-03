@@ -28,6 +28,7 @@ from app.services.position_service import (
     calculate_investor_available_shares,
 )
 from app.services.exceptions import BusinessError, NotFoundError
+from app.services.dedupe_guard import find_duplicate_subscription
 from app.services.null_guard import reject_explicit_nulls
 from app.services.audit_service import record_audit, _diff_fields
 from app.constants.audit_actions import (
@@ -445,6 +446,7 @@ def create_subscription(
     amount: Optional[Decimal] = None,
     shares: Optional[Decimal] = None,
     notes: Optional[str] = None,
+    allow_duplicate: bool = False,
 ) -> Subscription:
     """创建申购/赎回（含全部校验），供 REST 与 CLI 共用。
 
@@ -515,6 +517,38 @@ def create_subscription(
         )
     else:
         raise BusinessError("INVALID_TYPE", "类型必须为 subscribe 或 redeem")
+
+    # 自然键防重（#994 Phase A）：校验后、落库前查重，违规显式放行。
+    if not allow_duplicate:
+        existing = find_duplicate_subscription(
+            db,
+            portfolio_code=portfolio_code,
+            investor_code=investor_code,
+            platform_code=platform_code,
+            sub_type=new_sub.sub_type,
+            apply_date=apply_date,
+            amount=new_sub.amount,
+            shares=new_sub.shares,
+        )
+        if existing:
+            label = "申购" if new_sub.sub_type == "subscribe" else "赎回"
+            raise BusinessError(
+                "DUPLICATE_SUBSCRIPTION",
+                f"已存在相同参数的{label}记录（id={existing.id}，状态 {existing.status}）。"
+                f"若上次提交超时，可能已成功，请先核对；"
+                f"确为两笔独立申请可传 allow_duplicate=true",
+                details={
+                    "existing_id": existing.id,
+                    "existing_status": existing.status,
+                    "portfolio_code": portfolio_code,
+                    "investor_code": investor_code,
+                    "platform_code": platform_code,
+                    "sub_type": new_sub.sub_type,
+                    "apply_date": apply_date.isoformat(),
+                    "amount": float(existing.amount) if existing.amount is not None else None,
+                    "shares": float(existing.shares) if existing.shares is not None else None,
+                },
+            )
 
     db.add(new_sub)
     db.flush()

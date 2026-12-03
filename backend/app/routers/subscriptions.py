@@ -88,6 +88,7 @@ def create_subscription(
         amount=subscription.amount,
         shares=subscription.shares,
         notes=subscription.notes,
+        allow_duplicate=subscription.allow_duplicate,
     )
     db.commit()
     db.refresh(new_sub)
