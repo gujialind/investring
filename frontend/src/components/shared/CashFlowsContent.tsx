@@ -651,7 +651,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
       <Button
         size="sm"
         data-testid="btn-transfer"
-        className="h-11 flex-1"
+        // #984 L2：补齐透明边框，使主按钮与 outline 按钮的 border-box 等宽
+        className="h-11 flex-1 border border-transparent"
         onClick={() => setTransferOpen(true)}
       >
         <ArrowLeftRight className="mr-2 h-4 w-4" />

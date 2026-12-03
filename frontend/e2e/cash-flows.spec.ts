@@ -301,7 +301,7 @@ test.describe('现金流水页（#725，双端）', () => {
     expect(order?.overviewBeforeActions, '操作区应在概览卡之后').toBe(true);
     expect(order?.actionsBeforeDetail, '操作区应在明细卡之前').toBe(true);
 
-    for (const width of [390, 360]) {
+    for (const width of [390, 360, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.waitForFunction((w) => window.innerWidth === w, width);
       await page.evaluate(
@@ -313,7 +313,7 @@ test.describe('现金流水页（#725，双端）', () => {
           document.querySelectorAll<HTMLElement>('[data-testid="cash-flow-actions"] button'),
         ).map((el) => {
           const box = el.getBoundingClientRect();
-          return { right: box.right, height: box.height };
+          return { right: box.right, width: box.width, height: box.height };
         }),
       }));
       expect(geometry.overflow, `${width}px 不应横向溢出`).toBeLessThanOrEqual(1);
@@ -322,6 +322,11 @@ test.describe('现金流水页（#725，双端）', () => {
         expect(button.right).toBeLessThanOrEqual(width + 0.5);
         expect(button.height).toBeGreaterThanOrEqual(44);
       }
+      // 两枚按钮靠 flex-1 等宽（visual-spec §14 #984）；删掉任一侧 flex-1 应按内容宽收缩
+      expect(
+        Math.abs(geometry.buttons[0].width - geometry.buttons[1].width),
+        `${width}px 下两枚按钮应等宽`,
+      ).toBeLessThanOrEqual(1);
     }
   });
 
