@@ -1039,25 +1039,7 @@ test.describe("更新可用现金 Dialog", () => {
   });
 
   test("跨月连续选日翻页方向按控件当前值而非 today（#818 回归）", async ({ page }) => {
-    // 钉死 helpers.pickCalendarDay 的翻页基准（控件当前值，空值回退 today）：把 fromISO
-    // 改回 toISODate(new Date())（修复前逻辑）时本用例必须超时判红。已提交的 #660 用例
-    // 只在 CI 恰处跨月窗口才走到翻页分支（d3/d4 同月时日历直接命中、整段不执行），
-    // 本用例强制跨月、任何运行日都判别。
-    //
-    // 判别构造：第二次选日时「展示月 = 首选日的月」，目标日必须严格落在 today 与控件
-    // 当前值之间（且不在展示月网格里，网格外的相邻月日最多 6 天——react-day-picker
-    // showOutsideDays 只补首尾周）。按运行日取两种形态，覆盖所有日期、无 skip 窗口：
-    //   A. today 日号 ≥ 7：先选上月 15 → 再选 today。展示月=上月，today 不在上月网格
-    //      尾 outside 日（≤6 号）内；新基准 today > 控件值(上月15) → next 命中本月；
-    //      旧基准 today 不> today → previous 翻到上上月超时。
-    //   B. today 日号 ≤ 6：先选下月 15 → 再选明天（必仍在本月，日号 ≤ 7）。展示月=下月，
-    //      明天不在下月网格头 outside 日（≥22 号）内；新基准 明天 < 控件值(下月15) →
-    //      previous 命中本月；旧基准 明天 > today → next 翻到下下月超时。
-    //
-    // 载体复用「更新可用现金」弹窗：DatePicker 只置灰非交易日（showTradingDays，
-    // #976），本用例构造的邻月 15 日若恰逢非交易日会选不中——故先按交易日历校正到
-    // 最近的交易日再选（不提交、零后端写入，可在共享 E2E_ACTIVE 上跑）。
-    // 60s：两次开弹层 + 两次翻页链路，mobile/webkit 帧计费放宽（#763 口径）
+    // #818：最后一次翻页方向必须按控件当前值判断，旧 today 基准应判红。
     test.setTimeout(60_000);
     await page.goto(CASH_PRODUCT_PATH);
     await page
@@ -1099,35 +1081,62 @@ test.describe("更新可用现金 Dialog", () => {
       const d = new Date(y, m + delta, 1);
       return [d.getFullYear(), d.getMonth()] as const;
     };
+    const dayNumber = (iso: string) => Number(iso.slice(8));
+    // 7–22 日不会落入相邻月网格的 outside day。
+    const midMonthDay = (yy: number, mm: number) => {
+      const days = openIn(yy, mm).filter((d) => {
+        const day = dayNumber(d);
+        return day >= 7 && day <= 22;
+      });
+      return closestTo15(days);
+    };
+    // 跨年或当月无合格目标时，两日组合无法保持判别性，故回退为上月→上上月→上月。
+    const walkBackThenForward = () => {
+      const [pY, pM] = monthShift(-1);
+      const [ppY, ppM] = monthShift(-2);
+      const near = midMonthDay(pY, pM);
+      const prior = midMonthDay(ppY, ppM);
+      return [near, prior, near];
+    };
 
-    let firstDay: string;
-    let secondDay: string;
+    let targets: string[];
     const currDays = openIn(y, m);
     if (now.getDate() >= 7) {
-      // A：上月 15 附近交易日 → 本月 ≥7 的交易日（不在上月网格尾 outside 日内）
       const [pY, pM] = monthShift(-1);
-      firstDay = closestTo15(openIn(pY, pM));
-      const later = currDays.filter((d) => d <= today && Number(d.slice(8)) >= 7);
-      secondDay = later.at(-1) ?? currDays.filter((d) => d <= today).at(-1) ?? currDays[0];
+      const first = midMonthDay(pY, pM);
+      const second = currDays
+        .filter((d) => d <= today && dayNumber(d) >= 7)
+        .at(-1);
+      targets = second ? [first, second] : walkBackThenForward();
     } else {
-      // B：下月 15 附近交易日 → 本月 today 之后的交易日（不在下月网格头 outside 日内）
       const [nY, nM] = monthShift(1);
-      firstDay = closestTo15(openIn(nY, nM));
-      secondDay = currDays.find((d) => d > today) ?? currDays.at(-1)!;
+      const second = currDays.find((d) => d > today && dayNumber(d) <= 22);
+      targets = nY === y && second
+        ? [midMonthDay(nY, nM), second]
+        : walkBackThenForward();
     }
 
-    // 数据前提先钉住：两日跨月且第二次目标严格晚于/早于构造所需方向，
-    // 形态假设破了就红在这里，而不是烧满翻页超时后指向错误原因
-    expect(firstDay.slice(0, 7) !== secondDay.slice(0, 7), "两目标日必须跨月").toBe(true);
-    if (now.getDate() >= 7) {
-      expect(secondDay > firstDay, "A 形态第二次目标应晚于首次").toBe(true);
-    } else {
-      expect(secondDay < firstDay, "B 形态第二次目标应早于首次").toBe(true);
+    // 相邻目标必须跨月，且最后一次翻页在两种基准下方向相反。
+    expect(targets.length === 2 || targets.length === 3).toBe(true);
+    for (const target of targets) {
+      expect(target <= `${y}-12-31`, "不得构造次年目标").toBe(true);
     }
+    for (let i = 1; i < targets.length; i += 1) {
+      expect(
+        targets[i - 1].slice(0, 7) !== targets[i].slice(0, 7),
+        "每次翻页的两目标必须跨月",
+      ).toBe(true);
+    }
+    const lastFrom = targets.at(-2)!;
+    const lastTo = targets.at(-1)!;
+    const fixedDirection = lastTo > lastFrom ? "next" : "previous";
+    const oldDirection = lastTo > today ? "next" : "previous";
+    expect(fixedDirection, "最后一次翻页方向").not.toBe(oldDirection);
 
-    await pickCalendarDay(page, trigger, firstDay);
-    await pickCalendarDay(page, trigger, secondDay);
-    await expect(trigger).toHaveText(secondDay);
+    for (const target of targets) {
+      await pickCalendarDay(page, trigger, target);
+    }
+    await expect(trigger).toHaveText(targets.at(-1)!);
   });
 });
 
