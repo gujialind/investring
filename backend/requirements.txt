@@ -15,7 +15,7 @@ pymysql==1.2.4  # issue #252: PYSEC-2026-502 修复版
 # Data
 pandas==3.1.1
 numpy==2.5.5
-python-dateutil==3.0.0
+python-dateutil==4.0.0
 
 # HTTP & Network
 httpx==0.29.0
