@@ -781,7 +781,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
             <div className="flex gap-2">{entryButtons}</div>
           )}
         </CardHeader>
-        <CardContent>
+        <CardContent data-testid="cash-flow-list-card-content" className={isMobile ? "p-3" : undefined}>
           {/* 筛选栏（§9）：桌面平铺即时生效；移动端在页头筛选 Sheet 中编辑草稿 */}
           {!isMobile && (
             <div className="mb-3 flex flex-wrap items-center gap-2">
