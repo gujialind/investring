@@ -100,6 +100,33 @@ async function expectCashAmountSingleLine(page: Page): Promise<void> {
   );
 }
 
+/**
+ * 反向断言（spec §2.5 #6）：只有确实被截断的标签才渲染展开按钮。
+ * 种子里的现金腿金额较宽，现金子块自身也可能被截断，无法稳定提供「短标签即紧凑行」样本，
+ * 故按 spec 允诺的替代形式逐行核对「截断 ⇔ 有按钮」。
+ */
+async function expectButtonOnlyOnTruncatedRows(page: Page): Promise<void> {
+  const rows = await page.evaluate(() => {
+    const nodes = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid="trade-cash-subrow"], [data-testid="trade-counterpart-subrow"]',
+      ),
+    );
+    return nodes.map((row) => {
+      const control = row.querySelector<HTMLElement>(':scope > button, :scope > div');
+      const label = control?.querySelector<HTMLElement>(':scope > span');
+      return {
+        truncated: label ? label.scrollWidth > label.clientWidth + 1 : false,
+        hasButton: row.querySelector(':scope > button') !== null,
+      };
+    });
+  });
+  expect(rows.length, '调仓页应至少有一个子块').toBeGreaterThan(0);
+  for (const item of rows) {
+    expect(item.hasButton, '仅当标签确实被截断时才渲染展开按钮').toBe(item.truncated);
+  }
+}
+
 async function expectTruncatedLabelExpandable(page: Page): Promise<void> {
   const row = truncatedCounterpartRow(page);
   const toggle = row.getByRole('button');
@@ -142,10 +169,12 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
 
     await expectNoPageOverflow(page, '调仓页');
     await expectCashAmountSingleLine(page);
+    await expectButtonOnlyOnTruncatedRows(page);
 
     await filterTradesConfirmed(page, testInfo);
     await expectNoPageOverflow(page, '调仓页（已确认筛选）');
     await expectTruncatedLabelExpandable(page);
+    await expectButtonOnlyOnTruncatedRows(page);
 
     // 行容器自身不得因长标签溢出（截断只在视觉层）
     const row = truncatedCounterpartRow(page);
@@ -217,6 +246,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
     await expectNoPageOverflow(page, '调仓页（125% 字号）');
     await expectCashAmountSingleLine(page);
     await expectTruncatedLabelExpandable(page);
+    await expectButtonOnlyOnTruncatedRows(page);
   });
 });
 
@@ -231,5 +261,6 @@ test.describe('移动端窄屏压力档（#986，320px）', () => {
     await expectNoPageOverflow(page, '调仓页（320px）');
     await expectCashAmountSingleLine(page);
     await expectTruncatedLabelExpandable(page);
+    await expectButtonOnlyOnTruncatedRows(page);
   });
 });
