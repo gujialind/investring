@@ -50,6 +50,10 @@ click==8.5.1
 # 其余 50 个传递依赖（anyio、typing_extensions、pydantic_core、cryptography、
 # h11/httptools/websockets 等）仍由构建时现场解析、仓库无记录，清单见 issue #314。
 starlette==1.10.0
+# fastapi 0.165.0 的原生 telemetry 以位置参数调用 opentelemetry._logs.get_logger；
+# opentelemetry-api 1.46.0 收紧了该签名，fresh install 会在每次请求抛 TypeError。
+# 固定到最后一个兼容版本；升级 fastapi 时同步复核本行。
+opentelemetry-api==1.45.2
 
 # Auth
 python-dotenv==1.2.4
