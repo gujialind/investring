@@ -13,6 +13,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # opentelemetry-api 1.46.0 将 get_logger 的可选参数改为 keyword-only
+      # （open-telemetry/opentelemetry-python#5934），fastapi 0.165.0 仍按位置参数调用，
+      # 升级后每次请求抛 TypeError。固定 1.45.x，禁升 1.46.0。
+      # 解除条件：fastapi 升级到适配 keyword-only 签名的版本后移除本规则。
+      - dependency-name: "opentelemetry-api"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
 
   - package-ecosystem: "npm"
     directory: "/frontend"
