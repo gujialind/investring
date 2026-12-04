@@ -151,6 +151,21 @@
   }
 }
 
+/* #991：触屏 overlay 滚动条不占宽度，库按 innerWidth − clientWidth 现算的横向补偿
+   在 Android Blink 布局视口膨胀下会写出数百 px 的 body margin，把正文挤成一字宽。
+   body 级锁滚动（overflow: hidden）保留，只归零横向补偿；桌面精确滚动条不受影响。
+   选择器提高一级特异性（html body…）以压过 react-remove-scroll-bar 运行时注入的
+   body[data-scroll-locked] / .with-scroll-bars-hidden（两侧都带 !important 时按特异性
+   决胜，不依赖样式表先后）。库升级若改注入形态，先跑 mobile-filter-draft 的 #991 用例。 */
+@media (pointer: coarse) {
+  html body[data-scroll-locked],
+  html body[data-scroll-locked].with-scroll-bars-hidden {
+    margin-right: 0 !important;
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+  }
+}
+
 /* #941：仅净值折线图局部治理焦点。根 SVG 与 Recharts 可点击聚焦的绘图 g 都可能获得焦点；
    指针/触摸不显示浏览器默认粗框，键盘仍走主题 ring。规则不向其它 SVG、按钮或饼图扩散。 */
 .nav-curve svg.recharts-surface:focus,

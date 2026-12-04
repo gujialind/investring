@@ -253,6 +253,163 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
   });
 });
 
+type LockGeometry = {
+  marginRight: string;
+  paddingLeft: string;
+  paddingRight: string;
+  bodyWidth: number;
+  mainWidth: number | null;
+  headerWidth: number | null;
+  locked: boolean;
+  coarse: boolean;
+  innerWidth: number;
+  clientWidth: number;
+  scrollOverflow: number;
+};
+
+/** 读取滚动锁相关的 body/正文几何；#991 二次打开断言共用。 */
+async function readLockGeometry(page: Page): Promise<LockGeometry> {
+  return page.evaluate(() => {
+    const bodyStyle = getComputedStyle(document.body);
+    const main = document.querySelector('main');
+    const header = document.querySelector('[data-testid="page-header"]');
+    return {
+      marginRight: bodyStyle.marginRight,
+      paddingLeft: bodyStyle.paddingLeft,
+      paddingRight: bodyStyle.paddingRight,
+      bodyWidth: document.body.getBoundingClientRect().width,
+      mainWidth: main ? main.getBoundingClientRect().width : null,
+      headerWidth: header ? header.getBoundingClientRect().width : null,
+      locked: document.body.hasAttribute('data-scroll-locked'),
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+      innerWidth: window.innerWidth,
+      clientWidth: document.documentElement.clientWidth,
+      scrollOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+async function chooseTradeType(page: Page, sheet: Locator, option: string): Promise<void> {
+  // 类型下拉是筛选栏最后一个 combobox；选完后占位文案变化，不能按「全部类型」筛选定位。
+  const trigger = sheet.getByRole('combobox').last();
+  const target = page.getByRole('option', { name: option, exact: true });
+  await openPopover(page, trigger, target);
+  await target.click();
+  await settlePopovers(page);
+  await expect(trigger).toContainText(option);
+}
+
+/** #991 复现入口：调仓页筛选「买入」并应用，返回关闭 Sheet 后的几何基线。 */
+async function applyBuyFilter(page: Page): Promise<LockGeometry> {
+  const { sheet } = await openSheet(page);
+  await chooseTradeType(page, sheet, '买入');
+  const applied = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/trades' && url.searchParams.get('trade_type') === 'buy' && response.status() === 200;
+  });
+  await sheet.getByRole('button', { name: '应用筛选', exact: true }).click();
+  await applied;
+  await expect(sheet).toBeHidden();
+  await expect(page.locator('body')).not.toHaveAttribute('data-scroll-locked');
+  return readLockGeometry(page);
+}
+
+function expectBodyUnshrunk(before: LockGeometry, during: LockGeometry): void {
+  expect(during.marginRight).toBe('0px');
+  expect(during.paddingLeft).toBe('0px');
+  expect(during.paddingRight).toBe('0px');
+  expect(Math.abs(during.bodyWidth - before.bodyWidth)).toBeLessThanOrEqual(1);
+  expect(before.mainWidth).not.toBeNull();
+  expect(during.mainWidth).not.toBeNull();
+  expect(Math.abs(during.mainWidth! - before.mainWidth!)).toBeLessThanOrEqual(1);
+  // 标题栏同宽即不会出现逐字竖排的窄条。
+  expect(before.headerWidth).not.toBeNull();
+  expect(during.headerWidth).not.toBeNull();
+  expect(Math.abs(during.headerWidth! - before.headerWidth!)).toBeLessThanOrEqual(1);
+  expect(during.scrollOverflow).toBeLessThanOrEqual(1);
+}
+
+test.describe('筛选 Sheet 二次打开不塌陷（#991）', () => {
+  test.use({ viewport: { width: 360, height: 800 } });
+
+  test('360px：应用筛选后二次打开，coarse 下横向补偿为 0，正文保持整页宽', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', '滚动锁兜底只在触屏 pointer: coarse 生效');
+    const initial = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/trades' && response.status() === 200,
+    );
+    await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
+    await initial;
+
+    const before = await applyBuyFilter(page);
+    expect(before.coarse).toBe(true);
+    expect(before.locked).toBe(false);
+
+    const { sheet } = await openSheet(page);
+    await expect(page.locator('body')).toHaveAttribute('data-scroll-locked');
+    const during = await readLockGeometry(page);
+    expect(during.locked).toBe(true);
+    expectBodyUnshrunk(before, during);
+    await expect(sheet).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(page.locator('body')).not.toHaveAttribute('data-scroll-locked');
+  });
+
+  test('模拟 Android innerWidth 膨胀：coarse 归零兜底，不再写入数百 px body margin', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', '模拟 Android Blink 膨胀，仅在触屏项目验证');
+    const initial = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/trades' && response.status() === 200,
+    );
+    await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
+    await initial;
+
+    const before = await applyBuyFilter(page);
+    // 模拟 Blink 在非 fixed 内容溢出时 innerWidth 随布局宽度膨胀；clientWidth 不变。
+    await page.evaluate(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, get: () => 664 });
+    });
+    const inflated = await readLockGeometry(page);
+    expect(inflated.innerWidth).toBe(664);
+    expect(inflated.clientWidth).toBe(before.clientWidth);
+
+    const { sheet } = await openSheet(page);
+    await expect(page.locator('body')).toHaveAttribute('data-scroll-locked');
+    const during = await readLockGeometry(page);
+    // 修复前 react-remove-scroll-bar 会写入 margin-right: 304px !important。
+    expectBodyUnshrunk(before, during);
+    await expect(sheet).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+  });
+});
+
+test.describe('筛选 Sheet 二次打开不塌陷（#991，320px 压力档）', () => {
+  test.use({ viewport: { width: 320, height: 800 } });
+
+  test('320px：应用筛选后二次打开，正文与标题宽度不变', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile', '滚动锁兜底只在触屏 pointer: coarse 生效');
+    const initial = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/trades' && response.status() === 200,
+    );
+    await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
+    await initial;
+
+    const before = await applyBuyFilter(page);
+    expect(before.coarse).toBe(true);
+
+    const { sheet } = await openSheet(page);
+    await expect(page.locator('body')).toHaveAttribute('data-scroll-locked');
+    const during = await readLockGeometry(page);
+    expectBodyUnshrunk(before, during);
+    await expect(sheet).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+  });
+});
+
 test('桌面状态筛选仍即时应用，不出现草稿 sheet', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === 'mobile', '桌面即时筛选，移动草稿由移动用例覆盖');
   const path = '/api/trades';

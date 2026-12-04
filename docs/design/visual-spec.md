@@ -254,7 +254,7 @@
 - **生效方式**：桌面变更即时查询，不设「查询」按钮；文本输入类防抖 300ms，下拉/日期选择即时生效。**移动端为草稿应用（#944 Phase 8.2，D2/A9）**：打开筛选 sheet 时复制已应用条件，之后修改只存草稿、不触发列表请求；仅 footer「应用筛选」提交并回到第一页。
 - **重置**：单项清空用控件自带清除件（如 date-picker 的 X 先例）；存在非默认筛选时，筛选行末尾出现「重置」ghost 按钮，点击恢复默认筛选集。
 - **激活提示**：桌面端控件值即提示，不额外加徽标；移动端「筛选」入口按钮带激活计数 Badge（`default` variant——纯计数无状态语义，§1.3）。
-- **移动端形态**：筛选控件收进「筛选」底部 sheet（#904 P1b，`ui/sheet`；触发按钮带激活计数 Badge），展开后纵向堆叠 `grid-cols-1`、控件 `h-10`；sticky footer 为「重置 / 取消 / 应用筛选」。重置只清草稿；取消、标题关闭、遮罩与 Esc 均放弃草稿；重开恢复上次已应用条件。日期区间非法时显示 inline 错误并禁用「应用筛选」，不得提交。桌面仍即时应用，分页、URL 与浏览器返回契约不变。
+- **移动端形态**：筛选控件收进「筛选」底部 sheet（#904 P1b，`ui/sheet`；触发按钮带激活计数 Badge），展开后纵向堆叠 `grid-cols-1`、控件 `h-10`；sticky footer 为「重置 / 取消 / 应用筛选」。重置只清草稿；取消、标题关闭、遮罩与 Esc 均放弃草稿；重开恢复上次已应用条件。日期区间非法时显示 inline 错误并禁用「应用筛选」，不得提交。桌面仍即时应用，分页、URL 与浏览器返回契约不变。**触屏滚动锁（#991）**：`@media (pointer: coarse)` 下 `body[data-scroll-locked]` 只保留 `overflow: hidden` 锁滚动，横向补偿（`margin-right` / `padding-left` / `padding-right`）归零，防止 Blink 布局视口膨胀时把 `innerWidth − clientWidth` 当滚动条宽度写出数百 px 的 body margin、把正文挤成一字宽；桌面 `pointer: fine` 的精确滚动条补偿不变。二次打开回归见 `e2e/mobile-filter-draft.spec.ts`（360px 真实二次打开、320px 压力档、getter 覆写 `innerWidth` 模拟膨胀）。
 - **筛选无结果空态**：见 §8 空态变体②——文案「无符合筛选条件的记录」+ 内嵌「重置筛选」入口。
 
 ## 10. 日期区间选择器（date-range-picker）
