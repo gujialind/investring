@@ -83,6 +83,7 @@ import { FlowCard, FlowCardHeader, FlowCardKVGrid, FlowCardActions } from "@/com
 import MobileFilterSheet from "@/components/shared/MobileFilterSheet";
 import { useDraftFilters } from "@/hooks/useDraftFilters";
 import { filterDateRangeError } from "@/lib/draftFilter";
+import { buildDuplicateRetryPayload } from "@/lib/dedupeRetry";
 
 interface ShareChangeEventsContentProps {
   /** 链接前缀：桌面 "/portfolio"，移动 "/m/portfolio" */
@@ -288,6 +289,15 @@ export default function ShareChangeEventsContent({
   // 命中 PLATFORM_NOT_COVERED 时暂存待强制提交的数据，由确认框引导 force_cover 重试
   const [forceCoverData, setForceCoverData] = useState<ShareChangeEventCreate | null>(null);
   const [forceCoverMessage, setForceCoverMessage] = useState("");
+  // 命中 DUPLICATE_SHARE_EVENT 时暂存待重试数据与已有记录摘要（#995）
+  const [duplicateEvent, setDuplicateEvent] = useState<{
+    data: ShareChangeEventCreate;
+    forceCover: boolean;
+    message: string;
+    existingId?: number;
+    existingStatus?: string;
+    existingEventType?: string;
+  } | null>(null);
 
   const resetForm = () => {
     setFormData({
@@ -317,6 +327,28 @@ export default function ShareChangeEventsContent({
           resetForm();
         },
         onError: (error: unknown) => {
+          // 重复事件：弹确认框；重试已带 allow_duplicate 仍撞车则交给 hook 常规 toast
+          if (
+            !data.allow_duplicate &&
+            error instanceof ApiException &&
+            error.code === "DUPLICATE_SHARE_EVENT"
+          ) {
+            const details = error.details ?? {};
+            setDuplicateEvent({
+              data,
+              forceCover,
+              message: error.message,
+              existingId:
+                typeof details.existing_id === "number" ? details.existing_id : undefined,
+              existingStatus:
+                typeof details.existing_status === "string" ? details.existing_status : undefined,
+              existingEventType:
+                typeof details.existing_event_type === "string"
+                  ? details.existing_event_type
+                  : undefined,
+            });
+            return;
+          }
           // 平台覆盖不全：弹确认框引导 force_cover 强制提交
           if (!forceCover && error instanceof ApiException && error.code === "PLATFORM_NOT_COVERED") {
             setForceCoverData(data);
@@ -615,7 +647,14 @@ export default function ShareChangeEventsContent({
               新建事件
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-2xl">
+          {/* 创建框 modal=false（产品/平台可搜索弹层需要）；重复确认框打开期间拦住
+              外部关闭，「返回核对」才能真正回到保留输入的创建框（#995，口径同 #994）。 */}
+          <DialogContent
+            className="max-w-2xl"
+            onInteractOutside={(event) => {
+              if (duplicateEvent) event.preventDefault();
+            }}
+          >
             <DialogHeader>
               <DialogTitle>新建份额变动事件</DialogTitle>
               <DialogDescription>
@@ -1093,6 +1132,55 @@ export default function ShareChangeEventsContent({
         event={detailEvent}
         platformNameMap={platformNameMap}
       />
+
+      {/* DUPLICATE_SHARE_EVENT 重复录入确认（#995） */}
+      <AlertDialog open={!!duplicateEvent} onOpenChange={(open) => !open && setDuplicateEvent(null)}>
+        <AlertDialogContent data-testid="share-event-duplicate-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>检测到重复份额事件</AlertDialogTitle>
+            <AlertDialogDescription>
+              <span className="block">{duplicateEvent?.message}</span>
+              {duplicateEvent?.existingId !== undefined && (
+                <span className="mt-2 block">
+                  已有记录 #{duplicateEvent.existingId}
+                  {duplicateEvent.existingEventType
+                    ? ` · ${EVENT_TYPE_LABELS[duplicateEvent.existingEventType as EventType] || duplicateEvent.existingEventType}`
+                    : ""}
+                  {duplicateEvent.existingStatus
+                    ? ` · ${EVENT_STATUS_LABELS[duplicateEvent.existingStatus] || duplicateEvent.existingStatus}`
+                    : ""}
+                </span>
+              )}
+              {duplicateEvent?.data && (
+                <span className="mt-1 block">
+                  本次：{duplicateEvent.data.product_code} · 除息日 {duplicateEvent.data.ex_date} · 平台{" "}
+                  {duplicateEvent.data.platform_code
+                    ? platformNameMap.get(duplicateEvent.data.platform_code) || duplicateEvent.data.platform_code
+                    : "—"}
+                </span>
+              )}
+              {duplicateEvent?.existingEventType === "dividend_pending" && (
+                <span className="mt-2 block">
+                  建议先确认该待确认分红；如确为独立分红，仍要提交。
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>返回核对</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!duplicateEvent) return;
+                const pending = duplicateEvent;
+                setDuplicateEvent(null);
+                submitCreate(buildDuplicateRetryPayload(pending.data), pending.forceCover);
+              }}
+            >
+              仍要提交
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* PLATFORM_NOT_COVERED 强制提交确认 */}
       <AlertDialog open={!!forceCoverData} onOpenChange={(open) => !open && setForceCoverData(null)}>

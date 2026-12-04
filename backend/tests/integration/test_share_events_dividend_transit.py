@@ -76,6 +76,8 @@ def _dividend(db, *, pay_date=WEEKEND, platform=PLATFORM, div_cash="0.1"):
         platform_code=platform, event_type="cash_dividend", ex_date=EX,
         entitlement_date=BASE, cash_pay_date=pay_date, div_cash=Decimal(div_cash),
         force_cover=True,
+        # 本文件按到账日造多笔独立分红；自然键不含 cash_pay_date，显式放行（#995）
+        allow_duplicate=True,
     )
     confirm_share_change_event(db, event)
     db.commit()

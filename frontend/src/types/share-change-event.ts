@@ -62,6 +62,8 @@ export interface ShareChangeEventCreate {
   reinvest_nav?: number;
   ratio?: number;
   notes?: string;
+  /** #995：命中 DUPLICATE_SHARE_EVENT 后由用户确认“仍要提交”时置 true */
+  allow_duplicate?: boolean;
 }
 
 // 不含 status：状态流转走 confirm/cancel/unconfirm 端点（后端 Update schema 不接受）

@@ -897,7 +897,7 @@ ir share-event create \
   [--platform-code <平台>] [--cash-pay-date YYYY-MM-DD] [--share-confirm-date YYYY-MM-DD] \
   [--entitlement-shares N] [--shares-before N] [--shares-change N] [--shares-after N] \
   [--ratio N] [--div-cash N] [--reinvest-nav N] [--cash-change N] \
-  [--event-source <来源>] [--notes <备注>] [--force-cover]
+  [--event-source <来源>] [--notes <备注>] [--force-cover] [--allow-duplicate]
 ```
 
 | 参数 | 必填 | 说明 |
@@ -922,6 +922,7 @@ ir share-event create \
 | `--event-source` | 否 | 事件来源 |
 | `--notes` | 否 | 备注 |
 | `--force-cover` | 否 | 平台覆盖不全时降为 warning（默认阻断） |
+| `--allow-duplicate` | 否 | 跳过重复份额事件检测（后端报 `DUPLICATE_SHARE_EVENT` 且确需重复录入时使用；与 `--force-cover` 可同时使用） |
 
 **事件类型：**
 

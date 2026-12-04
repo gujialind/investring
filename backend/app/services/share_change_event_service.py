@@ -29,6 +29,7 @@ from app.services.trading_utils import (
 from app.services.exceptions import BusinessError, NotFoundError
 from app.services.nav_lookup import get_exact_unit_price
 from app.services.null_guard import reject_explicit_nulls
+from app.services.dedupe_guard import find_duplicate_share_event
 from app.services.product_service import resolve_product_market
 from app.services.reinvest_receivable import reinvest_dividend_amount
 from app.services.audit_service import record_audit, _diff_fields
@@ -967,8 +968,15 @@ def create_share_change_event(
     tushare_event_id: Optional[str] = None,
     notes: Optional[str] = None,
     force_cover: bool = False,
+    allow_duplicate: bool = False,
 ) -> ShareChangeEvent:
-    """创建份额变动事件（含全部校验与平台分级约束），供 REST 与 CLI 共用。不 commit。"""
+    """创建份额变动事件（含全部校验与平台分级约束），供 REST 与 CLI 共用。不 commit。
+
+    防重（#995 Phase A）：全部既有校验通过后、`db.add` 前按自然键查
+    pending/confirmed 父事件；命中且未传 `allow_duplicate` 时抛
+    `DUPLICATE_SHARE_EVENT`。分红三类归一为同一事件族，且不按 `event_source`
+    过滤——自动检测落的 `dividend_pending` 同样能挡住手工重复录入。
+    """
     # #343（口径同 #258 market 归一）：空串入参归一为 None——平台级仍由
     # PLATFORM_REQUIRED 拦截，基金级空串落库 NULL 而非触发平台外键违约 500
     platform_code = platform_code or None
@@ -1082,6 +1090,41 @@ def create_share_change_event(
         status="pending",
     )
     _validate_pending_dividend_shape(new_event)
+    if not allow_duplicate:
+        existing = find_duplicate_share_event(
+            db,
+            portfolio_code=portfolio_code,
+            product_code=product_code,
+            market=market,
+            event_type=event_type,
+            ex_date=ex_date,
+            platform_code=platform_code,
+            shares_change=new_event.shares_change,
+            cash_change=new_event.cash_change,
+        )
+        if existing:
+            pending_hint = (
+                "该记录是待确认分红，建议先确认已有事件或选择分红方式后确认。"
+                if existing.event_type == PENDING_DIVIDEND_TYPE else ""
+            )
+            raise BusinessError(
+                "DUPLICATE_SHARE_EVENT",
+                f"已存在相同参数的份额变动事件（id={existing.id}，"
+                f"类型 {existing.event_type}，状态 {existing.status}）。"
+                f"{pending_hint}若上次提交超时，可能已成功，请先核对；"
+                f"确为独立事件可传 allow_duplicate=true",
+                details={
+                    "existing_id": existing.id,
+                    "existing_status": existing.status,
+                    "existing_event_type": existing.event_type,
+                    "portfolio_code": portfolio_code,
+                    "product_code": product_code,
+                    "market": market,
+                    "ex_date": ex_date.isoformat(),
+                    "entitlement_date": entitlement_date.isoformat(),
+                    "platform_code": platform_code,
+                },
+            )
     db.add(new_event)
     db.flush()
 

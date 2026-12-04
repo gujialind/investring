@@ -56,7 +56,7 @@ import type { DateRange } from "react-day-picker";
 import { isSameDay, subYears } from "date-fns";
 import { ApiException, type SubscriptionListParams } from "@/lib/api";
 import type { Subscription, SubscriptionCreate, SubscriptionUpdate } from "@/types/subscription";
-import { buildSubscriptionDuplicateRetryPayload } from "@/lib/subscriptionDedupe";
+import { buildDuplicateRetryPayload } from "@/lib/dedupeRetry";
 import {
   useSubscriptionList,
   useCreateSubscription,
@@ -348,7 +348,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
 
   const retryDuplicateSubscription = () => {
     if (!duplicateSubscription) return;
-    const payload = buildSubscriptionDuplicateRetryPayload(duplicateSubscription.payload);
+    const payload = buildDuplicateRetryPayload(duplicateSubscription.payload);
     setDuplicateSubscription(null);
     submitCreate(payload);
   };

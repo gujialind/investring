@@ -15680,6 +15680,11 @@
               }
             ],
             "title": "Notes"
+          },
+          "allow_duplicate": {
+            "type": "boolean",
+            "title": "Allow Duplicate",
+            "default": false
           }
         },
         "type": "object",

@@ -137,6 +137,7 @@ def create_share_change_event(
         tushare_event_id=event.tushare_event_id,
         notes=event.notes,
         force_cover=force_cover,
+        allow_duplicate=event.allow_duplicate,
     )
     db.commit()
     db.refresh(new_event)

@@ -49,9 +49,18 @@ export function useCreateShareChangeEvent(portfolioCode: string) {
         message: "份额变动事件已创建",
       });
     },
-    onError: (error: unknown) => {
+    onError: (error: unknown, variables) => {
       // PLATFORM_NOT_COVERED：调用方会弹确认框引导 force_cover 重试，此处不叠加 toast
       if (error instanceof ApiException && error.code === "PLATFORM_NOT_COVERED") {
+        return;
+      }
+      // DUPLICATE_SHARE_EVENT：调用方弹重复确认框；已带 allow_duplicate 的重试仍撞车
+      // 说明是真竞态/其他问题，照常 toast，避免重试失败后静默无反馈
+      if (
+        error instanceof ApiException &&
+        error.code === "DUPLICATE_SHARE_EVENT" &&
+        !variables.data.allow_duplicate
+      ) {
         return;
       }
       addToast({
