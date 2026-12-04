@@ -907,12 +907,11 @@ export default function TradesContent({
   const renderCashSubBlock = (main: Trade, sub: SubLeg) => {
     const meta = cashSubMeta(main, { arrived: cashLegArrived(sub) });
     const platformName = sub.platform_code ? platformNameMap.get(sub.platform_code) : undefined;
+    // #986：拼成字符串供展开控件生成可访问名；渲染结果与两段文本节点逐字一致。
+    const labelText = [meta.label, platformName].filter(Boolean).join(" · ");
     return (
-      <FlowCardSubBlock
-        testId="trade-cash-subrow"
-        label={<>{meta.label}{platformName ? ` · ${platformName}` : ""}</>}
-      >
-        <span className="text-foreground">{meta.sign}{formatCurrency(sub.amount ?? 0)}</span>
+      <FlowCardSubBlock testId="trade-cash-subrow" label={labelText}>
+        <span data-testid="trade-cash-amount" className="whitespace-nowrap text-foreground">{meta.sign}{formatCurrency(sub.amount ?? 0)}</span>
         {sub.confirm_date && (
           <span className="whitespace-nowrap text-muted-foreground">{formatDate(sub.confirm_date)}</span>
         )}
@@ -929,12 +928,26 @@ export default function TradesContent({
     const dateText = counterpartDateText(sub);
     return (
       <FlowCardSubBlock testId="trade-counterpart-subrow" label={label}>
-        <span className="text-foreground">{formatCurrency(sub.amount ?? 0)}</span>
+        <span className="whitespace-nowrap text-foreground">{formatCurrency(sub.amount ?? 0)}</span>
         {!isCashLeg(sub) && sub.shares != null && (
-          <span className="whitespace-nowrap text-muted-foreground tabular-nums">
-            {formatSharesUnit(sub.shares)} @ {formatNav(sub.price)}
-            {sub.fee ? ` · 费 ${formatCurrency(sub.fee)}` : ""}
-          </span>
+          <>
+            <span
+              data-testid="trade-counterpart-shares"
+              className="whitespace-nowrap text-muted-foreground tabular-nums"
+            >
+              {formatSharesUnit(sub.shares)} @ {formatNav(sub.price)}
+            </span>
+            {sub.fee ? (
+              // #986 L2 N2：费片段自身带语义前缀，换行到行首不会留下孤立的「·」；
+              // 与份额片段之间的间隔由槽位统一 gap-x-2 提供。
+              <span
+                data-testid="trade-counterpart-fee"
+                className="whitespace-nowrap text-muted-foreground"
+              >
+                费 {formatCurrency(sub.fee)}
+              </span>
+            ) : null}
+          </>
         )}
         {dateText && <span className="whitespace-nowrap text-muted-foreground">{dateText}</span>}
       </FlowCardSubBlock>
@@ -1260,7 +1273,7 @@ export default function TradesContent({
           <CardTitle>交易记录</CardTitle>
           <CardDescription>买入和卖出记录</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent data-testid="trade-list-card-content" className={isMobile ? "p-3" : undefined}>
           {/* 筛选栏（规范 §9）；移动端为底部 sheet + 激活计数 Badge（#904 P1c，控件 h-10） */}
           {variant === "mobile" ? (
             <MobileFilterSheet

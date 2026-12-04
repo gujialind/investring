@@ -532,7 +532,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
           <CardTitle>历史快照</CardTitle>
           <CardDescription>按交易日倒序；涨跌幅按相邻交易日净值计算</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent data-testid="snapshot-list-card-content" className={variant === "mobile" ? "p-3" : undefined}>
           {/* 筛选行（#152）：默认最近 1 年，X 清空后为后端默认最近 500 条（与调仓页语义一致） */}
           {variant === "mobile" ? (
             <div className="mb-3">

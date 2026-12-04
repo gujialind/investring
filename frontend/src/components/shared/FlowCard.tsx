@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -146,10 +146,14 @@ export function FlowCardActions({ children }: { children: ReactNode }) {
 }
 
 /**
- * 结对子块：muted 底 + xs + 标签 nowrap（#733），无操作入口、不响应 hover。
+ * 结对子块：muted 底 + xs，无操作入口、不响应 hover（#733/#986）。
  * label 槽承现金腿/派生对手腿标签（文案来自 tradePairs）；children 为右侧金额/份额@净值·费/
  * 生效日槽位，颜色由调用点按 §8 语义控制（真现金金额 text-foreground 手工 ±、派生金额无 ±、
  * 份额@净值与生效日 muted）。
+ *
+ * #986：标签单行截断（truncate），仅当确实被截断时首行才成为展开按钮——点按/Enter/Space
+ * 内联展开全称，Escape 收起；未截断保持原紧凑行、不渲染按钮。金额/日期槽自身 nowrap，
+ * 空间不足时整体换行到下一行，永不把 `-` 与金额拆开。
  */
 export function FlowCardSubBlock({
   testId,
@@ -157,16 +161,116 @@ export function FlowCardSubBlock({
   children,
 }: {
   testId?: string;
-  label: ReactNode;
+  label: string;
   children?: ReactNode;
 }) {
+  const labelRef = useRef<HTMLSpanElement | null>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const measure = useCallback(() => {
+    const el = labelRef.current;
+    if (!el) return;
+    const next = el.scrollWidth > el.clientWidth + 1;
+    setTruncated((prev) => (prev === next ? prev : next));
+  }, []);
+
+  // 首帧在绘制前定值（避免 44px 行高闪动）；容器/字体/窗口变化后重测。
+  useLayoutEffect(() => {
+    measure();
+    const el = labelRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    window.addEventListener("resize", measure);
+    let cancelled = false;
+    document.fonts?.ready
+      .then(() => {
+        if (!cancelled) measure();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [measure, truncated, label]);
+
+  useLayoutEffect(() => {
+    if (!truncated) setExpanded(false);
+  }, [truncated]);
+
+  const valueSlot =
+    children != null && (
+      <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs">
+        {children}
+      </span>
+    );
+
+  // 行容器可换行：标签+chevron 是同一个 flex 项且 basis 取内容宽（flex: 1 1 auto），
+  // 标签以自然宽度参与换行判定——右侧槽放不下时整块下移到第二行，标签拿到整行宽；
+  // 只有标签自身超过整行时才收缩、由内部 span 截断。若标签用 basis 0（flex-1），
+  // 槽塞得下时标签会先被压到 min-w，短标签也会误截断、错误渲染展开按钮（#986 L2 B1）。
+  // chevron 仅在确实截断时挂载：加宽只会让它消失、收窄只会让它出现，不产生阈值抖动。
+  const rowClass =
+    "flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-1";
+  const chevron = (
+    <ChevronDown
+      aria-hidden="true"
+      className={cn(
+        "h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none",
+        expanded && "rotate-180",
+      )}
+    />
+  );
+  const labelGroup = (
+    <span className="flex min-w-[4.5rem] flex-auto items-center gap-1">
+      <span ref={labelRef} className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        {label}
+      </span>
+      {truncated && chevron}
+    </span>
+  );
+
   return (
-    <div
-      data-testid={testId}
-      className="flex items-center justify-between gap-2 rounded bg-muted/50 px-2 py-1"
-    >
-      <span className="whitespace-nowrap text-xs text-muted-foreground">{label}</span>
-      {children != null && <span className="flex items-center gap-2 text-xs">{children}</span>}
+    <div data-testid={testId} className="rounded bg-muted/50 px-2 py-1">
+      {truncated ? (
+        <>
+          <button
+            type="button"
+            className={cn(
+              rowClass,
+              "min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            )}
+            aria-expanded={expanded}
+            aria-label={`${label}，${expanded ? "收起" : "展开"}完整名称`}
+            onClick={() => setExpanded((value) => !value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && expanded) {
+                event.preventDefault();
+                setExpanded(false);
+              }
+            }}
+          >
+            {labelGroup}
+            {valueSlot}
+          </button>
+          {expanded && (
+            <div
+              aria-hidden="true"
+              data-testid={testId ? `${testId}-full` : undefined}
+              className="pb-1 text-xs leading-5 text-muted-foreground break-words"
+            >
+              {label}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className={rowClass}>
+          {labelGroup}
+          {valueSlot}
+        </div>
+      )}
     </div>
   );
 }

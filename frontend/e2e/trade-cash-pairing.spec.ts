@@ -107,9 +107,15 @@ async function expectSingleLineLabel(label: Locator, what: string) {
   await expectSingleLine(label, `${what}：首列标签`, { nowrap: true });
 }
 
-/** 子块/子行首列标签定位：桌面是首 td 内 span，移动卡内子块是首个直接子 span（#907） */
+/**
+ * 子块/子行首列标签定位：桌面是首 td 内 span；移动卡内子块是首行标签 span
+ * ——#986 起该行可能被包进展开按钮或普通行容器，标签外层还有「标签+chevron」的
+ * flex 项（white-space: normal），故取第二层 span（真正 truncate 的标签）。
+ */
 function subRowLabel(row: Locator, isMobile: boolean) {
-  return isMobile ? row.locator("> span").first() : row.locator("td").first().locator("span");
+  return isMobile
+    ? row.locator("> button > span > span, > div > span > span").first()
+    : row.locator("td").first().locator("span");
 }
 
 /** 移动卡总数 invariant：每条结果腿要么是顶层卡、要么是卡内现金子块（派生对手子块不是结果腿） */

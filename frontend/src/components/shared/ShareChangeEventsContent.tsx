@@ -871,7 +871,7 @@ export default function ShareChangeEventsContent({
           <CardTitle>事件列表</CardTitle>
           <CardDescription>查看和管理份额变动事件</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent data-testid="event-list-card-content" className={isMobile ? "p-3" : undefined}>
           {/* 筛选栏（#274，规范 §9：表格卡片内顶部）；移动端为草稿筛选 sheet + 激活计数 Badge */}
           {variant === "mobile" ? (
             <div className="mb-3 space-y-2">

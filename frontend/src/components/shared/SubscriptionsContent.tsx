@@ -749,7 +749,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
           <CardTitle>申请记录</CardTitle>
           <CardDescription>申购和赎回记录</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent data-testid="subscription-list-card-content" className={isMobile ? "p-3" : undefined}>
           {/* 筛选栏（规范 §9：表格卡片内顶部）；移动端为草稿筛选 sheet + 激活计数 Badge */}
           {variant === "mobile" ? (
             <div className="mb-3 space-y-2">
