@@ -46,13 +46,15 @@ click==8.5.1
 # 不落任何文件；且 pip 不升级「已满足下界」的已装包，导致本地 0.50.0 与 CI 解析的 1.6.0 长期分裂。
 # 本行固定为 CI 实际解析并经 CI 验证的版本，消除浮动，使镜像每个包版本均可从仓库读出并 review。
 # 升级 fastapi 时必须同步复核本行（取该 fastapi 组合经 CI 验证的 starlette 版本）。
-# 注意：本行只闭合 starlette 一处。干净解析实测共 79 个包、本文件仅声明 30 个，
-# 其余 50 个传递依赖（anyio、typing_extensions、pydantic_core、cryptography、
+# 注意：本文件已显式钉住 32 个 distribution（29 行「包名==版本」+ 3 行带 extras）。
+# 干净解析实测共 79 个包，其余 47 个传递依赖（anyio、typing_extensions、pydantic_core、cryptography、
 # h11/httptools/websockets 等）仍由构建时现场解析、仓库无记录，清单见 issue #314。
 starlette==1.10.0
 # fastapi 0.165.0 的原生 telemetry 以位置参数调用 opentelemetry._logs.get_logger；
-# opentelemetry-api 1.46.0 收紧了该签名，fresh install 会在每次请求抛 TypeError。
-# 固定到最后一个兼容版本；升级 fastapi 时同步复核本行。
+# opentelemetry-api 1.46.0 将可选参数改为 keyword-only（open-telemetry/opentelemetry-python#5934），
+# fresh install 会在每次请求抛 TypeError。本行固定 1.45.x，禁升 1.46.0；
+# 1.45.2 满足 fastapi 的 >=1.44.0 约束，无解析冲突，pyproject.toml 无需登记。
+# 解除条件：fastapi 升级到适配 keyword-only 签名的版本后同步复核本行。
 opentelemetry-api==1.45.2
 
 # Auth
