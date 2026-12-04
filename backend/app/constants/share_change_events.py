@@ -19,6 +19,15 @@
 # 确认时写入，而确认会把 event_type 改写为所选的具体方式（#775）。
 CASH_EFFECT_EVENT_TYPES = ("cash_dividend", "forced_adjustment")
 PENDING_DIVIDEND_TYPE = "dividend_pending"
+FORCED_ADJUSTMENT_TYPE = "forced_adjustment"
+
+# 分红三类是同一业务事件的不同形态：自动检测先落 dividend_pending，用户补录
+# 现金/再投资分红时不应再建第二条（#995）。事件族口径集中在 constants，
+# 避免 dedupe_guard 与服务层各自维护同义集合后静默漂移。
+DIVIDEND_EVENT_TYPES = frozenset({"cash_dividend", "reinvest_dividend", PENDING_DIVIDEND_TYPE})
+
+# 参与录入防重的父事件状态：cancelled 不阻塞重新录入，子记录另行排除。
+ACTIVE_SHARE_EVENT_STATUSES = ("pending", "confirmed")
 
 # 这四类事件增加（或减少）份额时**没有对应的外部资金进出**（#673）：再投资用的是
 # 基金自己派发的红利，拆分/合并只改份额与净值、送股是白给。故持仓的成本基数

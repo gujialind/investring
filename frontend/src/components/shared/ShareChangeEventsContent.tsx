@@ -102,6 +102,16 @@ interface ShareChangeEventsContentProps {
 
 const PLATFORM_LEVEL_TYPES: EventType[] = ["cash_dividend", "reinvest_dividend", "forced_adjustment"];
 
+/** 命中 DUPLICATE_SHARE_EVENT 时暂存原 payload、提交上下文与已有记录标识（#995） */
+interface DuplicateShareEventState {
+  data: ShareChangeEventCreate;
+  forceCover: boolean;
+  message: string;
+  existingId?: number;
+  existingStatus?: string;
+  existingEventType?: string;
+}
+
 interface ShareChangeEventFilters {
   status: string | undefined;
   eventType: string | undefined;
@@ -290,14 +300,7 @@ export default function ShareChangeEventsContent({
   const [forceCoverData, setForceCoverData] = useState<ShareChangeEventCreate | null>(null);
   const [forceCoverMessage, setForceCoverMessage] = useState("");
   // 命中 DUPLICATE_SHARE_EVENT 时暂存待重试数据与已有记录摘要（#995）
-  const [duplicateEvent, setDuplicateEvent] = useState<{
-    data: ShareChangeEventCreate;
-    forceCover: boolean;
-    message: string;
-    existingId?: number;
-    existingStatus?: string;
-    existingEventType?: string;
-  } | null>(null);
+  const [duplicateEvent, setDuplicateEvent] = useState<DuplicateShareEventState | null>(null);
 
   const resetForm = () => {
     setFormData({
@@ -357,6 +360,14 @@ export default function ShareChangeEventsContent({
         },
       }
     );
+  };
+
+  const retryDuplicateEvent = () => {
+    if (!duplicateEvent) return;
+    const payload = buildDuplicateRetryPayload(duplicateEvent.data);
+    const { forceCover } = duplicateEvent;
+    setDuplicateEvent(null);
+    submitCreate(payload, forceCover);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1168,16 +1179,7 @@ export default function ShareChangeEventsContent({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>返回核对</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (!duplicateEvent) return;
-                const pending = duplicateEvent;
-                setDuplicateEvent(null);
-                submitCreate(buildDuplicateRetryPayload(pending.data), pending.forceCover);
-              }}
-            >
-              仍要提交
-            </AlertDialogAction>
+            <AlertDialogAction onClick={retryDuplicateEvent}>仍要提交</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

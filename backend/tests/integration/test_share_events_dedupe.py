@@ -79,6 +79,9 @@ class TestShareEventDedupe:
         assert detail["details"]["existing_event_type"] == "cash_dividend"
         assert detail["details"]["platform_code"] == PLAT
         assert detail["details"]["ex_date"] == EX.isoformat()
+        # 摘要/建议由调用端按 details 渲染；message 不泄漏 REST/CLI 专用参数
+        assert "allow_duplicate" not in detail["message"]
+        assert str(first_id) not in detail["message"]
         base.expire_all()
         assert base.query(ShareChangeEvent).count() == 1
 
@@ -109,7 +112,7 @@ class TestShareEventDedupe:
         )
         detail = _error(_post(client, admin_headers, event_type="cash_dividend"))
         assert detail["details"]["existing_id"] == pending.id
-        assert "待确认分红" in detail["message"]
+        assert detail["details"]["existing_event_type"] == "dividend_pending"
 
         base.delete(pending)
         base.commit()
@@ -167,6 +170,35 @@ class TestShareEventDedupe:
         assert different.status_code in (200, 201), different.json()
 
         detail = _error(_post(client, admin_headers, **base_body))
+        assert detail["details"]["existing_id"] == first.json()["id"]
+
+    @pytest.mark.parametrize("first_cash,second_cash", [(None, 0), (0, None)])
+    def test_forced_adjustment_none_and_zero_cash_are_equivalent(
+        self, client, admin_headers, base, first_cash, second_cash
+    ):
+        """UI 恒提交 0、CLI 省略为 None：同一「无现金腿」不得因端不同漏判。"""
+        common = dict(
+            event_type="forced_adjustment", platform_code=PLAT, div_cash=None,
+            shares_change=10,
+        )
+        first = _post(client, admin_headers, **common, cash_change=first_cash)
+        assert first.status_code in (200, 201), first.json()
+
+        detail = _error(_post(client, admin_headers, **common, cash_change=second_cash))
+        assert detail["details"]["existing_id"] == first.json()["id"]
+
+    def test_forced_adjustment_cash_rounds_through_column_scale(
+        self, client, admin_headers, base
+    ):
+        """4 位列标度半进位边界：100.0049999 落库为 100.0050，均折到 100.01。"""
+        common = dict(
+            event_type="forced_adjustment", platform_code=PLAT, div_cash=None,
+            shares_change=10,
+        )
+        first = _post(client, admin_headers, **common, cash_change=100.0049999)
+        assert first.status_code in (200, 201), first.json()
+
+        detail = _error(_post(client, admin_headers, **common, cash_change=100.0050))
         assert detail["details"]["existing_id"] == first.json()["id"]
 
     def test_child_rows_do_not_participate(self, client, admin_headers, base):

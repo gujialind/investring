@@ -33,7 +33,11 @@ from app.services.dedupe_guard import find_duplicate_share_event
 from app.services.product_service import resolve_product_market
 from app.services.reinvest_receivable import reinvest_dividend_amount
 from app.services.audit_service import record_audit, _diff_fields
-from app.constants.share_change_events import PENDING_DIVIDEND_TYPE
+from app.constants.share_change_events import (
+    DIVIDEND_EVENT_TYPES,
+    FORCED_ADJUSTMENT_TYPE,
+    PENDING_DIVIDEND_TYPE,
+)
 from app.constants.audit_actions import (
     ACTION_CREATE, ACTION_UPDATE, ACTION_CONFIRM, ACTION_UNCONFIRM,
     ACTION_CANCEL, ACTION_DELETE,
@@ -45,10 +49,9 @@ from app.utils.quantize import quantize_amount, quantize_nav, quantize_shares
 logger = logging.getLogger(__name__)
 
 FUND_LEVEL_TYPES = {"share_split", "share_merge", "bonus_share"}
-PLATFORM_LEVEL_TYPES = {"cash_dividend", "reinvest_dividend", PENDING_DIVIDEND_TYPE, "forced_adjustment"}
+PLATFORM_LEVEL_TYPES = set(DIVIDEND_EVENT_TYPES) | {FORCED_ADJUSTMENT_TYPE}
 # 场内（证券登记结算系统）份额只能现金分红，红利再投资只发生在场外登记份额（#744）
 REINVEST_ALLOWED_MARKETS = {"CN_OTC", "HK_MUTUAL"}
-DIVIDEND_TYPES = {"cash_dividend", "reinvest_dividend", PENDING_DIVIDEND_TYPE}
 MSG_DIVIDEND_METHOD_REQUIRED = "该分红事件尚未选择分红方式，请选择现金分红或红利再投资后预览并确认"
 PENDING_DIVIDEND_EDIT_FIELDS = {"ex_date", "entitlement_date", "div_cash", "notes"}
 
@@ -111,7 +114,7 @@ def dividend_div_cash_invalid(event_type: str, div_cash: Optional[Decimal]) -> b
       不再每次快照撞一次门禁、刷一条 `auto_confirm_failed`（#771）；
     - `task_runner._detect_dividends`：自动来源的「不建事件」判据（NULL 另由该处加挡）。
     """
-    if event_type not in DIVIDEND_TYPES or div_cash is None:
+    if event_type not in DIVIDEND_EVENT_TYPES or div_cash is None:
         return False
     value = Decimal(str(div_cash))
     return not value.is_finite() or value <= 0
@@ -197,7 +200,7 @@ def compute_event_fields(
             shares_after=es + new_shares,
             cash_change=Decimal("0"),
         )
-    if event_type == "forced_adjustment":
+    if event_type == FORCED_ADJUSTMENT_TYPE:
         # issue #263：shares_change / cash_change 是用户直填值（唯一存处）
         if shares_change is None and cash_change is None:
             return None
@@ -266,7 +269,7 @@ def resolve_entitlement_shares(db: Session, event: ShareChangeEvent) -> Decimal:
             return Decimal("0")
         return sum((Decimal(str(pos.shares or 0)) for pos in positions), Decimal("0"))
 
-    if event.event_type == "forced_adjustment":
+    if event.event_type == FORCED_ADJUSTMENT_TYPE:
         ent_position = db.query(PortfolioPosition).filter(
             PortfolioPosition.portfolio_code == event.portfolio_code,
             PortfolioPosition.product_code == event.product_code,
@@ -374,7 +377,7 @@ def apply_event_fields(event: ShareChangeEvent) -> None:
         return
     if result.shares_change is not None:
         event.shares_change = result.shares_change
-    if event.event_type != "forced_adjustment":
+    if event.event_type != FORCED_ADJUSTMENT_TYPE:
         event.shares_after = result.shares_after
     if result.cash_change is not None:
         event.cash_change = result.cash_change
@@ -391,7 +394,7 @@ def _prepare_confirmation_event(
     })
     if selection is not None:
         if (
-            event.event_type not in DIVIDEND_TYPES
+            event.event_type not in DIVIDEND_EVENT_TYPES
             or event.parent_event_id is not None
             or not event.platform_code
             or selection.event_type not in {"cash_dividend", "reinvest_dividend"}
@@ -500,7 +503,7 @@ def compute_share_change_event_preview(
         shares_change=event.shares_change,
         cash_change=event.cash_change,
     )
-    is_forced_adjustment = event.event_type == "forced_adjustment"
+    is_forced_adjustment = event.event_type == FORCED_ADJUSTMENT_TYPE
     is_dividend = event.event_type in ("cash_dividend", "reinvest_dividend")
 
     # 刻意不复刻创建期的平台覆盖校验（check_platform_coverage）：那是「录入完整性」
@@ -536,7 +539,7 @@ def _validate_adjustment_not_empty(
     cash_change: Optional[Decimal],
 ) -> None:
     """issue #279：forced_adjustment 必须至少填写一项，否则确认后零效果且无告警。"""
-    if event_type == "forced_adjustment" and shares_change is None and cash_change is None:
+    if event_type == FORCED_ADJUSTMENT_TYPE and shares_change is None and cash_change is None:
         raise BusinessError(
             "EMPTY_ADJUSTMENT",
             "forced_adjustment 必须至少填写 shares_change / cash_change 之一",
@@ -1103,16 +1106,11 @@ def create_share_change_event(
             cash_change=new_event.cash_change,
         )
         if existing:
-            pending_hint = (
-                "该记录是待确认分红，建议先确认已有事件或选择分红方式后确认。"
-                if existing.event_type == PENDING_DIVIDEND_TYPE else ""
-            )
+            # 摘要与建议由调用端按 details 结构化渲染；message 保持通用，
+            # 避免 REST/CLI 专用参数（allow_duplicate）泄漏给 Web 用户。
             raise BusinessError(
                 "DUPLICATE_SHARE_EVENT",
-                f"已存在相同参数的份额变动事件（id={existing.id}，"
-                f"类型 {existing.event_type}，状态 {existing.status}）。"
-                f"{pending_hint}若上次提交超时，可能已成功，请先核对；"
-                f"确为独立事件可传 allow_duplicate=true",
+                "已存在相同参数的份额变动事件，可能是上次提交已成功；请先核对已有记录后再提交。",
                 details={
                     "existing_id": existing.id,
                     "existing_status": existing.status,
@@ -1121,7 +1119,6 @@ def create_share_change_event(
                     "product_code": product_code,
                     "market": market,
                     "ex_date": ex_date.isoformat(),
-                    "entitlement_date": entitlement_date.isoformat(),
                     "platform_code": platform_code,
                 },
             )
@@ -1414,7 +1411,7 @@ def unconfirm_share_change_event(db: Session, event: ShareChangeEvent) -> ShareC
     # issue #263：forced_adjustment 的 shares_change/shares_after/cash_change 是
     # 用户直填值（唯一存处），unconfirm 不得清空，否则重新确认时静默丢失调整量；
     # 其余类型的这些字段为确认时计算值，照常清空
-    if event.event_type != "forced_adjustment":
+    if event.event_type != FORCED_ADJUSTMENT_TYPE:
         event.shares_change = None
         event.shares_after = None
         event.cash_change = None

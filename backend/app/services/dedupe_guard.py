@@ -11,14 +11,14 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.constants.share_change_events import PENDING_DIVIDEND_TYPE
+from app.constants.share_change_events import (
+    ACTIVE_SHARE_EVENT_STATUSES,
+    DIVIDEND_EVENT_TYPES,
+    FORCED_ADJUSTMENT_TYPE,
+)
 from app.models.share_change_event import ShareChangeEvent
 from app.models.subscription import Subscription
-from app.utils.quantize import quantize_amount, quantize_shares
-
-# 分红三类是同一业务事件的不同形态：自动检测先落 dividend_pending，用户补录
-# 现金/再投资分红时不应再建第二条（#995）。
-DIVIDEND_EVENT_TYPES = frozenset({"cash_dividend", "reinvest_dividend", PENDING_DIVIDEND_TYPE})
+from app.utils.quantize import quantize_amount, quantize_nav, quantize_shares
 
 
 def compute_subscription_dedupe_key(
@@ -99,6 +99,23 @@ def find_duplicate_subscription(
     return None
 
 
+def _normalize_adjustment_leg(
+    value: Optional[Decimal],
+    column_quantizer,
+    compare_quantizer,
+) -> Optional[Decimal]:
+    """把强制调整的单腿收口到「列标度 → 比较口径」，零腿统一为 None。
+
+    - 创建路径可能原样写 ``cash_change`` 到 ``Numeric(15,4)``，而读取侧已带列标度；
+      两侧都先按列标度量化，再折到分，避免 4 位半进位边界上 target/candidate 分叉。
+    - UI 恒提交 ``0``、CLI 省略未填项时为 ``None``；同一「无该腿」必须得到同一键。
+    """
+    if value is None:
+        return None
+    normalized = compare_quantizer(column_quantizer(value))
+    return None if normalized == 0 else normalized
+
+
 def share_event_type_group(event_type: str) -> str:
     """把分红三类归一为 `dividend` 事件族，其余类型保持精确类型。
 
@@ -132,9 +149,11 @@ def compute_share_event_dedupe_key(
     group = share_event_type_group(event_type)
     adj_shares: Optional[Decimal] = None
     adj_cash: Optional[Decimal] = None
-    if event_type == "forced_adjustment":
-        adj_shares = quantize_shares(shares_change)
-        adj_cash = quantize_amount(cash_change)
+    if event_type == FORCED_ADJUSTMENT_TYPE:
+        adj_shares = _normalize_adjustment_leg(
+            shares_change, quantize_shares, quantize_shares
+        )
+        adj_cash = _normalize_adjustment_leg(cash_change, quantize_nav, quantize_amount)
     return (
         portfolio_code,
         product_code,
@@ -180,7 +199,7 @@ def find_duplicate_share_event(
         ShareChangeEvent.product_code == product_code,
         ShareChangeEvent.market == market,
         ShareChangeEvent.ex_date == ex_date,
-        ShareChangeEvent.status.in_(["pending", "confirmed"]),
+        ShareChangeEvent.status.in_(ACTIVE_SHARE_EVENT_STATUSES),
         ShareChangeEvent.parent_event_id.is_(None),
     )
     if event_type in DIVIDEND_EVENT_TYPES:
