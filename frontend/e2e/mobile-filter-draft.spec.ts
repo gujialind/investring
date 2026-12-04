@@ -380,6 +380,16 @@ test.describe('筛选 Sheet 二次打开不塌陷（#991）', () => {
     expectBodyUnshrunk(before, during);
     await expect(sheet).toBeVisible();
 
+    // 嵌套锁：库对第二次加锁只计数，样式仍是同一条注入规则；膨胀条件下再开 Select 仍须归零。
+    const trigger = sheet.getByRole('combobox').last();
+    const target = page.getByRole('option', { name: '买入', exact: true });
+    await openPopover(page, trigger, target);
+    expectBodyUnshrunk(before, await readLockGeometry(page));
+    await target.click();
+    await settlePopovers(page);
+    expectBodyUnshrunk(before, await readLockGeometry(page));
+    await expect(sheet).toBeVisible();
+
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
   });
