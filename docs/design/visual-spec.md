@@ -213,7 +213,7 @@
 - **圆角**：统一走 `--radius` 派生档位——卡片/对话框 `rounded-lg`、输入与按钮 `rounded-md`、badge/chip/状态点 `rounded-full`、checkbox `rounded-sm`（基件规格登记见 §13）；禁用 `rounded-[Npx]` 任意值。
 - **阴影**：扁平金融风，**卡片一律无投影**，靠「页面底 → 白卡 → 边框」三级明度差分层；`Card` 基件已移除 `shadow-sm`，不再由消费页逐处覆盖。投影仅用于浮层例外——Toast / 下拉 / Popover 用 `shadow-lg`，模态遮罩不动卡片本体。
 - **内边距**：卡片内容桌面 `p-6`（CardContent 默认）、移动 `p-3`；区块间距桌面 `space-y-6`/移动 `space-y-4` 为既有惯例，新页面沿用，禁用 `p-[Npx]`/`gap-[Npx]` 任意值。
-- **z-index（现状登记，2026-08-29；#937 补窄例外）**：浮层统一 `z-50`（shadcn 基件默认：Dialog/AlertDialog 遮罩与内容、Select/Dropdown/Popover/Tooltip、移动端底部导航）；Toast 容器 `z-[100]`，须盖过模态层。**唯一新增非模态例外**：移动组合详情长页的「回到顶部」小按钮用 `z-40`，低于 Sheet/Dialog 的 `z-50` 遮罩，不抢点击或焦点；它不是整条底栏，也不引入新层级体系。除此例外与 Toast 外不自定义其他层级；新增浮层一律复用基件。
+- **z-index（现状登记，2026-08-29；#937 补窄例外）**：浮层统一 `z-50`（shadcn 基件默认：Dialog/AlertDialog 遮罩与内容、Select/Dropdown/Popover/Tooltip、移动端底部导航）；Toast 容器 `z-[100]`，须盖过模态层。**页头吸顶层**：`PageHeader` 的 `sticky top-0 z-30`（§20.2 的 TopNav 与 §20.3 的移动顶栏均静态、不 sticky，不与该层争位）。**唯一新增非模态例外**：移动组合详情长页的「回到顶部」小按钮用 `z-40`，低于 Sheet/Dialog 的 `z-50` 遮罩，不抢点击或焦点；它不是整条底栏，也不引入新层级体系。除页头吸顶、此例外与 Toast 外不自定义其他层级；新增浮层一律复用基件。
 - **focus 态（现状登记，2026-08-29；#941 补净值图局部例外）**：走基件默认 `focus-visible:ring`（`ring-ring` = primary 靛蓝，§1.4；button/checkbox/input/switch/tabs 已带），不自定义 ring 宽度/offset；自绘可交互元素必须保留等价 focus 可见反馈。**净值折线图例外**只绑定 `NavCurve` 外层容器的 `nav-curve` 类，再限定其根 `svg.recharts-surface` 与内部 `g[tabindex]`：pointer/touch 聚焦时移除浏览器默认粗轮廓，键盘 `:focus-visible` 时用 `2px solid hsl(var(--ring))` + `2px` offset 保持可见；Recharts `accessibilityLayer`、根 SVG Tab 停靠与内部 `tabindex=-1` 分层均保留，内部层不新增 Tab 停靠点。不得把该规则扩成全站 `svg { outline: none }`，也不得用点击后强制 blur、关闭无障碍层或给卡片 `overflow-hidden` 替代；饼图、普通按钮与其它 SVG 仍按各自焦点约定。
 
 ## 8. 表格规范
@@ -310,8 +310,8 @@
 - **净值区间组按内容宽换行（#941）**：`PortfolioNavTrendCard` 与 `ProductNavCards` 的两套区间容器都用 `min-w-0 max-w-full flex-wrap`，受所在卡片内容宽约束；单颗按钮 `shrink-0 whitespace-nowrap`，窄屏/放大时整颗换到下一行，不拆字、不省略、不缩字号、不做横向滚动。常规宽度四颗同排，间距与横向 padding 只能沿用既有档位；两套原有文案、字号、默认项、选中态与 `aria-pressed` 不统一成同一视觉样式。按钮键盘焦点环必须完整可见，因此不得用 `overflow-hidden` 裁切换取“无溢出”。#934 的历史数据局部横滚是另一职责，不得借此把区间组改成滚动容器。
 - 双端页面优先 `components/shared/` + `variant`，只有布局本质差异才拆 `components/mobile/` / `components/desktop/`。
 - 弹窗一律走 `Dialog` / `AlertDialog` 基件；提示一律走 `Alert` / toast，不自绘浮层。
-- **待建基件登记**（规格已定、随首个使用页面落地；未建前禁止手写同功能件）：`checkbox`（#146 首个使用，shadcn 基件，`rounded-sm`、选中态 `bg-primary`）、`date-range-picker`（#125，形态见 §10）、`pagination`（#125/#126，形态见 §11）。
-- **`sheet` 底部抽屉基件已建（#904 P1）**：`components/ui/sheet.tsx`（Radix Dialog 底部形态：handle + 标题行 + 内滚 body + sticky footer）；行高 44px 由消费方保证（触控目标）；首消费 = ProductsContent 移动 ⋯ 抽屉（平台管理/资产分类管理/批量净值同步）与移动筛选 sheet（P1b 同批落地）。无入场动效（仓库未装 tailwindcss-animate，§14 动效词汇）。**已知限制（#917 L2 登记）**：sheet 尚未带 dialog.tsx 的 #191 `DialogPortalContainerContext` 机制——现消费方（链接/按钮/Select，Select 浮层自带 disableOutsidePointerEvents）不命中；**迁带 date-range-picker（Popover）的筛选面板进 sheet 前必须先补同款 context** 并加「sheet 内日期 picker 可点选且不误关 sheet」用例（datepicker-in-dialog 手法），否则 #191 复现。
+- **已建基件登记**（规格已定、随首个使用页面落地；禁止手写同功能件）：`checkbox`（`components/ui/checkbox.tsx`，#146 首个使用，shadcn 基件，`rounded-sm`、选中态 `bg-primary`）、`date-range-picker`（`components/ui/date-range-picker.tsx`，#125，形态见 §10）、`pagination`（`components/ui/pagination.tsx`，#125/#126，形态见 §11）。
+- **`sheet` 底部抽屉基件已建（#904 P1）**：`components/ui/sheet.tsx`（Radix Dialog 底部形态：handle + 标题行 + 内滚 body + sticky footer）；行高 44px 由消费方保证（触控目标）；首消费 = ProductsContent 移动 ⋯ 抽屉（平台管理/资产分类管理/批量净值同步）与移动筛选 sheet（P1b 同批落地）。无入场动效（仓库未装 tailwindcss-animate，§14 动效词汇）。**Portal 前置已落地（#917 L2）**：`SheetContent` 内建并下发 dialog.tsx 的 #191 `DialogPortalContainerContext`，`popover.tsx` 消费同一 context，故 sheet 内 date-range-picker 的日历浮层自动 Portal 进 Content（modal 给 body 置 `pointer-events:none` 时仍可点选且不误关 sheet）；守门用例 = `e2e/datepicker-in-dialog.spec.ts` 的「sheet 内 DatePicker」组，含「日历须挂 sheet Content 内」的机制断言。
 
 ## 14. 交互反馈模式
 
@@ -325,7 +325,7 @@
 - **移动现金流水页内操作区（#984）**：写操作入口回到正文流（概览四卡之后、明细卡之前），不放明细 `CardContent` 顶部、不加 fixed/sticky 底栏或 wrapper 卡片；仅 admin 渲染，两枚 `h-11` 等宽按钮「转移」「更新」（桌面 CardHeader 的「现金转移 / 转移记录 / 更新可用现金」不变）。移动端不提供全局「转移记录」入口，具体转移组统一经流水行详情「关联业务」进入；筛选入口仍在明细卡头（§9），两者不混排。
 - **视图状态即时切换（#915 B2）**：持仓明细「按产品」视图各大类分区头下的子集切换 chip 行（`PortfolioHoldings.tsx::SubDimSwitchRow`，双端同形态、`flex-wrap` 换行）——「默认」+ 该大类非禁止维，chip 形态沿用净值区间先例（`rounded-full px-3 py-1.5 text-xs`，激活 `bg-primary` 白字、未激活 `bg-muted`，`aria-pressed` 表态）；点击即时重分组、无 toast/无加载态/无确认（纯视图状态，URL `?sub=` 持久化、不写回配置，口径正文见[业务规则·组合](../reference/business-constraints.md#rule-portfolio) display_config 条）。现金（0 维）与「其他」桶不渲染切换行；按平台视图不渲染。E2E 门禁：`frontend/e2e/portfolio-subset-switch.spec.ts`（双端）。
 - **错误提示分工**：操作结果（增删改/同步/确认的成败）用 **toast**（success/error/warning/info 四型，映射 success/destructive/warning/success 色系，info 不单独设色）；表单校验、数据完整性、阻断性提示用 **inline Alert**（`default` / `destructive` 两 variant；校验通过/警告用 success/warning 的 `bg-*-soft` + `border-*/30` 组合，不新增 Alert variant）。
-- **后台任务进度**（sync-job 类，#146 起）：进行中 = 状态 Badge（`running`→`warning`，§1.3）+ `Loader2` + 文案的行内区块；不引入 Progress 条组件（任务无可靠百分比，YAGNI）。终态反馈仍走上述 toast 分工，页面数据随之刷新。
+- **后台任务进度**（sync-job 类，#146 起）：进行中 = 状态 Badge（`running`→`success`，§1.3）+ `Loader2` + 文案的行内区块；不引入 Progress 条组件（任务无可靠百分比，YAGNI）。终态反馈仍走上述 toast 分工，页面数据随之刷新。
 - **危险操作**（删除、关闭组合、强制操作）统一 `AlertDialog` 二次确认，确认按钮 solid `bg-destructive-solid text-white`；普通确认走 `default`（primary 靛蓝）。
 - **破坏性操作两段式确认**（dry_run → confirm，#146 起）：第一步预览 AlertDialog 列出影响范围，文案模板「将删除 X 张快照（YYYY-MM-DD ~ YYYY-MM-DD），此操作不可恢复」；确认按钮沿用 solid `bg-destructive-solid text-white`；拿不到预览结果时禁止直接执行。
 - **动效（现状登记，2026-08-29；克制原则）**：全站仅三类动效——① 加载 spinner（`Loader2 animate-spin`）；② toast 滑入（globals.css `slideIn` keyframes，唯一消费点 ToastContainer）；③ 基件内置过渡（tailwindcss-animate `animate-in/out`、hover/状态切换 `transition-colors`）。不新造关键帧、不引入滚动/视差动效——金融界面以静为默认。
@@ -415,14 +415,14 @@
 - **桌面账户区在 TopNav 右侧**：`NotificationBell` 在左、`AccountMenu` 在右，与紧凑顶栏保持同一顺序；`AccountMenu` 使用紧凑头像触发器，下拉内展示姓名/角色与修改密码/退出登录。紧凑触发器避免长姓名在 1024px 挤压主导航，账户身份与操作不减少。
 - **桌面窄屏账户区在紧凑顶栏右侧**，与宽屏共用同一组件。
 - **移动站所有 `/m` 内容页由 `MobileLayout` 顶栏承载账户与通知**（#944 PR4.2）：左侧 `BrandLogo` 返回 `/m/dashboard`，右侧 `NotificationBell` + 紧凑 `AccountMenu`；顶栏静态、不 sticky，避免与 `PageHeader` 的 `sticky top-0 z-30` 争位。`/m/login` 不套该布局。移动首页底部「账户」卡退役，修改密码 / 退出登录对全角色始终可达，不再依赖首页滚动位置。
-- **移动底部避让**：底部导航继续由 `mobileTabPaths("/m")` 单源判定，仅一级 Tab 页显示；`main` 保留 `pb-16`，布局按显示条件叠加既有 `safe-area-pb`。`BottomNav` 保留 `safe-area-pb`、内容行 `h-16` 与 `z-50`，末操作滚到底时不得被固定底栏遮盖。
+- **移动底部避让**：底部导航继续由 `mobileTabPaths("/m")` 单源判定，一级 Tab 页与移动产品详情显示（`MobileLayout` 的 `showNav` = 该集合命中，或路径匹配 `/m/portfolio/{组合}/product/{产品}`，与 §6 一致），其余钻取页隐藏；`main` 保留 `pb-16`，布局按显示条件叠加既有 `safe-area-pb`。`BottomNav` 保留 `safe-area-pb`、内容行 `h-16` 与 `z-50`，末操作滚到底时不得被固定底栏遮盖。
 - `AccountMenu` / `ChangePasswordDialog` / `BrandLogo` 放 `components/shared/`，双端共用同一份；`NotificationBell` 同样直接复用，不在移动布局复制通知状态。
 
 ### 20.4 设置页结构（桌面三 Tab / 移动分组列表）
 
 - **设置整体 admin-only**（#878 验收：viewer「设置不可达 = 导航无项 + 深链 AdminGuard 拦截」）：桌面 `app/settings/page.tsx` 与移动 `app/m/settings/page.tsx` 页壳均包 `AdminGuard`（viewer 呈「无权限访问」EmptyState）；移动钻取子页对 viewer **整体**回退（`forbidden = !meta || !isAdmin`，不只 logs），弹回设置首页后由首页 AdminGuard 呈无权限态。全角色改密不依赖设置可达，由设置外的 `AccountMenu`（含移动顶栏）提供。
 - **桌面**（`SettingsContent.tsx`，仅桌面）：三 Tab——**通用**（合并 外观与主题 / 账户安全 / 数据源 / 系统信息 四卡）、**交易日历同步**、**日志管理**（admin-only，水合前按非 admin 不渲染，承继 #715）。分区卡片在 `settingsSections.tsx`（`AppearanceCard` / `PasswordCard` / `DataSourceCard` / `SystemInfoCard` / `CalendarSyncCard`）。`?tab=` 深链选中分区（calendar/logs，其余落通用），`useSearchParams` 包 Suspense。
-- **移动**（`app/m/settings`）：分组列表 `MobileSettingsList`——**通用**组（外观与主题 / 数据源 / 修改密码 / 系统信息）+ **系统维护**组（交易日历同步 / 日志管理）。行级钻取到 `app/m/settings/[section]`（appearance / datasource / system / calendar / logs），子页自带「返回设置」链接、**不渲染底部 Tab**（`MobileLayout` 只在一级 Tab 页显示底部导航，子页既非一级 Tab 也非 `mobileExitPaths` 出口）。非法/越权 section `router.replace("/m/settings")`。
+- **移动**（`app/m/settings`）：分组列表 `MobileSettingsList`——**通用**组（外观与主题 / 数据源 / 修改密码 / 系统信息）+ **系统维护**组（交易日历同步 / 日志管理）。行级钻取到 `app/m/settings/[section]`（appearance / datasource / system / calendar / logs），子页自带「返回设置」链接、**不渲染底部 Tab**（`MobileLayout` 只在一级 Tab 页与移动产品详情显示底部导航，设置子页既非一级 Tab 也非 `mobileExitPaths` 出口）。非法/越权 section `router.replace("/m/settings")`。
 - **跨 UA 设置子页映射**（#878 L2 Blocker 2）：桌面设置是单页三 Tab、无 `/settings/[section]` 同形路由，`proxy.ts` 对桌面 UA 的 `/m/settings/[section]` 显式映射到 `/settings?tab=<对应分区>`（appearance/datasource/system→general、calendar→calendar、logs→logs，未知落 general），不机械去 `/m` 落 404。
 - **修改密码 = 弹窗，双入口**（`ChangePasswordDialog`）：用户菜单（全角色）+ 设置通用（桌面 `PasswordCard` / 移动列表行）。新密码长度规则 **≥6 位**（前端既有校验；后端 `schemas/auth.py` 无长度约束，issue #878 验收原写 ≥8 已回填订正为 ≥6）。弹窗触发器与提交按钮同名「修改密码」，模态 aria-hide 背景下 `getByRole` 同一时刻只解析到一个，E2E 顺序同名点击成立。**关闭收口**：取消/Esc/遮罩/右上角关闭统一经 `requestClose` 清空表单；`isPending` 时禁止关闭（mutation 不可中止，避免「取消」被误解为撤销已提交改密）。
 - 主题选择 `data-testid="theme-select"` 保留在 `AppearanceCard`（`e2e/theme.spec.ts` golden 依赖）；light token 逐字节不变（§17）。
@@ -434,7 +434,7 @@
 
 ## 21. 首页信息架构（#944 Phase 3.2）
 
-- 首页顺序固定为：**总资产 / 累计收益 / 合计 XIRR → 待确认事项 → 活跃组合 → 最近交易 → 移动账户**。桌面与移动由 `DashboardSummary` 的 `variant` 共享同一业务数据，链接前缀由 `basePath` 适配。
+- 首页顺序固定为：**总资产 / 累计收益 / 合计 XIRR → 待确认事项 → 活跃组合 → 最近交易**。桌面与移动由 `DashboardSummary` 的 `variant` 共享同一业务数据，链接前缀由 `basePath` 适配。
 - 三项核心指标全部来自 `GET /api/dashboard/summary`；累计收益是 active 组合逐项求和后的带符号金额，合计 XIRR 合并 active 组合的外部现金流与各组合期末市值求解，**不平均逐行 XIRR、不用 CAGR 代替**。不可靠原因至少区分无解、现金流不足、持有期不足 90 天。
 - 待确认事项保持琥珀提示；顶部笔数取 summary 的待处理计数，明细取申赎/调仓列表并链接到对应组合复核页。活跃组合保留组合/代码、总资产、累计收益与逐行 XIRR；逐行不可靠时显示 `--` 而不把缺失值折成 0，移动端在数值下可见地补充原因，桌面保留原生说明。
-- 首页不展示资产构成图。最近交易合并申赎与调仓按业务日期倒序展示；移动端账户卡在本阶段保留，其移除归 Phase 4.2。
+- 首页不展示资产构成图。最近交易合并申赎与调仓按业务日期倒序展示；移动端账户卡已随顶栏迁移退役（#944 PR4.2，见 §18），账户与通知由 `MobileLayout` 顶栏承载（§20.3）。
