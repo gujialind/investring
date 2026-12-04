@@ -930,10 +930,19 @@ export default function TradesContent({
       <FlowCardSubBlock testId="trade-counterpart-subrow" label={label}>
         <span className="whitespace-nowrap text-foreground">{formatCurrency(sub.amount ?? 0)}</span>
         {!isCashLeg(sub) && sub.shares != null && (
-          <span className="whitespace-nowrap text-muted-foreground tabular-nums">
-            {formatSharesUnit(sub.shares)} @ {formatNav(sub.price)}
-            {sub.fee ? ` · 费 ${formatCurrency(sub.fee)}` : ""}
-          </span>
+          <>
+            <span
+              data-testid="trade-counterpart-shares"
+              className="whitespace-nowrap text-muted-foreground tabular-nums"
+            >
+              {formatSharesUnit(sub.shares)} @ {formatNav(sub.price)}
+            </span>
+            {sub.fee ? (
+              <span className="whitespace-nowrap text-muted-foreground">
+                · 费 {formatCurrency(sub.fee)}
+              </span>
+            ) : null}
+          </>
         )}
         {dateText && <span className="whitespace-nowrap text-muted-foreground">{dateText}</span>}
       </FlowCardSubBlock>

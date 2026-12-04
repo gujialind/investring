@@ -200,14 +200,6 @@ export function FlowCardSubBlock({
     if (!truncated) setExpanded(false);
   }, [truncated]);
 
-  const labelSpan = (
-    <span
-      ref={labelRef}
-      className="min-w-[4.5rem] flex-1 truncate text-xs text-muted-foreground"
-    >
-      {label}
-    </span>
-  );
   const valueSlot =
     children != null && (
       <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-xs">
@@ -215,9 +207,11 @@ export function FlowCardSubBlock({
       </span>
     );
 
-  // 行容器可换行：标签至少保留 4.5rem，右侧槽放不下时整块下移，槽内各项再按需换行。
-  // chevron 在紧凑行也占位（仅不可见），保证「截断判定」在两种行形态下拿到同一可用宽度，
-  // 否则加/减 chevron 会改变换行位置，标签宽度在截断阈值附近来回翻转。
+  // 行容器可换行：标签+chevron 是同一个 flex 项且 basis 取内容宽（flex: 1 1 auto），
+  // 标签以自然宽度参与换行判定——右侧槽放不下时整块下移到第二行，标签拿到整行宽；
+  // 只有标签自身超过整行时才收缩、由内部 span 截断。若标签用 basis 0（flex-1），
+  // 槽塞得下时标签会先被压到 min-w，短标签也会误截断、错误渲染展开按钮（#986 L2 B1）。
+  // chevron 仅在确实截断时挂载：加宽只会让它消失、收窄只会让它出现，不产生阈值抖动。
   const rowClass =
     "flex w-full flex-wrap items-center justify-end gap-x-2 gap-y-1";
   const chevron = (
@@ -226,9 +220,16 @@ export function FlowCardSubBlock({
       className={cn(
         "h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none",
         expanded && "rotate-180",
-        !truncated && "invisible",
       )}
     />
+  );
+  const labelGroup = (
+    <span className="flex min-w-[4.5rem] flex-auto items-center gap-1">
+      <span ref={labelRef} className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+        {label}
+      </span>
+      {truncated && chevron}
+    </span>
   );
 
   return (
@@ -237,7 +238,10 @@ export function FlowCardSubBlock({
         <>
           <button
             type="button"
-            className={cn(rowClass, "min-h-11 text-left")}
+            className={cn(
+              rowClass,
+              "min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            )}
             aria-expanded={expanded}
             aria-label={`${label}，${expanded ? "收起" : "展开"}完整名称`}
             onClick={() => setExpanded((value) => !value)}
@@ -248,8 +252,7 @@ export function FlowCardSubBlock({
               }
             }}
           >
-            {labelSpan}
-            {chevron}
+            {labelGroup}
             {valueSlot}
           </button>
           {expanded && (
@@ -264,8 +267,7 @@ export function FlowCardSubBlock({
         </>
       ) : (
         <div className={rowClass}>
-          {labelSpan}
-          {chevron}
+          {labelGroup}
           {valueSlot}
         </div>
       )}

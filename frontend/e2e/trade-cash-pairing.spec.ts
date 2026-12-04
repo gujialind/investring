@@ -109,11 +109,12 @@ async function expectSingleLineLabel(label: Locator, what: string) {
 
 /**
  * 子块/子行首列标签定位：桌面是首 td 内 span；移动卡内子块是首行标签 span
- * ——#986 起该行可能被包进展开按钮或普通行容器，取任一分支的首个 span。
+ * ——#986 起该行可能被包进展开按钮或普通行容器，标签外层还有「标签+chevron」的
+ * flex 项（white-space: normal），故取第二层 span（真正 truncate 的标签）。
  */
 function subRowLabel(row: Locator, isMobile: boolean) {
   return isMobile
-    ? row.locator("> button > span, > div > span").first()
+    ? row.locator("> button > span > span, > div > span > span").first()
     : row.locator("td").first().locator("span");
 }
 
