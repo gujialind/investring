@@ -49,6 +49,19 @@ test.describe('凭证生命周期', () => {
     });
     await page.goto('/dashboard');
     await expect(page.getByRole('heading', { name: '首页', exact: true })).toBeVisible();
+    // #1023：<h1>首页</h1> 在双端 page.tsx 里无条件渲染（在数据门控的 renderContent() 之外），
+    // 所以「标题可见」既不代表业务请求已发出、也不代表续期已落盘；而下面的一次性
+    // expect(value) 不受 expect.timeout 约束（#958 给 mobile 放宽的三层预算对它是空转）。
+    // 故显式轮询「续期已落盘 + 业务请求已按新凭证发出」再读 state：谓词同时覆盖 token 与
+    // businessTokens，否则失败点只会从第 57 行后移到 businessTokens 断言。
+    // 10s 为语义预算（显式传值，不吃 project 的 expect.timeout——chromium 5s / mobile 15s
+    // 两端不等）；续期真失败或真延迟超出预算仍会红，不把真实失败吞成通过。
+    await expect
+      .poll(async () => {
+        const token = await page.evaluate(() => localStorage.getItem('token'));
+        return token !== original.token && businessTokens.length > 1;
+      }, { timeout: 10_000, message: '续期应已落盘且业务请求应已按新凭证发出' })
+      .toBe(true);
     const state = await page.evaluate(() => ({
       token: localStorage.getItem('token'), expires: localStorage.getItem('token-expires-at'),
       persisted: JSON.parse(localStorage.getItem('auth-storage')!).state,
