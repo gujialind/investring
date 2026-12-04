@@ -938,8 +938,13 @@ export default function TradesContent({
               {formatSharesUnit(sub.shares)} @ {formatNav(sub.price)}
             </span>
             {sub.fee ? (
-              <span className="whitespace-nowrap text-muted-foreground">
-                · 费 {formatCurrency(sub.fee)}
+              // #986 L2 N2：费片段自身带语义前缀，换行到行首不会留下孤立的「·」；
+              // 与份额片段之间的间隔由槽位统一 gap-x-2 提供。
+              <span
+                data-testid="trade-counterpart-fee"
+                className="whitespace-nowrap text-muted-foreground"
+              >
+                费 {formatCurrency(sub.fee)}
               </span>
             ) : null}
           </>

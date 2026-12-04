@@ -5,10 +5,12 @@
  * 数据用 E2E_ACTIVE 种子：调仓页未筛选时两条买入各自成对、没有派生对手腿；按「已确认」
  * 筛选挡掉待确认基金腿后，其现金锚点会补出「↳ 买入 沪深300ETF（待确认）」派生对手子块。
  * 种子现金腿标签（「现金扣款 · 平台」）在 360/320 下应放得下整行——本 spec 正向断言其不截断、
- * 不渲染按钮；长标签场景只把对手腿的 product_name 替换成长产品名来复现「标签超过整行」的截断，
- * 结对金额、份额/净值/费与日期取真实响应。
+ * 不渲染按钮；长标签场景只把对手腿的 product_name 替换成长产品名来复现「标签超过整行」的截断。
+ * 另把对手基金腿的 fee 补成非零：种子 fee=0 时单段 nowrap「2,000.00 @ 4.1000」约 142px，
+ * 320×125%（子块内容宽 196px）不会溢出，S1 的「片段各不越出子块」断言就失去判别力；
+ * 补上「费 ¥12.34」后旧单段约 214px 必然越界。金额/份额/净值/日期取真实响应。
  */
-import { test, expect, type Page, type TestInfo } from '@playwright/test';
+import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
   E2E_ACTIVE,
   closeFilterPanelIfMobile,
@@ -20,11 +22,18 @@ import {
   settlePopovers,
 } from './helpers';
 
-/** 长标签夹具：只替换已确认筛选响应中基金对手腿的 product_name，其余字段取真实响应 */
+/** 夹具：已确认筛选响应中基金对手腿换成超长 product_name 并补非零 fee，其余字段取真实响应 */
 const LONG_COUNTERPART_NAME =
   '华夏中证新能源汽车交易型开放式指数证券投资基金发起式联接A';
 
-async function stubLongCounterpartName(page: Page): Promise<void> {
+/**
+ * 非零 fee 是 S1 的判别力前提（L2 二次评审）：种子两笔交易 fee=0，旧单段 nowrap
+ * 「2,000.00 @ 4.1000」只有约 142px，320×125%（子块内容宽 196px）也不会溢出；
+ * 补上「费 ¥12.34」后旧单段约 214px 必然越界，新实现拆成两个 nowrap 片段才可换行。
+ */
+const COUNTERPART_FEE = 12.34;
+
+async function stubCounterpartFixture(page: Page): Promise<void> {
   await page.route('**/api/trades**', async (route) => {
     if (!/[?&]status=confirmed(&|$)/.test(route.request().url())) {
       await route.continue();
@@ -33,7 +42,11 @@ async function stubLongCounterpartName(page: Page): Promise<void> {
     const response = await route.fetch();
     const body = (await response.json()) as {
       items?: Array<{
-        paired_leg?: { product_code?: string; product_name?: string } | null;
+        paired_leg?: {
+          product_code?: string;
+          product_name?: string;
+          fee?: number | null;
+        } | null;
       }>;
     };
     let patched = 0;
@@ -41,11 +54,12 @@ async function stubLongCounterpartName(page: Page): Promise<void> {
       const leg = item.paired_leg;
       if (leg?.product_code && leg.product_code !== 'CASH') {
         leg.product_name = LONG_COUNTERPART_NAME;
+        leg.fee = COUNTERPART_FEE;
         patched += 1;
       }
     }
     if (patched === 0) {
-      throw new Error('长标签夹具未命中基金对手腿：种子形态已退化');
+      throw new Error('对手腿夹具未命中基金对手腿：种子形态已退化');
     }
     await route.fulfill({ response, json: body });
   });
@@ -147,13 +161,17 @@ async function expectButtonOnlyOnTruncatedRows(page: Page): Promise<void> {
 }
 
 /**
- * 「份额 @ 净值 · 费」拆成可换行片段后，份额@净值片段与整个子块都不得越出子块内容区
- * （L2 S1：320×125% 下单一 nowrap 段向左溢出，页面 scrollWidth 看不出）。
+ * 单个可换行片段的可视矩形必须落在子块内容区内。父级 scrollWidth 看不出向左溢出，
+ * 故用 bounding box 双向核对（L2 N4）。
  */
-async function expectSharesFragmentContained(page: Page, label: string): Promise<void> {
-  const shares = page.getByTestId('trade-counterpart-shares').first();
-  await expect(shares).toBeVisible();
-  const metrics = await shares.evaluate((el) => {
+async function expectFragmentContained(
+  page: Page,
+  testId: string,
+  label: string,
+): Promise<void> {
+  const fragment = page.getByTestId(testId).first();
+  await expect(fragment).toBeVisible();
+  const metrics = await fragment.evaluate((el) => {
     const subrow = el.closest<HTMLElement>('[data-testid="trade-counterpart-subrow"]');
     const rect = el.getBoundingClientRect();
     const sub = subrow?.getBoundingClientRect();
@@ -165,18 +183,32 @@ async function expectSharesFragmentContained(page: Page, label: string): Promise
       subRight: sub?.right ?? 0,
       paddingLeft: style ? parseFloat(style.paddingLeft) : 0,
       paddingRight: style ? parseFloat(style.paddingRight) : 0,
-      subrowOverflow: subrow ? subrow.scrollWidth - subrow.clientWidth : 0,
     };
   });
-  expect(
-    metrics.left,
-    `${label} 份额@净值左缘不应越出子块内容区`,
-  ).toBeGreaterThanOrEqual(metrics.subLeft + metrics.paddingLeft - 1);
-  expect(
-    metrics.right,
-    `${label} 份额@净值右缘不应越出子块内容区`,
-  ).toBeLessThanOrEqual(metrics.subRight - metrics.paddingRight + 1);
-  expect(metrics.subrowOverflow, `${label} 子块不应横向溢出`).toBeLessThanOrEqual(1);
+  expect(metrics.left, `${label} 左缘不应越出子块内容区`).toBeGreaterThanOrEqual(
+    metrics.subLeft + metrics.paddingLeft - 1,
+  );
+  expect(metrics.right, `${label} 右缘不应越出子块内容区`).toBeLessThanOrEqual(
+    metrics.subRight - metrics.paddingRight + 1,
+  );
+}
+
+/**
+ * 「份额 @ 净值」与「费」是两个可换行 nowrap 片段（L2 S1），非零 fee 由夹具保证。
+ * 两段各自不得越出子块内容区、子块整体不得横向溢出；旧实现的单段 nowrap 在
+ * 320×125% 下约 214px > 196px，这里会同时因 fee 片段缺失与越界而红。
+ */
+async function expectCounterpartFragmentsContained(page: Page, label: string): Promise<void> {
+  await expectFragmentContained(page, 'trade-counterpart-shares', `${label} 份额@净值`);
+  const fee = page.getByTestId('trade-counterpart-fee').first();
+  await expect(fee, '非零 fee 夹具应渲染费用片段').toBeVisible();
+  await expect(fee, '费用片段不得以分隔符起行').toHaveText(/^费\s/);
+  await expectFragmentContained(page, 'trade-counterpart-fee', `${label} 费用`);
+  const subrowOverflow = await page
+    .getByTestId('trade-counterpart-subrow')
+    .first()
+    .evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(subrowOverflow, `${label} 子块不应横向溢出`).toBeLessThanOrEqual(1);
 }
 
 const PAGE_GEOMETRY = [
@@ -237,10 +269,29 @@ async function expectFivePageGeometry(page: Page): Promise<void> {
   expect(Math.round(subRowX), '子块左缘').toBe(42);
 }
 
-async function expectTruncatedLabelExpandable(
-  page: Page,
-  options: { dispatchClick?: boolean } = {},
-): Promise<void> {
+/**
+ * 真实点击展开按钮（#986 L2 N3）：顶部 PageHeader 是 sticky，Playwright 的自动
+ * 滚动对齐会把按钮送到视口顶部、被 header 盖住（320×125% 下必现）。这里自行把
+ * 按钮滚到视口中部，确认顶边落在 header 之下，再用 mouse.click 在按钮中心真实点击。
+ * 不用 dispatchEvent——那会绕过 hit-test，覆盖不到「用户能否点到」。
+ */
+async function clickToggleReal(page: Page, toggle: Locator): Promise<void> {
+  await toggle.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  const header = page.getByTestId('page-header');
+  const headerBox = (await header.count()) > 0 ? await header.boundingBox() : null;
+  const minY = (headerBox?.y ?? 0) + (headerBox?.height ?? 0) + 4;
+  let box = await toggle.boundingBox();
+  if (!box) throw new Error('展开按钮不可见，无法真实点击');
+  if (box.y < minY) {
+    // 向上滚 = 内容下移，把按钮顶边让到 sticky header 之下（scrollBy 会自行钳制）。
+    await page.evaluate((delta) => window.scrollBy(0, delta), box.y - minY);
+    box = await toggle.boundingBox();
+    if (!box) throw new Error('展开按钮不可见，无法真实点击');
+  }
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+async function expectTruncatedLabelExpandable(page: Page): Promise<void> {
   const row = truncatedCounterpartRow(page);
   const toggle = row.getByRole('button');
   await expect(toggle).toBeVisible();
@@ -258,16 +309,7 @@ async function expectTruncatedLabelExpandable(
   const box = await toggle.boundingBox();
   expect(box?.height ?? 0, '截断行触控高度 ≥44px').toBeGreaterThanOrEqual(44);
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  if (options.dispatchClick) {
-    // 320×125% 下目标位于 sticky PageHeader 正下方，Playwright 的滚动对齐仍让 header 遮住点击点
-    // （元素本身可达，用户可继续滚动）。按 product-detail.spec 既有做法直接派发 click；
-    // 物理点击路径由 360/320×100% 的同一 helper 覆盖。
-    await toggle.dispatchEvent('click');
-  } else {
-    // 320×125% 之外的档位：先居中避免顶部 sticky header 挡住点击点。
-    await toggle.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
-    await toggle.click();
-  }
+  await clickToggleReal(page, toggle);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const full = row.getByTestId('trade-counterpart-subrow-full');
   await expect(full).toBeVisible();
@@ -294,7 +336,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
 
   test('调仓：现金腿金额单行 + 长标签截断展开 + 无横溢', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
-    await stubLongCounterpartName(page);
+    await stubCounterpartFixture(page);
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     await expect(page.getByTestId('trade-card-list')).toBeVisible();
 
@@ -308,7 +350,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
     await expectShortCashLabelCompact(page);
     await expectTruncatedLabelExpandable(page);
     await expectButtonOnlyOnTruncatedRows(page);
-    await expectSharesFragmentContained(page, '调仓页');
+    await expectCounterpartFragmentsContained(page, '调仓页');
 
     // 行容器自身不得因长标签溢出（截断只在视觉层）
     const row = truncatedCounterpartRow(page);
@@ -323,7 +365,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
 
   test('125% 字号：无横溢 + 金额单行 + 长标签可展开', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
-    await stubLongCounterpartName(page);
+    await stubCounterpartFixture(page);
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     await setNavTextScale(page, 125);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -334,7 +376,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
     await expectShortCashLabelCompact(page);
     await expectTruncatedLabelExpandable(page);
     await expectButtonOnlyOnTruncatedRows(page);
-    await expectSharesFragmentContained(page, '调仓页（125% 字号）');
+    await expectCounterpartFragmentsContained(page, '调仓页（125% 字号）');
   });
 });
 
@@ -343,7 +385,7 @@ test.describe('移动端窄屏压力档（#986，320px）', () => {
 
   test('调仓：无横溢 + 现金腿金额单行 + 截断标签可展开', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
-    await stubLongCounterpartName(page);
+    await stubCounterpartFixture(page);
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     await filterTradesConfirmed(page, testInfo);
     await expectNoPageOverflow(page, '调仓页（320px）');
@@ -351,12 +393,12 @@ test.describe('移动端窄屏压力档（#986，320px）', () => {
     await expectShortCashLabelCompact(page);
     await expectTruncatedLabelExpandable(page);
     await expectButtonOnlyOnTruncatedRows(page);
-    await expectSharesFragmentContained(page, '调仓页（320px）');
+    await expectCounterpartFragmentsContained(page, '调仓页（320px）');
   });
 
   test('125% 字号：无横溢 + 金额单行 + 长标签可展开', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
-    await stubLongCounterpartName(page);
+    await stubCounterpartFixture(page);
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     await setNavTextScale(page, 125);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -365,9 +407,9 @@ test.describe('移动端窄屏压力档（#986，320px）', () => {
     await expectNoPageOverflow(page, '调仓页（320px，125% 字号）');
     await expectCashAmountSingleLine(page);
     await expectShortCashLabelCompact(page);
-    await expectTruncatedLabelExpandable(page, { dispatchClick: true });
+    await expectTruncatedLabelExpandable(page);
     await expectButtonOnlyOnTruncatedRows(page);
-    await expectSharesFragmentContained(page, '调仓页（320px，125% 字号）');
+    await expectCounterpartFragmentsContained(page, '调仓页（320px，125% 字号）');
   });
 
   test('五页列表 CardContent 移动端 p-3 几何核对', async ({ page }, testInfo) => {
