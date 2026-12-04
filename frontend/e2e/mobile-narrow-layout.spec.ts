@@ -210,11 +210,16 @@ async function expectFivePageGeometry(page: Page): Promise<void> {
     const geometry = await content.evaluate((el) => {
       const style = getComputedStyle(el);
       return {
+        paddingTop: parseFloat(style.paddingTop),
+        paddingBottom: parseFloat(style.paddingBottom),
         paddingLeft: parseFloat(style.paddingLeft),
         paddingRight: parseFloat(style.paddingRight),
         cardX: el.parentElement?.getBoundingClientRect().x ?? -1,
       };
     });
+    // 基件默认 p-6 pt-0，移动端覆盖为 p-3 后四边均为 12（visual-spec §7「移动 p-3」）。
+    expect(geometry.paddingTop, `${item.sub} 列表卡内容上内边距`).toBe(12);
+    expect(geometry.paddingBottom, `${item.sub} 列表卡内容下内边距`).toBe(12);
     expect(geometry.paddingLeft, `${item.sub} 列表卡内容左内边距`).toBe(12);
     expect(geometry.paddingRight, `${item.sub} 列表卡内容右内边距`).toBe(12);
     expect(Math.round(geometry.cardX), `${item.sub} 列表 Card 左缘`).toBe(item.cardX);
