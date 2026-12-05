@@ -3,7 +3,7 @@
 # Runtime dependencies
 
 fastapi==0.165.0
-uvicorn[standard]==0.54.0
+uvicorn[standard]==0.55.0
 SQLAlchemy==2.1.9
 pydantic==2.14.4
 pydantic-settings==2.16.3  # issue #252: GHSA-4xgf-cpjx-pc3j 修复版
@@ -13,7 +13,7 @@ python-multipart==0.0.34  # issue #252: PYSEC-2026-3037/3036/3040 修复版（30
 pymysql==1.2.4  # issue #252: PYSEC-2026-502 修复版
 
 # Data
-pandas==3.1.1
+pandas==3.1.2
 numpy==2.5.5
 python-dateutil==4.0.0
 
@@ -34,8 +34,8 @@ tushare==1.4.29
 # 钉版原因：1.18.90+ 依赖 jsonpath（仅发布 sdist），构建侧需 Dockerfile
 # --no-binary jsonpath 豁免（已加）；钉版防上游后续版本再引入新 sdist 依赖
 # 破环镜像构建（issue #170 冒烟门禁发现，#196 引入 akshare 后构建即断）
-akshare==1.20.70
-lxml==6.2.0
+akshare==1.20.73
+lxml==6.2.1
 simplejson==4.3.0
 
 # uvicorn dependency
@@ -55,7 +55,7 @@ starlette==1.10.0
 # fresh install 会在每次请求抛 TypeError。本行固定 1.45.x，禁升 1.46.0；
 # 1.45.2 满足 fastapi 的 >=1.44.0 约束，无解析冲突，pyproject.toml 无需登记。
 # 解除条件：fastapi 升级到适配 keyword-only 签名的版本后同步复核本行。
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
 
 # Auth
 python-dotenv==1.2.4
