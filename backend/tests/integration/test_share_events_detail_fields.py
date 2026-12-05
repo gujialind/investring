@@ -201,7 +201,9 @@ def test_confirmed_dirty_and_non_dividend_rows_null(base, test_db, client, admin
 def test_list_and_get_both_carry_new_fields(base, test_db, client, admin_headers):
     confirmed = _create_via_api(client, admin_headers, "cash_dividend")
     _confirm(client, admin_headers, confirmed["id"])
-    pending = _create_via_api(client, admin_headers, "reinvest_dividend")
+    pending = _create_via_api(
+        client, admin_headers, "reinvest_dividend", allow_duplicate=True,
+    )
 
     listed = client.get(f"/api/share-change-events?portfolio_code={PORT}", headers=admin_headers)
     assert listed.status_code == 200

@@ -48,7 +48,8 @@ ATTRIBUTION_STEP = "Warn on attribution gap (PR)"
 SUMMARY_STEP = "Append diff coverage summary"
 
 #: 分母下限的高水位（2026-12-03 实测：`include ∖ exclude` 命中 17 个文件，
-#: #994 新增 src/lib/subscriptionDedupe.ts 入分母；上一次的 16 来自 #944 的
+#: #994 新增 src/lib/subscriptionDedupe.ts 入分母（#995 泛化重命名为
+#: src/lib/dedupeRetry.ts，文件数不变）；上一次的 16 来自 #944 的
 #: src/lib/draftFilter.ts，15 来自 #943 的 src/lib/portfolioSnapshot.ts，14 来自
 #: #880 的 src/lib/dataSource.ts，13 来自 #725 的 src/lib/cashFlows.ts）。只升不降，
 #: 口径与 frontend/AGENTS.md §3、ci.yml 的 LCOV_SF_MIN 一致；下调这个数就是放松门禁，

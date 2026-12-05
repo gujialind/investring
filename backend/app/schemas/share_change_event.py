@@ -32,7 +32,9 @@ class ShareChangeEventBase(BaseModel):
 
 
 class ShareChangeEventCreate(ShareChangeEventBase):
-    pass
+    # #995：仅创建请求接受；命中自然键重复时前端确认「仍要提交」才传 true。
+    # 不加到 Base/Response，避免响应多出与记录无关的字段。
+    allow_duplicate: bool = False
 
 
 class ShareChangeEventConfirmSelection(BaseModel):

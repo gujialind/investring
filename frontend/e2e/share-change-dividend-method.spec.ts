@@ -120,7 +120,8 @@ test.describe('逐笔选择分红方式（#775，桌面/移动共用）', () => 
     const errors = collectPageErrors(page);
     const s = await setup(page, info, 'A');
     const event = await createEvent(page, s);
-    const known = await createEvent(page, s, { event_type: 'cash_dividend' });
+    // 同组合内分红族自然键唯一：第二笔换除息日，避免与上方待定事件重复。
+    const known = await createEvent(page, s, { event_type: 'cash_dividend', ex_date: s.confirmDay });
     await gotoPortfolioSubpage(page, s.code as PortfolioCode, 'share-change-events');
     const row = rowFor(page, event.id);
     await expect(row).toContainText('分红方式待定');
@@ -270,7 +271,10 @@ test.describe('逐笔选择分红方式（#775，桌面/移动共用）', () => 
     const errors = collectPageErrors(page);
     const s = await setup(page, info, 'S');
     const event = await createEvent(page, s);
-    const other = await createEvent(page, s, { event_type: 'cash_dividend', cash_pay_date: s.laterDay });
+    // 同组合内分红族自然键唯一：第二笔换除息日，避免与上方待定事件重复。
+    const other = await createEvent(page, s, {
+      event_type: 'cash_dividend', ex_date: s.confirmDay, cash_pay_date: s.laterDay,
+    });
     const writes: string[] = [];
     page.on('request', (r) => {
       if (['PUT', 'POST'].includes(r.method()) && new URL(r.url()).pathname.startsWith(`/api/share-change-events/${event.id}`)) writes.push(r.url());

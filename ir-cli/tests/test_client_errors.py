@@ -320,3 +320,67 @@ class TestSubscriptionAllowDuplicate:
         assert doc["error"]["code"] == "DUPLICATE_SUBSCRIPTION"
         assert doc["error"]["details"]["existing_id"] == 9
         assert any("--allow-duplicate" in h for h in doc["error"]["hints"])
+
+
+class TestShareEventAllowDuplicate:
+    """ir share-event create --allow-duplicate（#995）：请求体透传与重复错误提示"""
+
+    SHARE_EVENT_CREATE_ARGS = [
+        "share-event", "create",
+        "--portfolio-code", "P1", "--product-code", "F001", "--market", "CN_OTC",
+        "--platform-code", "PF1", "--event-type", "cash_dividend",
+        "--ex-date", "2026-06-05", "--entitlement-date", "2026-06-04",
+        "--div-cash", "0.05",
+    ]
+
+    @pytest.fixture()
+    def cli(self):
+        return typer.main.get_command(app)
+
+    def _run_create(self, monkeypatch, cli, extra_args, status_code=200, response=None):
+        seen = {}
+
+        def handler(request):
+            if request.method == "POST" and request.url.path == "/api/share-change-events":
+                seen["body"] = json.loads(request.content)
+                return httpx.Response(
+                    status_code,
+                    json=response if response is not None else {"id": 1, "status": "pending"},
+                )
+            return httpx.Response(404, json={"detail": "not found"})
+
+        TestChainedConfirm._patch_from_config(monkeypatch, handler)
+        with pytest.raises(SystemExit) as ei:
+            cli.main(self.SHARE_EVENT_CREATE_ARGS + extra_args, standalone_mode=False)
+        return ei.value.code, seen.get("body")
+
+    def test_flag_adds_allow_duplicate_to_body(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, ["--allow-duplicate"])
+        assert code == 0
+        assert body["allow_duplicate"] is True
+
+    def test_default_omits_allow_duplicate(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, [])
+        assert code == 0
+        assert "allow_duplicate" not in body
+
+    def test_duplicate_error_exits_with_hint(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(
+            monkeypatch,
+            cli,
+            [],
+            status_code=422,
+            response={
+                "detail": {
+                    "error": "DUPLICATE_SHARE_EVENT",
+                    "message": "已存在相同参数的份额变动事件（id=9，状态 pending）",
+                    "details": {"existing_id": 9, "existing_status": "pending"},
+                }
+            },
+        )
+        assert code == 1
+        doc, _ = _read_stdout_json(capsys)
+        assert doc["ok"] is False
+        assert doc["error"]["code"] == "DUPLICATE_SHARE_EVENT"
+        assert doc["error"]["details"]["existing_id"] == 9
+        assert any("--allow-duplicate" in h for h in doc["error"]["hints"])

@@ -65,6 +65,7 @@ def create(
     cash_change: Optional[float] = typer.Option(None, "--cash-change", help="现金变化量"),
     notes: Optional[str] = typer.Option(None, "--notes", help="备注"),
     force_cover: bool = typer.Option(False, "--force-cover", help="平台覆盖不全时降为 warning（默认阻断）"),
+    allow_duplicate: bool = typer.Option(False, "--allow-duplicate", help="跳过重复份额事件检测（后端报 DUPLICATE_SHARE_EVENT 且确需重复录入时使用）"),
     json_body: Optional[str] = typer.Option(None, "--json", help="完整 JSON 请求体，优先于逐项参数"),
 ):
     """创建份额变动事件
@@ -94,6 +95,8 @@ def create(
         cash_change=cash_change,
         notes=notes,
     )
+    if allow_duplicate:
+        body["allow_duplicate"] = True
     result = client.post(
         "/api/share-change-events",
         json_data=body,
