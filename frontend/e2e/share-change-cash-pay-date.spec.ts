@@ -4,8 +4,9 @@
  * #765：同日登记/除息的现金分红（到账日必填且严格晚于除息日、pending 期快照放行
  * 与派生在途、确认与到账全流程）。
  * 自建组合按 project/retry/场景区分；每轮使用新种子库，不推进共享 E2E_ACTIVE。
- * 预览夹具复用种子 000300.OF 的 D/D+1 净值，仅在自有组合生成两日快照；
- * #744/#743 场景的除息日 = D+2，取种子净值 1.6000（与 seed_e2e_active 的窗口一一对应）。
+ * 预览夹具复用种子 000300.OF 的 D/D+1 净值，默认在自有组合生成 D/D+1 两日快照；
+ * #744/#743 场景常规除息日 = D+2，取种子净值 1.6000（与 seed_e2e_active 的窗口一一对应）；
+ * #743 同日场景的标准事件改用 D+1 除息日，故只生成 D 日快照，避免被最新快照日挡住。
  */
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { addDays, format, nextSaturday, parseISO } from 'date-fns';
@@ -63,7 +64,7 @@ async function setupPortfolio(page: Page, testInfo: TestInfo, scenario: string) 
 
 type Scenario = Awaited<ReturnType<typeof setupPortfolio>>;
 
-async function seedHolding(page: Page, s: Scenario) {
+async function seedHolding(page: Page, s: Scenario, snapshotDays: string[] = [s.day, s.entitlement]) {
   const subscription = await post<{ id: number; confirm_date: string }>(page, s.headers, '/api/subscriptions', {
     portfolio_code: s.code,
     investor_code: 'ADMIN',
@@ -85,7 +86,7 @@ async function seedHolding(page: Page, s: Scenario) {
     fee: 0,
   });
   await post(page, s.headers, `/api/trades/${trade.id}/confirm`);
-  for (const target of [s.day, s.entitlement]) {
+  for (const target of snapshotDays) {
     const result = await post<{ success: boolean }>(page, s.headers, '/api/snapshots/generate', {
       portfolio_code: s.code,
       target_date: target,
@@ -109,7 +110,11 @@ async function pickDay(page: Page, trigger: Locator, target: string) {
   await expect(trigger).toHaveText(target);
 }
 
-async function openCreate(page: Page, s: Scenario) {
+async function openCreate(
+  page: Page,
+  s: Scenario,
+  dates: { entitlement?: string; ex?: string } = {},
+) {
   await gotoPortfolioSubpage(page, s.code as PortfolioCode, 'share-change-events');
   await page.getByRole('button', { name: '新建事件' }).click();
   const dlg = dialogByTitle(page, '新建份额变动事件');
@@ -120,8 +125,8 @@ async function openCreate(page: Page, s: Scenario) {
   await settlePopovers(page);
   await openPopover(page, dlg.getByLabel('平台', { exact: true }), platformPopover(page));
   await pickPlatformOption(platformPopover(page), PLATFORM);
-  await pickDay(page, dlg.getByLabel('权益登记日', { exact: true }), s.entitlement);
-  await pickDay(page, dlg.getByLabel('除息日', { exact: true }), s.ex);
+  await pickDay(page, dlg.getByLabel('权益登记日', { exact: true }), dates.entitlement ?? s.entitlement);
+  await pickDay(page, dlg.getByLabel('除息日', { exact: true }), dates.ex ?? s.ex);
   await dlg.getByLabel('每份分红金额（元）', { exact: true }).fill('0.5');
   return dlg;
 }
@@ -262,7 +267,8 @@ test.describe('现金分红到账日（#522，双端）', () => {
       const cashRow = page.locator('[data-testid^="share-event-"]').filter({ hasText: '现金分红' });
       await expect(cashRow.getByTestId('event-cash-pay-date')).toHaveText(`${s.ex}默认除息日`);
 
-      const nextCreate = await openCreate(page, s);
+      // 同组合内分红族自然键唯一，第二个事件换除息日，避免与上方现金分红重复。
+      const nextCreate = await openCreate(page, s, { ex: s.confirmDay });
       for (const label of ['分红再投资', '份额拆分', '份额合并', '红股送股', '强制调整']) {
         await pickDay(page, nextCreate.getByLabel('现金到账日（可选）'), s.weekend);
         await openPopover(page, nextCreate.getByLabel('事件类型', { exact: true }), page.getByRole('listbox'));
@@ -422,7 +428,8 @@ test.describe('红利再投资份额确认日（#743，双端）', () => {
       expect((await getStored(page, s.headers, withConfirm.event.id)).share_confirm_date).toBe(s.confirmDay);
 
       // 切走类型即清空：非再投资类型不把确认日带进 payload（后端 422 INVALID_PARAM）
-      const nextCreate = await openCreate(page, s);
+      // 同组合内分红族自然键唯一，第二个事件换除息日，避免与上方再投资事件重复。
+      const nextCreate = await openCreate(page, s, { ex: s.confirmDay });
       await pickEventType(page, nextCreate, '分红再投资');
       await pickDay(page, nextCreate.getByLabel('再投资份额确认日（可选）', { exact: true }), s.confirmDay);
       await pickEventType(page, nextCreate, '现金分红');
@@ -444,7 +451,8 @@ test.describe('红利再投资份额确认日（#743，双端）', () => {
     test.setTimeout(90_000);
     const errors = collectPageErrors(page);
     const s = await setupPortfolio(page, testInfo, 'E');
-    await seedHolding(page, s);
+    // 标准事件除息日 D+1 须晚于最新快照日，故只生成 D 日快照；同日事件 D+2 不受影响。
+    await seedHolding(page, s, [s.day]);
     const createdIds: number[] = [];
     try {
       // 同日登记（issue 核心诉求）：权益登记日 = 除息日，须已设确认日
@@ -458,15 +466,16 @@ test.describe('红利再投资份额确认日（#743，双端）', () => {
       expect(sameDayStored.entitlement_date).toBe(s.ex);
       expect(sameDayStored.share_confirm_date).toBe(s.confirmDay);
 
-      // 标准日期（权益登记日有持仓快照）：供确认弹窗取预览
-      const standardDlg = await openCreate(page, s);
+      // 标准日期（权益登记日有持仓快照）：供确认弹窗取预览。
+      // 同组合内分红族自然键唯一，改用更早的登记日/除息日，与同日事件区分。
+      const standardDlg = await openCreate(page, s, { entitlement: s.day, ex: s.entitlement });
       await pickEventType(page, standardDlg, '分红再投资');
       await pickDay(page, standardDlg.getByLabel('再投资份额确认日（可选）', { exact: true }), s.confirmDay);
       const standard = await submitEvent(page, standardDlg);
       createdIds.push(standard.event.id);
 
       const reinvestRows = () => page.locator('[data-testid^="share-event-"]').filter({ hasText: '分红再投资' });
-      const standardRow = reinvestRows().filter({ hasText: s.entitlement });
+      const standardRow = reinvestRows().filter({ hasText: s.day });
       const sameDayRow = reinvestRows().filter({ hasText: s.ex }).filter({ hasNotText: s.entitlement });
       await expect(standardRow).toHaveCount(1);
       await expect(sameDayRow).toHaveCount(1);
