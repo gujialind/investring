@@ -33,8 +33,9 @@ PROBES = [
     # D2：documentation.md 原断言 backend 是钉宽 prefix 当前映射的行为探针（全仓无可执行
     # 测试消费者），非专门设计意图；收窄后同步更新为空 scope。
     ("docs/reference/documentation.md", ""),
-    # 硬约束：docs/ prefix→[] 必须保留——docs/reviews/*.jsonl 非 .md，删 docs/ 规则会使其
-    # unmapped→保守点亮四栈（回归）；此探针钉住 docs/ 非 backend 文档仍 mapped 且空 scope。
+    # 硬约束：docs/ prefix→[] 必须保留——docs/ 下的非 .md 数据文件（如复盘明细 jsonl）删掉该
+    # 规则会使其 unmapped→保守点亮四栈（回归）；路径为合成探针，仓库现已不建批次存档目录
+    # （见 docs/reference/documentation.md 正文归属条），探针只钉住前缀映射本身。
     ("docs/reviews/x.jsonl", ""),
     ("backend/tests/seed_base.py", "backend frontend e2e_morph"),
     ("backend/scripts/seed_e2e.py", "backend frontend e2e_morph"),
