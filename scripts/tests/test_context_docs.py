@@ -146,10 +146,35 @@ def test_section_number_in_a_heading_is_not_a_reference(doc_tree):
     assert docs.check(doc_tree) == []
 
 
-@pytest.mark.parametrize("reference", ["#237（§9.9 已过时）\n", "原有 §9.9 的口径\n", "曾在 §9.9 写过\n"])
-def test_historical_section_references_are_exempt(doc_tree, reference):
+@pytest.mark.parametrize("reference", ["§9.9（已过时）\n", "旧口径见 §9.9 （已过时）。\n"])
+def test_explicitly_marked_historical_section_reference_is_exempt(doc_tree, reference):
     _append(doc_tree / "docs/reference/documentation.md", reference)
     assert docs.check(doc_tree) == []
+
+
+@pytest.mark.parametrize("reference", [
+    "#1037 决策：当前规范见 §9.9\n",
+    "颜色 #666 按 §9.9\n",
+    "原有 §9.9 的口径\n",
+    "曾在 §9.9 写过\n",
+    "§9.9 已过时\n",
+    "#237（§9.9 已过时）\n",
+])
+def test_issue_numbers_colors_and_plain_history_words_do_not_exempt(doc_tree, reference):
+    _append(doc_tree / "docs/reference/documentation.md", reference)
+    assert any("missing section: §9.9" in e for e in docs.check(doc_tree))
+
+
+def test_historical_marker_only_exempts_the_reference_it_follows(doc_tree):
+    _append(doc_tree / "docs/reference/documentation.md", "旧口径见 §9.9（已过时），现行见 §8.8。\n")
+    errors = docs.check(doc_tree)
+    assert not any("§9.9" in e for e in errors)
+    assert any("missing section: §8.8" in e for e in errors)
+
+
+def test_historical_marker_must_follow_the_reference(doc_tree):
+    _append(doc_tree / "docs/reference/documentation.md", "见 §9.9 与（已过时）说明\n")
+    assert any("missing section: §9.9" in e for e in docs.check(doc_tree))
 
 
 def test_section_reference_inside_a_fence_is_not_checked(doc_tree):
