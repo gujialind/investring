@@ -69,9 +69,9 @@ SECTION_PATH = re.compile(r"`?((?:[\w.-]+/)+[\w.-]+|[\w.-]+\.md)`?")
 SECTION_CLAUSE = re.compile(r"[^\n。；;！？]+")
 SECTION_HEADING_LINE = re.compile(r"^[ \t]{0,3}#{1,6}\s", re.MULTILINE)
 NUMBERED_HEADING = re.compile(r"^[ \t]{0,3}#{1,6}\s+(\d+(?:\.\d+)*)(?!\.?\d)", re.MULTILINE)
-# 豁免判据是启发式：谈「过去」的引用（历史叙述）无法靠解析消除，只能靠同句线索识别，
-# 会漏判未来的历史型引用，也会放过同句带 issue 号的当前引用（误报优先让位于漏报）。
-HISTORICAL_SECTION = re.compile(r"#\d{2,4}|已过时|已废弃|已删除|曾|原有|原为|原名")
+# 只有紧跟在编号后的显式标记才豁免该引用本身（#1037）。issue 号、色值与普通历史词不再整句豁免：
+# 前置扫描会把同一小句里的现行引用一并放过，而本仓几乎每句都带 issue 号。
+HISTORICAL_MARKER = re.compile(r"\s*（已过时）")
 
 
 def without_fences(text: str) -> str:
@@ -164,7 +164,7 @@ def check(root: Path = REPO_ROOT) -> list[str]:
                     offset = clause.start() + match.start()
                     if line_starts[bisect_right(line_starts, offset) - 1] in heading_lines:
                         continue  # 标题里的 § 是被引对象的标签，不是引用
-                    if HISTORICAL_SECTION.search(body, 0, match.start()):
+                    if HISTORICAL_MARKER.match(body, match.end()):
                         continue
                     hint = ""
                     for position, path in hints:
