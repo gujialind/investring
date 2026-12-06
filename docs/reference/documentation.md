@@ -31,12 +31,12 @@
 | `docs/reference/` | 业务意图、规范正文、边界与设计理由 | 会话过程、临时实施计划 |
 | `docs/design/` | 视觉/交互口径与验收判据（[visual-spec](../design/visual-spec.md) 持有） | 组件实现细节、临时设计稿、与 visual-spec 重复的业务规则 |
 | `docs/runbooks/` | 操作前提、步骤、成功判据、失败恢复；一次性 how-to、排障流程（现象 → 诊断 → 恢复） | 与参考规范重复的业务公式 |
-| `docs/reviews/` | 评审与度量复盘的批次存档（含明细数据），不进默认加载 | 业务规则正文；仍有效的条款归 `docs/reference/` |
 | [CLI_MANUAL.md](../../ir-cli/CLI_MANUAL.md) | CLI 的用户操作、参数与示例 | 另一份后端业务规则 |
 | 生成契约 | 生成器负责的接口事实 | 手工修补的生成内容 |
 | CLAUDE / 工具规则 | 指向以上事实源的薄引用 | 按工具复制的独立规范 |
 
 - 业务规则正文由 [business-constraints.md](business-constraints.md) 持有；日志、版本、审查分别由 [logging.md](logging.md)、[versioning.md](versioning.md)、[code-review.md](code-review.md) 持有。
+- 评审与度量的复盘报告、明细数据和待裁决项留 issue/PR 评论，**不在 `docs/` 下建批次存档目录**；其中仍有效的条款按[同步与替换](#doc-sync)回写对应专题，复盘本身不设仓库内的现行载体（口径同[审查规范](code-review.md#review-guard-cost)）。
 - 源码说明当前实现，规范表达已批准的业务意图。二者冲突时列明差异和证据，暂停相关语义修改并询问用户；不得默默改规范迎合缺陷，也不得仅凭文档擅改实现。
 
 <a id="doc-content"></a>
@@ -101,7 +101,7 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 
 - [检查器](../../scripts/check_context_docs.py)的 `MANAGED_DOCS` / `SOURCE_REFERENCES` 明确列出受管文档与源码引用文件，不递归扩展目标、不访问外部网站，也不覆盖被忽略的本地工具规则；支持普通行内 Markdown 链接、引用式链接定义、显式 ID、ATX 标题和散文章节引用 `§N.M`，代码围栏示例不作入口。
 - CI 的 changes job 在 checkout 后无条件运行检查，docs-only PR 不绕过；自测复用 Run scripts tests。错误码总表及源码符号由已有后端测试守门，不复制 AST 逻辑。
-- **受管集合扩表评估（#862）**：长期文档承载跨文件 `§N.M` 引用或被入口按路径引用时，在新增受管内容登记时同批评估是否纳入 `MANAGED_DOCS`；`docs/reviews/` 批次存档不进受管集合，不设独立定期巡检。
+- **受管集合扩表评估（#862）**：长期文档承载跨文件 `§N.M` 引用或被入口按路径引用时，在新增受管内容登记时同批评估是否纳入 `MANAGED_DOCS`；评审复盘不在仓库建批次存档目录（见[正文归属](#doc-ownership)），因此不产生受管对象，也不设独立定期巡检。
 - 章节检查用编号之前的路径提示确定仓内目标，提示须能解析到 Markdown 文件（带 `/` 或 `.md`）；只写文档名、或编号前最后一个 `a/b` 词组解析不到文件时，会回落到当前文件——编号恰好存在即判绿，而显式写成 `.md` 却解析不到时直接报 `missing section target`、不回落。故跨文件引用须让目标路径成为编号前最后一个提示。编号不存在时仍会使检查失败、门禁判红，但不能证明目标与语义正确，也不核验外部内容。
 - 章节检查只豁免紧跟编号的显式标记 `（已过时）`，且只作用于被标注的那个引用；issue 号、色值与「曾 / 原有」这类词不再整句豁免（#1037）。精确分句、标记匹配和目标解析以[脚本](../../scripts/check_context_docs.py)的 `SECTION_CLAUSE`、`HISTORICAL_MARKER`、`check` / `section_target` 为准，不在本文复制实现规则；工具不判断语义，目标及有效性仍须人工核实。
 
