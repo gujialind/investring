@@ -29,7 +29,7 @@ JSON；异常折进 `exception` 字段（**不拼进 `message`**，否则换行�
 | --- | --- | --- |
 | DEBUG | 单次请求/单条记录的中间态、SQL 详略 | 任务失败（那是 ERROR） |
 | INFO | 生命周期节点：启动、任务完成一句摘要、登录成功 | 循环体内逐条（会淹没 stdout） |
-| WARNING | 可自愈的异常路径、以及一次**业务拒绝**（见下条） | 未预期异常（那要带堆栈记 ERROR） |
+| WARNING | 可自愈的异常路径、以及一次**业务拒绝**（口径见下方「业务拒绝（`BusinessError`）记 WARNING」） | 未预期异常（那要带堆栈记 ERROR） |
 | ERROR | 需要人工介入：未预期异常、审计写失败、任务失败 | 用户输入非法 |
 
 **业务拒绝（`BusinessError`）记 WARNING**——`main.py` 的全局 handler 是单点，带
@@ -48,7 +48,7 @@ JSON；异常折进 `exception` 字段（**不拼进 `message`**，否则换行�
 分支必须自己留痕：抛之前调 `app/error_reporting.py::report_unexpected(e, operation=...)`
 （一条 ERROR 带 `operation` / `method` / `path` + 落一条 `system_error_log`，
 `error_type` 取**原始异常类名**；raise 与 rollback 仍归调用点）。**只给 catch-all 用**——
-`BusinessError` / `ValueError` 这类预期内拒绝仍是 WARNING 口径（上一条），刷成 ERROR 就是
+`BusinessError` / `ValueError` 这类预期内拒绝仍是 WARNING 口径（见上方「业务拒绝（`BusinessError`）记 WARNING」），刷成 ERROR 就是
 噪音。守门：`backend/tests/unit/test_catchall_logging_guard.py`（AST 扫 `app/routers/**`，
 块内无出口即判红并点名 `文件:行`；带下限棘轮与合成反例的自检，探针自身有判红能力）。
 
