@@ -157,7 +157,8 @@ for (const theme of ['light', 'dark'] as const) {
       geometry.centers.forEach((center) => expect(Math.abs(center - geometry.rowCenter)).toBeLessThanOrEqual(1));
 
       if (isMobile) {
-        const trigger = rows.first().getByRole('button', { name: '查看股票完整金额' });
+        const trigger = rows.first().getByRole('button', { name: /股票.*查看完整金额/ });
+        await expect(trigger).toHaveAccessibleName(/股票.*¥400\.00.*38\.1%.*查看完整金额/);
         const detail = page.getByRole('dialog', { name: '股票金额与占比' });
         await expect(meters.first().getByRole('button')).toHaveCount(0);
         await trigger.focus();
@@ -343,7 +344,8 @@ for (const theme of ['light', 'dark'] as const) {
             expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
           });
         }
-        const trigger = card.getByRole('button', { name: '查看债券完整金额' });
+        const trigger = card.getByRole('button', { name: /债券.*查看完整金额/ });
+        await expect(trigger).toHaveAccessibleName(/债券.*¥10000\.00 万.*查看完整金额/);
         const detail = page.getByRole('dialog', { name: '债券金额与占比' });
         await openPopover(page, trigger, detail);
         await expect(detail).toContainText('¥99,999,999.99');

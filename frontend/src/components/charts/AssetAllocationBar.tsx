@@ -95,14 +95,15 @@ export default function AssetAllocationBar({ items, variant = "desktop" }: Asset
                     <PopoverTrigger asChild>
                       <Button
                         variant="ghost"
-                        aria-label={`查看${item.key}完整金额`}
                         className="h-auto min-h-11 min-w-11 flex-col items-end gap-1 p-0 font-normal tabular-nums"
                       >
+                        <span className="sr-only">{item.key}，</span>
                         <span data-testid="asset-allocation-amount" className="block whitespace-nowrap underline decoration-dotted underline-offset-4">
                           <span className="min-[400px]:hidden">{formatCompactCurrency(item.value)}</span>
                           <span className="hidden min-[400px]:inline">{amount}</span>
                         </span>
                         <span data-testid="asset-allocation-percent" className="block whitespace-nowrap font-semibold">{percent}</span>
+                        <span className="sr-only">，查看完整金额</span>
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent align="end" side="top" aria-label={`${item.key}金额与占比`} className="max-w-[calc(100vw-2rem)]">
