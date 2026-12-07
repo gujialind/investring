@@ -68,7 +68,7 @@ export default function AssetCompositionCard({
           </div>
         </div>
         {view === "bar" ? (
-          <AssetAllocationBar items={presentationItems} />
+          <AssetAllocationBar items={presentationItems} variant={variant} />
         ) : (
           <AssetAllocationPie
             items={presentationItems}

@@ -164,13 +164,7 @@ export function getNumberCellClass(): string {
   return "text-right font-mono tabular-nums";
 }
 
-/**
- * 格式化金额（简化显示，大于万显示为 X.XX 万）
- *
- * 当前无调用点——保留是刻意的：visual-spec §3「数字格式」表「金额」行（概览大字用）
- * 与 §12「金额」惯例点名本函数（§12 边界：表格内不用紧凑格式）。
- * 预期调用方 = 概览大字类展示点。
- */
+/** 格式化紧凑金额（万/亿分档，未达万时沿用全额格式）。 */
 export function formatCompactCurrency(
   num: number | string | undefined | null,
   fallback: string = "--"
