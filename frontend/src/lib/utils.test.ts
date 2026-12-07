@@ -95,9 +95,15 @@ describe("formatSharesUnit", () => {
 });
 
 describe("formatCompactCurrency", () => {
-  it("万/亿分档", () => {
+  it("万/亿分档含边界与长紧凑串", () => {
+    expect(formatCompactCurrency(0)).toBe("¥0.00");
     expect(formatCompactCurrency(9999)).toBe("¥9,999.00");
+    expect(formatCompactCurrency(9999.99)).toBe("¥9,999.99");
+    expect(formatCompactCurrency(10000)).toBe("¥1.00 万");
     expect(formatCompactCurrency(123456)).toBe("¥12.35 万");
+    expect(formatCompactCurrency(12345678.9)).toBe("¥1234.57 万");
+    expect(formatCompactCurrency(99999999.99)).toBe("¥10000.00 万");
+    expect(formatCompactCurrency(100000000)).toBe("¥1.00 亿");
     expect(formatCompactCurrency(123456789)).toBe("¥1.23 亿");
     expect(formatCompactCurrency(-12345)).toBe("¥-1.23 万");
   });

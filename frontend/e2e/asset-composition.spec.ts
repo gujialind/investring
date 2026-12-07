@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Position } from '../src/types/position';
-import { E2E_ACTIVE, gotoPortfolioDetail } from './helpers';
+import { E2E_ACTIVE, expectSingleLine, gotoPortfolioDetail, openPopover, settlePopovers } from './helpers';
 
 const EXPECTED = [
   { code: 'ASSET_STOCK', name: '股票', value: 400, percent: 38.1 },
@@ -108,7 +108,7 @@ for (const theme of ['light', 'dark'] as const) {
       await mockAllocationData(page);
     });
 
-    test('默认条形图按市值降序、占比合计 100.0，焦点与 hover 显示金额', async ({ page }) => {
+    test('默认条形图按市值降序、占比合计 100.0，焦点与 hover 显示金额', async ({ page, isMobile }) => {
       const card = await openComposition(page);
       const barToggle = card.getByTestId('asset-composition-view-bar');
       const pieToggle = card.getByTestId('asset-composition-view-pie');
@@ -120,7 +120,8 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await rows.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-allocation-code'))))
         .toEqual(EXPECTED.map((item) => item.code));
 
-      const percents = await rows.evaluateAll((elements) =>
+      const meters = card.getByRole('meter');
+      const percents = await meters.evaluateAll((elements) =>
         elements.map((element) => Number(element.getAttribute('aria-valuenow')))
       );
       expect(percents).toEqual(EXPECTED.map((item) => item.percent));
@@ -131,8 +132,9 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(row).toContainText(item.name);
         await expect(row).toContainText(`${item.percent.toFixed(1)}%`);
         await expect(row).toContainText(`¥${item.value.toFixed(2)}`);
-        await expect(row).toHaveAttribute('aria-valuemin', '0');
-        await expect(row).toHaveAttribute('aria-valuemax', '100');
+        await expect(meters.nth(index)).toHaveAttribute('aria-valuemin', '0');
+        await expect(meters.nth(index)).toHaveAttribute('aria-valuemax', '100');
+        await expect(meters.nth(index)).toHaveAttribute('aria-valuetext', new RegExp(`¥${item.value.toFixed(2)}`));
       }
 
       const geometry = await card.getByTestId('asset-allocation-bar').evaluate((bar) => {
@@ -153,6 +155,28 @@ for (const theme of ['light', 'dark'] as const) {
       expect(Math.max(...geometry.widths) - Math.min(...geometry.widths)).toBeLessThanOrEqual(1);
       geometry.ratios.forEach((ratio, index) => expect(ratio).toBeCloseTo(EXPECTED[index].percent, 0));
       geometry.centers.forEach((center) => expect(Math.abs(center - geometry.rowCenter)).toBeLessThanOrEqual(1));
+
+      if (isMobile) {
+        const trigger = rows.first().getByRole('button', { name: /股票.*查看完整金额/ });
+        await expect(trigger).toHaveAccessibleName(/股票.*¥400\.00.*38\.1%.*查看完整金额/);
+        const detail = page.getByRole('dialog', { name: '股票金额与占比' });
+        await expect(meters.first().getByRole('button')).toHaveCount(0);
+        await trigger.focus();
+        await expect(trigger).toBeFocused();
+        expect(await trigger.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none');
+        for (const key of ['Enter', 'Space']) {
+          await trigger.press(key);
+          await expect(detail).toContainText('¥400.00 · 38.1%');
+          await page.keyboard.press('Escape');
+          await settlePopovers(page);
+          await expect(trigger).toBeFocused();
+        }
+        await openPopover(page, trigger, detail);
+        await card.getByRole('heading', { name: '资产分布' }).click();
+        await settlePopovers(page);
+        await expect(page.getByRole('tooltip')).toHaveCount(0);
+        return;
+      }
 
       const firstRow = rows.first();
       await firstRow.focus();
@@ -211,21 +235,26 @@ for (const theme of ['light', 'dark'] as const) {
       ).toEqual(EXPECTED.map(() => ({ outline: 'none', shadow: 'none' })));
     });
 
-    test('360px 资产栏不横向溢出，可选饼图强制上下排列', async ({ page }) => {
+    test('360px 资产栏不横向溢出，可选饼图强制上下排列', async ({ page, isMobile }) => {
       await page.setViewportSize({ width: 360, height: 800 });
-      await mockAllocationData(page, [{ ...POSITIONS[0], market_value: 1_234_567.89 }]);
+      await mockAllocationData(page, [{ ...POSITIONS[0], market_value: isMobile ? 12_345_678.90 : 1_234_567.89 }]);
       await gotoPortfolioDetail(page, E2E_ACTIVE);
       const card = page.getByTestId('asset-composition-card');
       await expect(card).toBeVisible();
       const row = card.getByTestId('asset-allocation-row');
       await expect(row).toHaveCount(1);
       await expect(row).toContainText('100.0%');
-      await expect(row).toContainText('¥1,234,567.89');
+      const amountText = isMobile ? '¥1234.57 万' : '¥1,234,567.89';
+      await expect(row.getByTestId('asset-allocation-amount')).toHaveText(amountText, { useInnerText: true });
+      if (isMobile) {
+        const amount = row.getByTestId('asset-allocation-amount');
+        const overflow = await amount.evaluate((element) => element.scrollWidth - element.clientWidth);
+        expect(overflow, '金额文字应完整落在可见区域内').toBeLessThanOrEqual(1);
+      }
       const columns = await row.evaluate((element) => {
-        const children = Array.from(element.children) as HTMLElement[];
-        const track = children[1].getBoundingClientRect();
-        const percent = children[2].getBoundingClientRect();
-        const amount = children[3].getBoundingClientRect();
+        const track = element.querySelector('[data-testid="asset-allocation-track"]')!.getBoundingClientRect();
+        const percent = element.querySelector('[data-testid="asset-allocation-percent"]')!.getBoundingClientRect();
+        const amount = element.querySelector('[data-testid="asset-allocation-amount"]')!.getBoundingClientRect();
         const box = element.getBoundingClientRect();
         return {
           percentAfterTrack: percent.left >= track.right,
@@ -258,6 +287,75 @@ for (const theme of ['light', 'dark'] as const) {
       expect(chartBox!.y + chartBox!.height).toBeLessThanOrEqual(legendBox!.y);
       const pageOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(pageOverflow).toBeLessThanOrEqual(1);
+
+      if (isMobile) {
+        await mockAllocationData(page, [
+          { ...POSITIONS[0], market_value: 100_000_000 },
+          { ...POSITIONS[1], market_value: 99_999_999.99 },
+          { ...POSITIONS[2], cash_amount: 12_345_678.90 },
+          { ...POSITIONS[3], cash_amount: 10_000 },
+          { ...POSITIONS[4], market_value: 9_999.99 },
+        ]);
+        await page.reload();
+        const amounts = card.getByTestId('asset-allocation-amount');
+        const full = ['¥100,000,000.00', '¥99,999,999.99', '¥12,345,678.90', '¥10,000.00', '¥9,999.99'];
+        const compact = ['¥1.00 亿', '¥10000.00 万', '¥1234.57 万', '¥1.00 万', '¥9,999.99'];
+        for (const width of [360, 390, 399, 400, 414, 320]) {
+          await test.step(`${width}px 金额实际可见且共享轨道对齐`, async () => {
+            await page.setViewportSize({ width, height: 800 });
+            await expect(amounts).toHaveText(width < 400 ? compact : full, { useInnerText: true });
+            for (let index = 0; index < full.length; index++) {
+              const amount = amounts.nth(index);
+              const metrics = await expectSingleLine(amount, `${width}px 金额`, { nowrap: true });
+              expect(metrics.scrollWidth - metrics.clientWidth, '金额文字应完整落在可见区域内').toBeLessThanOrEqual(1);
+              await expectSingleLine(card.getByTestId('asset-allocation-percent').nth(index), `${width}px 占比`, { nowrap: true });
+              await expect(card.getByRole('meter').nth(index)).toHaveAttribute('aria-valuetext', new RegExp(full[index].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+            }
+            const geometry = await card.getByTestId('asset-allocation-row').evaluateAll((elements) => elements.map((element) => {
+              const track = element.querySelector('[data-testid="asset-allocation-track"]')!.getBoundingClientRect();
+              const amount = element.querySelector<HTMLElement>('[data-testid="asset-allocation-amount"]')!;
+              const visibleText = Array.from(amount.children).find((child) => getComputedStyle(child).display !== 'none')!;
+              const range = document.createRange();
+              range.selectNodeContents(visibleText);
+              const text = range.getBoundingClientRect();
+              const box = amount.getBoundingClientRect();
+              const percent = element.querySelector('[data-testid="asset-allocation-percent"]')!.getBoundingClientRect();
+              const button = element.querySelector('button')!.getBoundingClientRect();
+              const row = element.getBoundingClientRect();
+              return {
+                trackLeft: track.left, trackWidth: track.width,
+                gap: button.left - track.right,
+                textInside: text.left >= box.left - 1 && text.right <= box.right + 1,
+                amountAbovePercent: box.bottom <= percent.top,
+                buttonInside: button.left >= row.left && button.right <= row.right + 1,
+                buttonWidth: button.width, buttonHeight: button.height,
+              };
+            }));
+            expect(Math.max(...geometry.map((item) => item.trackLeft)) - Math.min(...geometry.map((item) => item.trackLeft))).toBeLessThanOrEqual(1);
+            expect(Math.max(...geometry.map((item) => item.trackWidth)) - Math.min(...geometry.map((item) => item.trackWidth))).toBeLessThanOrEqual(1);
+            for (const item of geometry) {
+              expect(item.gap).toBeGreaterThanOrEqual(7.5);
+              expect(item.textInside).toBe(true);
+              expect(item.amountAbovePercent).toBe(true);
+              expect(item.buttonInside).toBe(true);
+              expect(item.buttonWidth).toBeGreaterThanOrEqual(44);
+              expect(item.buttonHeight).toBeGreaterThanOrEqual(44);
+            }
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+          });
+        }
+        const trigger = card.getByRole('button', { name: /债券.*查看完整金额/ });
+        await expect(trigger).toHaveAccessibleName(/债券.*¥10000\.00 万.*查看完整金额/);
+        const detail = page.getByRole('dialog', { name: '债券金额与占比' });
+        await openPopover(page, trigger, detail);
+        await expect(detail).toContainText('¥99,999,999.99');
+        const detailBox = await detail.boundingBox();
+        expect(detailBox!.x).toBeGreaterThanOrEqual(0);
+        expect(detailBox!.x + detailBox!.width).toBeLessThanOrEqual(320);
+        await page.keyboard.press('Escape');
+        await settlePopovers(page);
+        await expect(trigger).toBeFocused();
+      }
     });
   });
 }
