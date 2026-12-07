@@ -24,6 +24,18 @@
 # - 能直接改真身文本的反例优先改真身（`vitest_config.replace(...)` / `ratchet_lines` 的
 #   文案替换），因为合成 blob 只证明「判据写得对」，真身变异还证明「真身此刻真被它管着」；
 #   这类用例都带 `assert mutated != original` 的自校验——真身文案一漂移，反例自己先报错。
+#
+# 门禁维护者视角（原 frontend/AGENTS.md §3，2026-12 下沉；改 ci.yml 门禁或本文件判据时先读）：
+# - 三段守卫各有独立哑火形态：分母棘轮 `LCOV_SF_MIN`（收窄 include 会让覆盖率数字变好，
+#   只有分母文件数看得见）、`Warn on attribution gap`（用 `src_stats` 与 lcov 记录集比对并
+#   点名文件）、`Append summary`（报告缺失时输出「未生成」）；带 `if: always()` 的诊断步骤
+#   必须 `continue-on-error: true`，唯一的分母守卫不得被卸成打印。
+# - 增量分母 = 本 PR 改动行 ∩ 有覆盖率数据的行；`lib/api`、hooks/components 与测试文件不计，
+#   main 侧由全局 thresholds 兜底。lcov 由 vitest 的 `lcovonly` reporter 产出，其
+#   `projectRoot: ".."` 相对 **cwd** 解析，故须在 `frontend/` 下跑 `npm run test`，否则门禁
+#   静默空转（CI 侧由分母棘轮与归因断言兜底）。
+# - 全局阈值（非 perFile）的数值、来源与「实测取低 1pp」上调公式只持有在
+#   frontend/vitest.config.ts 注释；本文件断言机制，不另行复述数字。
 # ============================================================================
 
 import glob

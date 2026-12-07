@@ -7,7 +7,7 @@
 > §2 质量门禁 · §3 单元测试（Vitest）
 > §4 E2E（Playwright）· §5 目检（视觉验证）
 
-> **视觉规范按任务取节**（[visual-spec](../docs/design/visual-spec.md) §19 是新页面与大改的自检清单）：表格列 §8，筛选栏 §9，日期区间 §10，分页 §11，字号 §5，间距、圆角、投影 §7，图表色板 §2、图表表达 §15，空、失败、加载态 §14，导航与设置 §20，首页 §21，暗色 §17、§18。新页面与大改从该清单入、按条目跳转，只命中所需节，不整份加载。
+> **视觉规范按任务取节**：任务→章节的映射由 [visual-spec](../docs/design/visual-spec.md) 开头的「读取路由」与 §19 自检清单持有（表格、筛选栏、日期区间、分页、字号、间距圆角投影、图表、空/失败/加载态、导航与设置、首页、暗色），本文件不复述；新页面与大改从该清单入、按条目跳转，只命中所需节，不整份加载。
 
 ## 1. 架构
 
@@ -57,10 +57,10 @@ npm run test:watch   # watch 模式（不收集覆盖率）
 ```
 
 - 范围：**lib 层纯逻辑**（utils format 系 / tradePairs 结对 / allocation 聚合 / dimensions 维度 / validation 表单校验），node 环境，不引 jsdom/RTL——组件交互与运行时行为归 Playwright E2E（职责不重叠）。测试与源码 colocated（`src/lib/*.test.ts`），显式 `import { describe, it, expect } from "vitest"`（未开 globals），alias `@` 在 `vitest.config.ts` 手动维护；`src/lib/api/` 是纯类型化 axios 薄封装，不在单测范围；新增 lib 纯函数应同步补测试。
-- **覆盖率阈值（#464）**：分母圈定 `src/lib/**`（排除 `src/lib/api/**` 与测试自身），全局阈值（非 perFile）受 `vitest.config.ts` 的 `thresholds` 约束（数值与来源写在该文件注释，此处不复述），**只升不降**：全量实测超阈值 ≥1pp 时当次 PR 顺手上调，上调目标按「实测取低 1pp」下取整（后端 `fail_under` 自 #621 同口径，触发判据见 `backend/AGENTS.md`「跑测试」节）。缺口已由补测三轮收回（#484/#501/#503/#507），**当前残余为空**（#504）。**分母文件数高水位当前 17**；改 `coverage.include` 须同批改 `ci.yml` 的 `LCOV_SF_MIN` 与 `scripts/tests/test_ci_frontend_coverage.py` 的 `SF_MIN_HIGH_WATER`（#509）。
-- **分母边界（#505 结论：维持现状、成文接受）**：`src/hooks/**` 与 `src/stores/**` **不在覆盖率分母内**，一行测试都没有也不会让门禁变红——这是记录在案、不当作 TODO 的缺口，靠「E2E 兜底 + 人工评审」而非单测兜底；两条扩张方案已按实测否决，**数据与推理只写在 `vitest.config.ts`「分母边界」注释**（一份正文一个持有者）。**重新评估的触发条件**：① 出现任一「根因在 hooks 内的纯计算逻辑、且 E2E 定位不到具体分支」的线上缺陷；② 决定引入 jsdom/RTL（届时同批修订上方取舍与阈值口径）。`coverage.include` 是全局阈值与增量门禁共用的分母开关，改它必须同批改 `ci.yml` 与 `scripts/tests/test_ci_frontend_coverage.py` 的基准（#509）。
-- **增量覆盖率门禁（#485）**：CI `frontend-check` 对 `coverage/lcov.info` 跑 `diff-cover --compare-branch=<base.sha> --fail-under=<阈值>`（阈值以 `ci.yml` 门禁步骤为单一来源），只约束**本 PR 在 `src/lib/**` 的改动行**；**分母 = 改动行 ∩ 有覆盖率数据的行**，`lib/api`、hooks/components 与测试文件不计，main 侧由全局 `thresholds` 兜底。数据源是 `vitest.config.ts` 的 `lcovonly` reporter，其 `projectRoot: ".."` 相对 **cwd** 解析，须在 `frontend/` 下跑 `npm run test`（否则门禁静默空转；CI 有分母棘轮与归因断言兜底）。**本地复现**：`cd frontend && npm run test`，再从仓库根跑 `diff-cover frontend/coverage/lcov.info --compare-branch=origin/main --fail-under=<与 ci.yml 一致>`（无 diff-cover 时用 `uvx --from diff-cover diff-cover ...`）。
-- CI 另产 `frontend/junit.xml`（PR 注解）、`frontend/coverage/` 与**仓库根** `diff-cover.md` + `diff-cover.json`（artifact + Step Summary；json 是归因断言的数据源）。**守卫自身的失效面（#509）**：三段守卫各有独立哑火形态——分母棘轮 `LCOV_SF_MIN`（收窄 include 会让覆盖率变好，只有分母数看得见）、`Warn on attribution gap`（用 `src_stats` 与 lcov 记录集比对并点名文件）、`Append summary`（报告缺失时输出「未生成」）；带 `if: always()` 的诊断步骤必须 `continue-on-error: true`，唯一的分母守卫不得被卸成打印。结构断言与反例集在 `scripts/tests/test_ci_frontend_coverage.py`，改判据须连带改那里。
+- **覆盖率阈值（#464）**：分母圈定 `src/lib/**`（排除 `src/lib/api/**` 与测试自身），全局阈值（非 perFile，数值与来源见 `vitest.config.ts` 注释），**只升不降**：全量实测超阈值 ≥1pp 时当次 PR 顺手上调，上调目标按「实测取低 1pp」下取整（后端 `fail_under` 自 #621 同口径，触发判据见 `backend/AGENTS.md`「跑测试」节）。缺口已由补测三轮收回（#484/#501/#503/#507），**当前残余为空**（#504）。**分母文件数高水位当前 17**；`coverage.include` 是全局阈值与增量门禁共用的分母开关，改它须同批改 `ci.yml` 的 `LCOV_SF_MIN` 与 `scripts/tests/test_ci_frontend_coverage.py` 的 `SF_MIN_HIGH_WATER`（#509）。
+- **分母边界（#505 结论：维持现状、成文接受）**：`src/hooks/**` 与 `src/stores/**` **不在覆盖率分母内**，一行测试都没有也不会让门禁变红——这是记录在案、不当作 TODO 的缺口，靠「E2E 兜底 + 人工评审」而非单测兜底；两条扩张方案已按实测否决，**数据与推理只写在 `vitest.config.ts`「分母边界」注释**（一份正文一个持有者）。**重新评估的触发条件**：① 出现任一「根因在 hooks 内的纯计算逻辑、且 E2E 定位不到具体分支」的线上缺陷；② 决定引入 jsdom/RTL（届时同批修订上方取舍与阈值口径）。
+- **增量覆盖率门禁（#485）**：CI `frontend-check` 对 `coverage/lcov.info` 跑 `diff-cover --compare-branch=<base.sha> --fail-under=<阈值>`（阈值以 `ci.yml` 门禁步骤为单一来源），只约束**本 PR 在 `src/lib/**` 的改动行**；分母定义、`lcovonly` 数据源与 cwd 解析口径见 `vitest.config.ts` 注释与 `scripts/tests/test_ci_frontend_coverage.py` 模块注释（须在 `frontend/` 下跑，否则门禁静默空转）。**本地复现**：`cd frontend && npm run test`，再从仓库根跑 `diff-cover frontend/coverage/lcov.info --compare-branch=origin/main --fail-under=<与 ci.yml 一致>`（无 diff-cover 时用 `uvx --from diff-cover diff-cover ...`）。
+- CI 另产 `frontend/junit.xml`（PR 注解）、`frontend/coverage/` 与**仓库根** `diff-cover.md` + `diff-cover.json`（artifact + Step Summary；json 是归因断言的数据源）。**门禁自身的失效面（#509）**——三段守卫各自的哑火形态、`if: always()` 诊断步骤的 `continue-on-error` 约束、增量分母定义与归因判据——统一维护在 `scripts/tests/test_ci_frontend_coverage.py` 模块注释；结构断言与反例集同文件，改判据须连带改那里。
 - **vitest 系必须同版一起升**（#486）：`vitest` 与 `@vitest/coverage-v8` 在 `package.json` 里**都精确钉**同一版本（不带 `^`）——peer 互为精确锚，一精一 caret 时任何抬高 vitest 解析的操作（`npm update`、`npm i vitest@latest`、删 lock 重装）会撞 `ERESOLVE` 或 nest 出第二份 vitest，使覆盖率数据与 CLI 版本分叉。升版 = 两包同时改 + 先跑 `npm run test`（#402 同源：工具链升级先跑其单测）；`vite` 是对等依赖而本仓库不声明，升完用 `npm ls vite vitest @vitest/coverage-v8 --depth=0` 复看。
 
 ## 4. E2E（Playwright）
