@@ -23,6 +23,7 @@ MANAGED_DOCS = (
     "docs/runbooks/493-model-cutover.md",
     "docs/reference/versioning.md",
     "docs/design/visual-spec.md",
+    "docs/reference/frontend-component-contracts.md",
     "docs/runbooks/deploy-rollback.md",
 )
 SOURCE_REFERENCES = (
@@ -51,7 +52,8 @@ REQUIRED_REFERENCES = {
     "backend/AGENTS.md": {BUSINESS_DOC, "docs/reference/documentation.md",
                            "docs/reference/logging.md#logging-audit"},
     "frontend/AGENTS.md": {BUSINESS_DOC, "docs/reference/documentation.md",
-                            "docs/design/visual-spec.md"},
+                            "docs/design/visual-spec.md",
+                            "docs/reference/frontend-component-contracts.md"},
     "ir-cli/AGENTS.md": {BUSINESS_DOC, "docs/reference/documentation.md",
                           "ir-cli/CLI_MANUAL.md"},
 }
