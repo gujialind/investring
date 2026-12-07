@@ -35,7 +35,7 @@
 | 生成契约 | 生成器负责的接口事实 | 手工修补的生成内容 |
 | CLAUDE / 工具规则 | 指向以上事实源的薄引用 | 按工具复制的独立规范 |
 
-- 业务规则正文由 [business-constraints.md](business-constraints.md) 持有；日志、版本、审查分别由 [logging.md](logging.md)、[versioning.md](versioning.md)、[code-review.md](code-review.md) 持有。
+- 业务规则正文由 [business-constraints.md](business-constraints.md) 持有；日志、版本、审查分别由 [logging.md](logging.md)、[versioning.md](versioning.md)、[code-review.md](code-review.md) 持有；前端共享组件的实现契约（失败态、确认弹窗、Dialog 限高、快照停更提示）由 [frontend-component-contracts.md](frontend-component-contracts.md) 持有，AGENTS.md 只留入口。
 - 评审与度量的复盘报告、明细数据和待裁决项留 issue/PR 评论，**不在 `docs/` 下建批次存档目录**；其中仍有效的条款按[同步与替换](#doc-sync)回写对应专题，复盘本身不设仓库内的现行载体（口径同[审查规范](code-review.md#review-guard-cost)）。
 - 源码说明当前实现，规范表达已批准的业务意图。二者冲突时列明差异和证据，暂停相关语义修改并询问用户；不得默默改规范迎合缺陷，也不得仅凭文档擅改实现。
 
