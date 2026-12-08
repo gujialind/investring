@@ -37,7 +37,7 @@ def sanitize(value):
     if isinstance(value, list):
         return [sanitize(item) for item in value]
     if isinstance(value, dict):
-        return {key: sanitize(item) for key, item in value.items()}
+        return {sanitize(key): sanitize(item) for key, item in value.items()}
     return value
 
 
@@ -51,7 +51,7 @@ def result_text(record: dict) -> str:
         return output["text"]
     if isinstance(output, str):
         return output
-    if isinstance(output, dict):
+    if isinstance(output, (dict, list)):
         return json.dumps(output, ensure_ascii=False)
     provider = record.get("providerData")
     tool_result = provider.get("toolResult") if isinstance(provider, dict) else None
@@ -335,7 +335,8 @@ def summarize(path: Path, sample: str) -> dict:
 
 
 def sample_id(path: Path) -> str:
-    return "S-" + hashlib.sha256(path.stem.encode()).hexdigest()[:8]
+    # 文件名可能含非 UTF-8 字节（surrogateescape），必须显式指定错误处理才能保证不抛错。
+    return "S-" + hashlib.sha256(path.stem.encode("utf-8", "surrogateescape")).hexdigest()[:8]
 
 
 def main(argv: list[str] | None = None) -> int:

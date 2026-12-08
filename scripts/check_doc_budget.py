@@ -1,6 +1,6 @@
 """Report resident-context document sizes against declared budgets (#1061 Phase 0).
 
-只报告不判红：超限只标记 `over`，退出码恒为 0。体量是复核信号而非门禁
+只报告不判红：超限只标记 `over`，超限不改变退出码（报告路径恒为 0；setup 错误退出 2）。体量是复核信号而非门禁
 （docs/reference/documentation.md §重构与同步），未声明 limit 的文档只给 actual。
 章节口径与 `scripts/check_context_docs.py` 对齐（先去掉代码围栏、允许标题前 0–3 个空白）。
 每行带 `caliber` 字段：`file` 行按原始文本（含代码围栏），章节行按 `without_fences` 口径，两者不可直接互比。

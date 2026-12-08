@@ -91,8 +91,11 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
     if repo:
         command += ["--repo", repo]
     try:
+        timeout = GH_TIMEOUT
+        if _deadline is not None:  # 单次超时不超过剩余总预算
+            timeout = max(1.0, min(GH_TIMEOUT, _deadline - time.monotonic()))
         proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=GH_TIMEOUT)
+                              errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise StatusError(f"gh {args[0]} timed out after {GH_TIMEOUT}s") from exc
     except OSError as exc:
@@ -520,9 +523,9 @@ def format_checks(checks: dict | None) -> str:
 
 
 def render(report: dict) -> str:
-    lines = [f"{report['kind']} #{report['number']} [{report['state']}] {report['repo']}",
+    lines = [f"{report['kind']} #{report['number']} [{scrub(report['state'])}] {scrub(report['repo'])}",
              f"title: {scrub(report['title'])}",
-             f"url: {report['url']}"]
+             f"url: {scrub(report['url'])}"]
     if report["kind"] == "issue":
         lines.append(f"closedAt: {report['closedAt'] or '-'}")
         lines.append(f"mergedAt: {report.get('mergedAt') or '-'}")
@@ -531,10 +534,10 @@ def render(report: dict) -> str:
         lines.append(f"mergedAt: {report['mergedAt'] or '-'}")
         refs = report.get("closingIssues") or []
         rendered = ", ".join(
-            f"#{ref['number']}" + (f" ({ref['repository']})" if ref.get("repository") else "")
+            f"#{ref['number']}" + (f" ({scrub(ref['repository'])})" if ref.get("repository") else "")
             for ref in refs) or "-"
         lines.append(f"closingIssues: {rendered}")
-    lines.append(f"mergeCommit: {report['mergeCommit'] or '-'}")
+    lines.append(f"mergeCommit: {scrub(report['mergeCommit']) if report['mergeCommit'] else '-'}")
     if report.get("checksUnknown"):
         reason = ("not queried for the verified closing pull request" if report.get("mergeCommit")
                   else "no verified closing pull request")
@@ -552,9 +555,10 @@ def render(report: dict) -> str:
                 flags.append("detail-query-failed")
             if entry["detailSkipped"]:
                 flags.append("detail-skipped")
-            lines.append(f"  #{entry['number']} [{entry['state']}] {scrub(entry['title'])}  ({', '.join(flags)})")
-            lines.append(f"    repo={entry['repository']} branch={scrub(entry['headRefName'])} "
-                         f"mergedAt={entry['mergedAt'] or '-'} mergeCommit={entry['mergeCommit'] or '-'}")
+            lines.append(f"  #{entry['number']} [{scrub(entry['state'])}] {scrub(entry['title'])}  ({', '.join(flags)})")
+            lines.append(f"    repo={scrub(entry['repository'])} branch={scrub(entry['headRefName'])} "
+                         f"mergedAt={entry['mergedAt'] or '-'} "
+                         f"mergeCommit={scrub(entry['mergeCommit']) if entry['mergeCommit'] else '-'}")
             lines.append(f"    {format_checks(entry['checks']) if not entry.get('checksNotQueried') else 'checks: not queried'}")
     if report.get("timelineQueryFailed"):
         lines.append("warning: timeline query failed; linked PRs come from title search only")
@@ -574,8 +578,9 @@ def render(report: dict) -> str:
         lines.append(f"warning: closing-reference verification capped at {VERIFY_LIMIT} candidates; result may be incomplete")
     comment = report["lastComment"]
     if comment:
-        lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")
-        lines.append(f"  {comment['url']}")
+        lines.append(f"last comment: {scrub(comment['createdAt'])} by {scrub(comment['author'])} "
+                     f"({comment['bodyLength']} chars)")
+        lines.append(f"  {scrub(comment['url'])}")
         lines.append(f"  {comment['bodyPreview']}")
     else:
         lines.append("last comment: none")
