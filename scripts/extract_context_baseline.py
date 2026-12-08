@@ -198,6 +198,7 @@ def summarize(path: Path, sample: str) -> dict:
     failed = 0
     skipped_lines = 0
     malformed_arguments = 0
+    unmatched_results = 0
     assistant_messages = 0
     last_status = None
     last_output = ""
@@ -258,9 +259,12 @@ def summarize(path: Path, sample: str) -> dict:
                 if arguments_malformed(record):
                     malformed_arguments += 1
                 result_call_id = record.get("callId")
-                call = (pending.pop(result_call_id, None)
-                        if isinstance(result_call_id, (str, int))
-                        and not isinstance(result_call_id, bool) else None) or {
+                matched = (pending.pop(result_call_id, None)
+                           if isinstance(result_call_id, (str, int))
+                           and not isinstance(result_call_id, bool) else None)
+                if matched is None and not record.get("name") and not record.get("arguments"):
+                    unmatched_results += 1  # 既无匹配调用、自身也无可用 name/arguments：文档口径必然失真
+                call = matched or {
                     "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]
                 status = record.get("status")
@@ -290,6 +294,7 @@ def summarize(path: Path, sample: str) -> dict:
         "failedToolResults": failed,
         "skippedLines": skipped_lines,
         "malformedArguments": malformed_arguments,
+        "unmatchedResults": unmatched_results,
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
@@ -332,10 +337,10 @@ def main(argv: list[str] | None = None) -> int:
     reports = []
     skipped_sessions: list[str] = []
     for path in sorted(directory.glob("*.jsonl")):
+        sample = sample_id(path)  # 只哈希文件名，不会失败；必须在 try 之前绑定
         try:
             if path.stat().st_size == 0:
                 continue
-            sample = sample_id(path)
             if args.sample and sample != args.sample:
                 continue
             report = summarize(path, sample)

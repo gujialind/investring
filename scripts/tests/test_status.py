@@ -625,6 +625,21 @@ def test_main_json_output_is_machine_readable(monkeypatch, capsys):
     assert payload["timelineQueryFailed"] is False
 
 
+def test_main_json_output_scrubs_control_characters(monkeypatch, capsys):
+    issue = _issue()
+    issue["title"] = "标题\x9b31m伪造"
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=issue))
+    assert status.main(["1061", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert "\x9b" not in out
+    assert json.loads(out)["title"] == "标题31m伪造"
+
+
+def test_parse_target_rejects_absurdly_long_number():
+    with pytest.raises(status.StatusError):
+        status.parse_target("9" * 5000)
+
+
 def test_main_returns_error_code_when_gh_fails(monkeypatch, capsys):
     def boom(args, repo=None):
         raise status.StatusError("gh CLI not found in PATH")

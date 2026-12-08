@@ -96,6 +96,13 @@ def detect_repo() -> str:
     return name
 
 
+def _to_number(digits: str) -> int:
+    try:
+        return int(digits)
+    except ValueError as exc:  # 超长数字串会让 int() 抛错，必须落在 exit 2 的契约里
+        raise StatusError(f"target number is too large: {digits[:20]}…") from exc
+
+
 def parse_target(raw: str) -> tuple[str, int, str | None]:
     """返回 (kind, number, repo)；kind 为 issue / pr / auto，repo 仅在给出 URL 时非空。"""
     text = raw.strip()
@@ -103,11 +110,11 @@ def parse_target(raw: str) -> tuple[str, int, str | None]:
     if url:
         if url["host"].lower() != "github.com":
             raise StatusError(f"unsupported host {url['host']!r}; pass --repo owner/name instead")
-        return ("pr" if url["kind"] == "pull" else "issue"), int(url["number"]), f"{url['owner']}/{url['repo']}"
+        return ("pr" if url["kind"] == "pull" else "issue"), _to_number(url["number"]), f"{url['owner']}/{url['repo']}"
     hit = TARGET.match(text)
     if not hit:
         raise StatusError(f"cannot parse target: {raw!r} (use 1061, issue 1061, pr 1062 or a URL)")
-    return (hit["kind"] or "auto").lower(), int(hit["number"]), None
+    return (hit["kind"] or "auto").lower(), _to_number(hit["number"]), None
 
 
 def rollup(checks: list[dict] | None) -> dict | None:
@@ -458,6 +465,17 @@ def scrub(text) -> str:
     return CONTROL.sub("", str(text if text is not None else "")).replace("\n", " ")
 
 
+def scrub_payload(value):
+    """递归清洗：--json 与文本输出必须遵守同一套控制字符策略（json.dumps 只转义 <0x20）。"""
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [scrub_payload(item) for item in value]
+    if isinstance(value, dict):
+        return {key: scrub_payload(item) for key, item in value.items()}
+    return value
+
+
 def format_checks(checks: dict | None) -> str:
     if not checks:
         return "checks: none"
@@ -485,7 +503,9 @@ def render(report: dict) -> str:
         lines.append(f"closingIssues: {rendered}")
     lines.append(f"mergeCommit: {report['mergeCommit'] or '-'}")
     if report.get("checksUnknown"):
-        lines.append("checks: unknown (no verified closing pull request)")
+        reason = ("not queried for the verified closing pull request" if report.get("mergeCommit")
+                  else "no verified closing pull request")
+        lines.append(f"checks: unknown ({reason})")
     else:
         lines.append(format_checks(report["checks"]))
     pulls = report["linkedPullRequests"]
@@ -548,7 +568,11 @@ def main(argv: list[str] | None = None) -> int:
     except (KeyError, TypeError, AttributeError) as exc:  # gh 返回了形状不对的 payload
         print(scrub(f"status query failed: unexpected gh payload shape: {exc!r}")[:200], file=sys.stderr)
         return EXIT_ERROR
-    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report))
+    try:
+        print(json.dumps(scrub_payload(report), ensure_ascii=False, indent=2) if args.json
+              else render(report))
+    except BrokenPipeError:  # 管道被 head 之类提前关闭：不算查询失败
+        return 0
     return 0
 
 

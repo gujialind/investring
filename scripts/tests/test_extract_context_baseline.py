@@ -215,6 +215,16 @@ def test_summarize_treats_relative_cwd_as_unknown(tmp_path):
     assert report["docReturnChars"] == 0
 
 
+def test_summarize_counts_unmatched_results(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call_result", "callId": "missing", "status": "completed", "cwd": CWD,
+         "output": {"type": "text", "text": "d" * 100}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["unmatchedResults"] == 1
+
+
 def test_export_target_redacts_out_of_repo_paths():
     cwd = Path(CWD)
     assert baseline.export_target(f"{CWD}/AGENTS.md", cwd) == "AGENTS.md"
