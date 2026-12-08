@@ -142,6 +142,20 @@ def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
     return _inside(candidate, cwd)
 
 
+def _pattern_docs_scoped(pattern: str, base: str, cwd: Path | None) -> bool:
+    """模式的前导非通配段解析后落在 docs 目录才算文档作用域（避免 docs/../src 这类字面误判）。"""
+    head: list[str] = []
+    for segment in pattern.split("/"):
+        if any(char in segment for char in "*?["):
+            break
+        head.append(segment)
+    if not head:
+        return False
+    joined = "/".join(head)
+    candidate = f"{base.rstrip('/')}/{joined}" if base else joined
+    return _docs_scoped(relative_doc(candidate, cwd))
+
+
 def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     """文档口径判定；cwd 未知时一律不计入（否则仓库外 .md 会被误算成文档）。"""
     if cwd is None:
@@ -164,7 +178,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
                    if target else _pattern_in_repo(pattern))
         rel = relative_doc(target, cwd) if target else ""
         return in_repo and (rel.endswith(".md") or MARKDOWN.search(pattern) is not None
-                            or _docs_scoped(rel) or _docs_scoped(pattern))
+                            or _docs_scoped(rel) or _pattern_docs_scoped(pattern, target, cwd))
     return False
 
 
@@ -384,8 +398,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     directory = Path(args.sessions).expanduser()
     if not directory.is_dir():
-        print(f"session directory not found: {directory}", file=sys.stderr)
+        print("session directory not found: " + safe_text(str(directory)), file=sys.stderr)
         return 2
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            # 非 UTF-8 输出流下打印中文/孤立代理字符会抛 UnicodeEncodeError，必须先固定编码。
+            stream.reconfigure(encoding="utf-8", errors="replace")
     reports = []
     skipped_sessions: list[str] = []
     for path in sorted(directory.glob("*.jsonl")):
@@ -400,7 +418,9 @@ def main(argv: list[str] | None = None) -> int:
                 report["sessionFile"] = path.name
             report = sanitize(report)  # 深度嵌套的原始字段可能在这里触发 RecursionError
         except (OSError, RecursionError) as exc:
-            print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
+            # 文件名/异常文本可能含孤立代理字符，stderr 未固定编码时会抛 UnicodeEncodeError
+            print(safe_text(f"warning: skipped unreadable session file {path.name}: {exc}"),
+                  file=sys.stderr)
             skipped_sessions.append(sample)  # 只导出匿名编号，真实文件名仅留在本机 stderr
             continue
         if args.model and args.model not in report["models"]:
@@ -425,7 +445,10 @@ def main(argv: list[str] | None = None) -> int:
               f"peak={report['modelReportedInput']['peakInputTokens']}  "
               f"cumulative={report['modelReportedInput']['cumulativeInputTokens']}  "
               f"denied={report['deniedToolResults']}  failed={report['failedToolResults']}  "
-              f"skippedLines={report['skippedLines']}  completed={report['completed']}")
+              f"skippedLines={report['skippedLines']}  "
+              f"malformedArgs={report['malformedArguments']}  "
+              f"unmatchedResults={report['unmatchedResults']}  "
+              f"unmatchedCalls={report['unmatchedCalls']}  completed={report['completed']}")
         print(f"  prompt: {report['prompt'][:120]}")
         if args.show_session_ids:
             print(f"  session: {report.get('sessionFile')}")

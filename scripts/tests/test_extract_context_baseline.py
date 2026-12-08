@@ -154,6 +154,13 @@ def test_summarize_classifies_with_call_time_cwd(tmp_path):
     assert report["docReads"]["AGENTS.md"][0]["chars"] == 1000
 
 
+def test_is_doc_call_normalizes_glob_pattern_docs_scope():
+    cwd = Path(CWD)
+    assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"path": ".", "pattern": "docs/../src/**"}, cwd)
+    assert baseline.is_doc_call("Glob", {"path": ".", "pattern": "docs/reference/**"}, cwd)
+
+
 def test_is_doc_call_counts_docs_scoped_glob_pattern():
     cwd = Path(CWD)
     assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)
