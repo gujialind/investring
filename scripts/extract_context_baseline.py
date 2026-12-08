@@ -5,7 +5,8 @@
 
 口径要点：
 - 工具返回字符取 `function_call_result.output.text`（`providerData.toolResult.content` 常是截断预览）。
-- 文档口径：Read 仓库内 `.md`；Grep 以 `path` 判定（`pattern` 是搜索正则，不是文件过滤器）；
+- 文档口径：Read 仓库内 `.md`；Grep 以 `path` 判定（`pattern` 是搜索正则，不是文件过滤器；
+  给了 `glob` 时以 `glob` 为准，只有筛到 `.md` 或 `docs` 目录才算文档返回）；
   Glob 以 `glob`/`pattern` 判定；作用域为 `docs` 目录也算。未给 `path` 的 Grep 不计入；
   未给 `path` 且模式为绝对路径或含 `..` 的 Glob 不计入（必然越出仓库）。
 - 相对路径一律相对会话 `cwd` 解析，保证在任何工作目录运行得到同一结果；`cwd` 全程未知时
@@ -149,8 +150,14 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     if name == "Read":
         return target.endswith(".md") and _inside(target, cwd)
     if name == "Grep":
-        rel = relative_doc(target, cwd) if target else ""
-        return bool(target) and _inside(target, cwd) and (rel.endswith(".md") or _docs_scoped(rel))
+        glob = str(arguments.get("glob") or "")
+        if not target or not _inside(target, cwd):
+            return False
+        rel = relative_doc(target, cwd)
+        if glob:
+            # glob 是文件过滤器（不同于 pattern）：只有筛到 .md 或 docs 目录才算文档返回。
+            return MARKDOWN.search(glob) is not None or _docs_scoped(glob)
+        return rel.endswith(".md") or _docs_scoped(rel)
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = (_inside(target, cwd) and _pattern_stays_in_repo(pattern, target, cwd)
