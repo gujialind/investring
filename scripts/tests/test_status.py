@@ -648,8 +648,20 @@ def test_rollup_skips_null_check_nodes():
     checks = [None, "not-a-dict", {"__typename": "CheckRun", "name": "ok", "status": "COMPLETED",
                                    "conclusion": "SUCCESS"}]
     summary = status.rollup(checks)
-    assert summary["total"] == 3
+    assert summary["total"] == 1  # total 只统计真正处理过的检查，和各桶之和一致
     assert summary["passed"] == 1
+
+
+def test_rollup_counts_cancelled_and_stale_as_failed():
+    checks = [
+        {"__typename": "CheckRun", "name": "Cancelled", "status": "COMPLETED", "conclusion": "CANCELLED"},
+        {"__typename": "CheckRun", "name": "Stale", "status": "COMPLETED", "conclusion": "STALE"},
+        {"__typename": "CheckRun", "name": "Neutral", "status": "COMPLETED", "conclusion": "NEUTRAL"},
+    ]
+    summary = status.rollup(checks)
+    assert summary["failed"] == 2
+    assert summary["skipped"] == 1
+    assert sorted(summary["failedNames"]) == ["Cancelled", "Stale"]
 
 
 def test_main_rejects_malformed_repo(capsys):

@@ -58,8 +58,9 @@ query($owner:String!,$name:String!,$number:Int!){
 }
 """
 PASSED = {"SUCCESS"}
-FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
-SKIPPED = {"SKIPPED", "CANCELLED", "STALE", "NEUTRAL"}
+# CANCELLED / STALE 是终态非绿结论（gh pr checks 也按失败计），不能塞进 skipped 造成假绿。
+FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR", "CANCELLED", "STALE"}
+SKIPPED = {"SKIPPED", "NEUTRAL"}
 PENDING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
 
 
@@ -148,10 +149,11 @@ def rollup(checks: list[dict] | None) -> dict | None:
     """
     if checks is None:
         return None
-    summary = {"total": len(checks), "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failedNames": []}
+    summary = {"total": 0, "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failedNames": []}
     for check in checks:
         if not isinstance(check, dict):
             continue  # GraphQL 连接里可能出现 null 节点：跳过而不是让整份报告崩掉
+        summary["total"] += 1
         if check.get("__typename") == "StatusContext":
             verdict, done = check.get("state", ""), True
         else:

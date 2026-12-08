@@ -315,6 +315,7 @@ def summarize(path: Path, sample: str) -> dict:
         "skippedLines": skipped_lines,
         "malformedArguments": malformed_arguments,
         "unmatchedResults": unmatched_results,
+        "unmatchedCalls": len(pending),
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
@@ -365,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.sample and sample != args.sample:
                 continue
             report = summarize(path, sample)
-        except OSError as exc:
+        except (OSError, RecursionError) as exc:
             print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
             skipped_sessions.append(sample)  # 只导出匿名编号，真实文件名仅留在本机 stderr
             continue
@@ -380,6 +381,9 @@ def main(argv: list[str] | None = None) -> int:
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
     payload = sanitize({"reports": reports, "skippedSessions": skipped_sessions})
+    if hasattr(sys.stdout, "reconfigure"):
+        # stdout 非 UTF-8（PYTHONIOENCODING=ascii 等）时输出中文会抛 UnicodeEncodeError，必须先固定编码。
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
