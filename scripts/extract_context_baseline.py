@@ -53,7 +53,7 @@ def arguments_malformed(record: dict) -> bool:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             return True
         return not isinstance(parsed, dict)
     return True
@@ -66,7 +66,7 @@ def call_arguments(record: dict) -> dict:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
@@ -176,7 +176,7 @@ def session_cwd(path: Path) -> Path | None:
                 continue
             try:
                 record = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 continue
             if (isinstance(record, dict) and isinstance(record.get("cwd"), str)
                     and record["cwd"] and Path(record["cwd"]).is_absolute()):
@@ -210,7 +210,7 @@ def summarize(path: Path, sample: str) -> dict:
                 continue
             try:
                 record = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 skipped_lines += 1
                 continue
             if not isinstance(record, dict):

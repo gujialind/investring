@@ -681,6 +681,17 @@ def test_load_gh_converts_non_json_output_into_status_error(monkeypatch):
         status.load_gh(["issue", "view", "1"])
 
 
+def test_run_gh_aborts_after_global_budget(monkeypatch):
+    monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/gh")
+    status.start_budget(-1)
+    try:
+        with pytest.raises(status.StatusError) as excinfo:
+            status.run_gh(["issue", "view", "1"])
+    finally:
+        status._deadline = None
+    assert "global time budget" in str(excinfo.value)
+
+
 def test_run_gh_converts_timeout_into_status_error(monkeypatch):
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd="gh", timeout=status.GH_TIMEOUT)

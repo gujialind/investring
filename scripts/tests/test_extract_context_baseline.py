@@ -367,6 +367,14 @@ def test_summarize_marks_incomplete_session(tmp_path):
     assert baseline.summarize(path, "S-test")["completed"] is False
 
 
+def test_summarize_skips_deeply_nested_lines(tmp_path):
+    path = tmp_path / "session.jsonl"
+    path.write_text("[" * 100000 + "\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
+    report = baseline.summarize(path, "S-test")
+    assert report["skippedLines"] == 1
+    assert report["modelCalls"] == 1
+
+
 def test_summarize_skips_malformed_and_non_dict_lines(tmp_path):
     path = tmp_path / "session.jsonl"
     path.write_text("not json\n[1, 2, 3]\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")

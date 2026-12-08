@@ -9,14 +9,17 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 
 EXIT_ERROR = 2
 COMMENT_PREVIEW = 200
 GH_TIMEOUT = 60
+GLOBAL_BUDGET = 300  # 单次查询的总墙钟预算（秒）：避免逐次 60s 超时叠加成几十分钟挂死
 TIMELINE_LIMIT = 100
 SEARCH_LIMIT = 50
 COMMENTS_LIMIT = 100
@@ -64,9 +67,24 @@ class StatusError(RuntimeError):
     """gh 不可用、参数非法或 API 失败。"""
 
 
+_deadline: float | None = None
+
+
+def start_budget(seconds: float = GLOBAL_BUDGET) -> None:
+    """给整次查询设总墙钟预算；超时后剩余的 gh 调用直接放弃（按降级或 exit 2 处理）。"""
+    global _deadline
+    _deadline = time.monotonic() + seconds
+
+
+def budget_exceeded() -> bool:
+    return _deadline is not None and time.monotonic() > _deadline
+
+
 def run_gh(args: list[str], repo: str | None = None) -> str:
     if shutil.which("gh") is None:
         raise StatusError("gh CLI not found in PATH")
+    if budget_exceeded():
+        raise StatusError(f"global time budget ({GLOBAL_BUDGET}s) exceeded before gh {args[0]}")
     command = ["gh", *args]
     if repo:
         command += ["--repo", repo]
@@ -556,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", help="owner/name；默认取当前目录的 gh 仓库")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
+    start_budget()
     try:
         kind, number, url_repo = parse_target(" ".join(args.target))
         if args.repo and url_repo and args.repo.lower() != url_repo.lower():
@@ -572,6 +591,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(scrub_payload(report), ensure_ascii=False, indent=2) if args.json
               else render(report))
     except BrokenPipeError:  # 管道被 head 之类提前关闭：不算查询失败
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())  # 防止解释器退出时再次 flush 失败（exit 120）
         return 0
     return 0
 
