@@ -77,8 +77,24 @@ def test_is_doc_call_honors_grep_glob_file_filter():
 def test_is_doc_call_applies_extension_override_to_glob():
     cwd = Path(CWD)
     assert not baseline.is_doc_call("Glob", {"path": "docs", "pattern": "**/*.py"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"path": "docs", "pattern": "**/*.{py,txt}"}, cwd)
+    assert not baseline.is_doc_call("Grep", {"path": "docs", "glob": "docs/**/*.py"}, cwd)
     assert baseline.is_doc_call("Glob", {"path": "docs", "pattern": "**/*"}, cwd)
     assert baseline.is_doc_call("Glob", {"pattern": "**/*.{md,markdown}"}, cwd)
+    assert baseline.is_doc_call("Read", {"file_path": f"{CWD}/README.MD"}, cwd)
+
+
+def test_summarize_counts_recovered_results(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call_result", "callId": "missing", "name": "Read", "status": "completed",
+         "cwd": CWD, "arguments": json.dumps({"file_path": "AGENTS.md"}),
+         "output": {"type": "text", "text": "d" * 500}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["recoveredResults"] == 1
+    assert report["unmatchedResults"] == 0
+    assert report["docReturnChars"] == 500
 
 
 def test_is_doc_call_anchors_markdown_suffix():

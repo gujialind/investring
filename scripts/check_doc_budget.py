@@ -100,8 +100,8 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) 
             rows.append({**_row(name, "file", None, limits.get(name)), "missing": True})
             for numbers in SECTIONS.get(name, ()):
                 # 声明的章节基线条目必须显式报 missing，不能凭空消失（否则 Phase 2 对照会少行）。
-                rows.append({**_row(name, "§" + "+§".join(numbers), None, None),
-                             "missing": True, "caliber": "fence-stripped"})
+                rows.append({**_row(name, "§" + "+§".join(numbers), None, None,
+                                    caliber="fence-stripped"), "missing": True})
             continue
         text = path.read_text(encoding="utf-8")
         rows.append(_row(name, "file", non_whitespace(text), limits.get(name)))
@@ -110,8 +110,8 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) 
             parts = [section_text(text, number, checker) for number in numbers]
             if any(not part for part in parts):
                 # 章节找不到时不得报 0：那会让基线看起来像一次合法测量。
-                rows.append({**_row(name, scope, None, None), "missing": True,
-                             "caliber": "fence-stripped"})
+                rows.append({**_row(name, scope, None, None, caliber="fence-stripped"),
+                             "missing": True})
                 continue
             rows.append(_row(name, scope, sum(non_whitespace(part) for part in parts), None,
                              caliber="fence-stripped"))

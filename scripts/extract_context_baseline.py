@@ -26,6 +26,7 @@ PROMPT_LIMIT = 2000
 MARKDOWN = re.compile(r"\.(?:md|markdown)(?![.\w~-])", re.IGNORECASE)
 BRACE_MARKDOWN = re.compile(r"\{[^}]*\b(?:md|markdown)\b[^}]*\}", re.IGNORECASE)
 EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,10})(?![.\w~-])")
+BRACE_EXTENSION = re.compile(r"\.\{([^}]*)\}")
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
@@ -41,6 +42,8 @@ def filters_non_markdown(pattern: str) -> bool:
     """
     tail = pattern.rsplit("/", 1)[-1]
     extensions = {match.group(1).lower() for match in EXTENSION.finditer(tail)}
+    for brace in BRACE_EXTENSION.finditer(tail):
+        extensions.update(part.strip().lower() for part in brace.group(1).split(",") if part.strip())
     return bool(extensions) and not markdown_filter(tail)
 
 
@@ -175,7 +178,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         return False
     target = str(arguments.get("file_path") or arguments.get("path") or "")
     if name == "Read":
-        return target.endswith(MARKDOWN_SUFFIXES) and _inside(target, cwd)
+        return target.lower().endswith(MARKDOWN_SUFFIXES) and _inside(target, cwd)
     if name == "Grep":
         glob = str(arguments.get("glob") or "")
         if not target or not _inside(target, cwd):
@@ -183,8 +186,10 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         rel = relative_doc(target, cwd)
         if glob:
             # glob 是文件过滤器（不同于 pattern）：只有筛到 Markdown 或 docs 目录才算文档返回。
+            if filters_non_markdown(glob):
+                return False  # 明确的非 Markdown 扩展名过滤优先于 docs 作用域（与 Glob 一致）
             return markdown_filter(glob) or _docs_scoped(glob)
-        return rel.endswith(MARKDOWN_SUFFIXES) or _docs_scoped(rel)
+        return rel.lower().endswith(MARKDOWN_SUFFIXES) or _docs_scoped(rel)
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = (_inside(target, cwd) and _pattern_stays_in_repo(pattern, target, cwd)
@@ -197,7 +202,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         # 模式有字面前导段时，docs 作用域以模式解析后的位置为准（避免 path=docs + ../src/** 误计）。
         docs_scope = (_pattern_docs_scoped(pattern, target, cwd) if _pattern_head(pattern)
                       else _docs_scoped(rel))
-        return rel.endswith(MARKDOWN_SUFFIXES) or markdown_filter(pattern) or docs_scope
+        return rel.lower().endswith(MARKDOWN_SUFFIXES) or markdown_filter(pattern) or docs_scope
     return False
 
 
@@ -275,6 +280,7 @@ def summarize(path: Path, sample: str) -> dict:
     skipped_lines = 0
     malformed_arguments = 0
     unmatched_results = 0
+    recovered_results = 0
     assistant_messages = 0
     last_status = None
     last_output = ""
@@ -346,6 +352,9 @@ def summarize(path: Path, sample: str) -> dict:
                                             and not call_arguments(record))):
                     # 无匹配调用且无法恢复文档目标：文档口径必然失真，必须让消费方看见
                     unmatched_results += 1
+                elif matched is None:
+                    # 用结果自身的 name/arguments 近似恢复：cwd 只能用当前值，属近似口径，单独计数
+                    recovered_results += 1
                 call = matched or {
                     "name": record.get("name", ""), "arguments": call_arguments(record), "cwd": cwd}
                 name, arguments = call["name"], call["arguments"]
@@ -382,6 +391,7 @@ def summarize(path: Path, sample: str) -> dict:
         "skippedLines": skipped_lines,
         "malformedArguments": malformed_arguments,
         "unmatchedResults": unmatched_results,
+        "recoveredResults": recovered_results,
         "unmatchedCalls": len(pending),
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
@@ -429,7 +439,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     reports = []
     skipped_sessions: list[str] = []
-    for path in sorted(directory.glob("*.jsonl")):
+    try:
+        session_paths = sorted(directory.glob("*.jsonl"))
+    except OSError as exc:  # 目录存在但不可读：与其他失败路径一样给诊断 + exit 2
+        print("cannot list session directory: " + safe_text(str(exc)), file=sys.stderr)
+        return 2
+    for path in session_paths:
         sample = sample_id(path)  # 只哈希文件名，不会失败；必须在 try 之前绑定
         try:
             if path.stat().st_size == 0:
