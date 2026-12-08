@@ -396,14 +396,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--show-session-ids", action="store_true", help="输出样本编号到会话文件的映射（仅本机核对用）")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            # 非 UTF-8 输出流下打印中文/孤立代理字符会抛 UnicodeEncodeError，必须最先固定编码。
+            stream.reconfigure(encoding="utf-8", errors="replace")
     directory = Path(args.sessions).expanduser()
     if not directory.is_dir():
         print("session directory not found: " + safe_text(str(directory)), file=sys.stderr)
         return 2
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            # 非 UTF-8 输出流下打印中文/孤立代理字符会抛 UnicodeEncodeError，必须先固定编码。
-            stream.reconfigure(encoding="utf-8", errors="replace")
     reports = []
     skipped_sessions: list[str] = []
     for path in sorted(directory.glob("*.jsonl")):
@@ -432,9 +432,6 @@ def main(argv: list[str] | None = None) -> int:
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
     payload = {"reports": reports, "skippedSessions": skipped_sessions}
-    if hasattr(sys.stdout, "reconfigure"):
-        # stdout 非 UTF-8（PYTHONIOENCODING=ascii 等）时输出中文会抛 UnicodeEncodeError，必须先固定编码。
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0

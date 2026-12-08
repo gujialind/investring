@@ -247,6 +247,11 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     entry["checksNotQueried"] = False
     detail = raw if "statusCheckRollup" in raw else None
     if detail is None:
+        if budget_exceeded():
+            # 总预算已耗尽：这是"跳过"而非"API 失败"，也不能算作发起过查询。
+            entry["detailSkipped"] = True
+            entry["checksNotQueried"] = True
+            return entry
         try:
             entry["detailQueried"] = True  # 预算只统计真正发起过的查询
             detail = load_gh(["pr", "view", str(number), "--json", PR_DETAIL_FIELDS], detail_repo)
@@ -441,6 +446,9 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         verification_uncertain = False
         verification_truncated = len(candidates) > VERIFY_LIMIT
         for candidate in candidates[:VERIFY_LIMIT]:  # 复核预算：避免上百次串行 GraphQL 拖死查询
+            if budget_exceeded():
+                verification_uncertain = True  # 总预算耗尽：剩余候选无法核实，直接停止
+                break
             verdict = verify_closing_reference(repo, candidate["number"], number)
             if verdict is True:
                 latest = candidate
