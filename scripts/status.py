@@ -257,6 +257,7 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
                 timeline[key] = subject
     except (StatusError, KeyError, TypeError, AttributeError) as exc:
         timeline.clear()  # 半成品不得冒充时间线结果，否则降级标记与数据自相矛盾
+        flags["truncated"] = False  # 时间线数据已丢弃，截断标记不再成立（pr list 仍可再次置真）
         flags["timelineQueryFailed"] = True
         print(f"warning: timeline query failed ({exc}); falling back to title search only", file=sys.stderr)
     rows = load_gh([

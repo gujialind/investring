@@ -45,6 +45,20 @@ def result_text(record: dict) -> str:
     return ""
 
 
+def arguments_malformed(record: dict) -> bool:
+    """arguments 存在但无法解成 dict：这类记录会让文档口径与读取区间静默失真。"""
+    raw = record.get("arguments")
+    if isinstance(raw, dict) or raw is None:
+        return False
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return True
+        return not isinstance(parsed, dict)
+    return True
+
+
 def call_arguments(record: dict) -> dict:
     raw = record.get("arguments")
     if isinstance(raw, dict):
@@ -121,6 +135,15 @@ def relative_doc(target: str, cwd: Path | None) -> str:
         return str(target)
 
 
+def export_target(target: str, cwd: Path | None) -> str:
+    """导出用路径：仓库外目标一律脱敏，避免把本机目录结构写进可归档的基线。"""
+    if not target:
+        return ""
+    if cwd is not None and _inside(target, cwd):
+        return relative_doc(target, cwd)
+    return "<out-of-repo>"
+
+
 def read_range(arguments: dict) -> dict:
     """offset 缺省按 1 起；limit 缺省表示读到文件末尾。
 
@@ -172,6 +195,7 @@ def summarize(path: Path, sample: str) -> dict:
     denied = 0
     failed = 0
     skipped_lines = 0
+    malformed_arguments = 0
     assistant_messages = 0
     last_status = None
     last_output = ""
@@ -219,6 +243,8 @@ def summarize(path: Path, sample: str) -> dict:
                                       and isinstance(part.get("text"), str))
             if kind == "function_call":
                 tool_calls += 1
+                if arguments_malformed(record):
+                    malformed_arguments += 1
                 call_id = record.get("callId")
                 if (isinstance(call_id, (str, int)) and not isinstance(call_id, bool)
                         and call_id != ""):  # 整数 0 是合法 id，不能按 falsy 丢弃
@@ -226,6 +252,8 @@ def summarize(path: Path, sample: str) -> dict:
             if kind == "function_call_result":
                 text = result_text(record)
                 tool_return_chars += len(text)
+                if arguments_malformed(record):
+                    malformed_arguments += 1
                 result_call_id = record.get("callId")
                 call = (pending.pop(result_call_id, None)
                         if isinstance(result_call_id, (str, int))
@@ -241,7 +269,7 @@ def summarize(path: Path, sample: str) -> dict:
                 if not target and name == "Glob":
                     target = str(arguments.get("glob") or arguments.get("pattern") or "")
                 doc = is_doc_call(name, arguments, cwd)
-                entry = {"tool": name, "doc": doc, "target": relative_doc(target, cwd) if target else "",
+                entry = {"tool": name, "doc": doc, "target": export_target(target, cwd),
                          "chars": len(text), "status": status}
                 entry.update(read_range(arguments) if name == "Read" else {"offset": None, "limit": None, "lines": None})
                 calls.append(entry)
@@ -258,6 +286,7 @@ def summarize(path: Path, sample: str) -> dict:
         "deniedToolResults": denied,
         "failedToolResults": failed,
         "skippedLines": skipped_lines,
+        "malformedArguments": malformed_arguments,
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,

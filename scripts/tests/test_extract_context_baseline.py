@@ -191,6 +191,25 @@ def test_summarize_keeps_integer_zero_call_id(tmp_path):
     assert "AGENTS.md" in report["docReads"]
 
 
+def test_summarize_counts_malformed_arguments(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call", "callId": "c1", "name": "Read", "cwd": CWD, "arguments": "{not json"},
+        _result("c1", "Read", "d" * 100),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["malformedArguments"] == 1
+    assert report["docReturnChars"] == 0  # 口径失真可被消费方识别
+
+
+def test_export_target_redacts_out_of_repo_paths():
+    cwd = Path(CWD)
+    assert baseline.export_target(f"{CWD}/AGENTS.md", cwd) == "AGENTS.md"
+    assert baseline.export_target("/home/ubuntu/.codebuddy/memory.md", cwd) == "<out-of-repo>"
+    assert baseline.export_target("~/notes.md", cwd) == "<out-of-repo>"
+    assert baseline.export_target("", cwd) == ""
+
+
 def test_sample_id_is_stable_and_distinct():
     assert baseline.sample_id(Path("a.jsonl")) == baseline.sample_id(Path("a.jsonl"))
     assert baseline.sample_id(Path("a.jsonl")) != baseline.sample_id(Path("b.jsonl"))
