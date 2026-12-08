@@ -120,6 +120,14 @@ def test_read_range_rejects_non_positive_and_boolean_values():
     assert baseline.read_range({"offset": 70, "limit": 30})["lines"] == [70, 99]
 
 
+def test_is_doc_call_rejects_escaping_glob_pattern_with_in_repo_path():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Glob", {"pattern": "../../**/*.md", "path": "docs"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "/etc/**/*.md", "path": "docs"}, cwd)
+    # 解析后仍落在仓库内的相对模式照常计入
+    assert baseline.is_doc_call("Glob", {"pattern": "../*.md", "path": "docs/reference"}, cwd)
+
+
 def test_is_doc_call_counts_docs_scoped_glob_pattern():
     cwd = Path(CWD)
     assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)

@@ -122,6 +122,22 @@ def _pattern_in_repo(pattern: str) -> bool:
     return ".." not in pattern.split("/")
 
 
+def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
+    """给了 `path` 时，模式的前导非通配段解析后仍须落在仓库内（绝对模式直接拒绝）。"""
+    if pattern.startswith(("/", "~")):
+        return False
+    head: list[str] = []
+    for segment in pattern.split("/"):
+        if any(char in segment for char in "*?["):
+            break
+        head.append(segment)
+    if not head:
+        return True
+    joined = "/".join(head)
+    candidate = f"{base.rstrip('/')}/{joined}" if base else joined
+    return _inside(candidate, cwd)
+
+
 def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     """文档口径判定；cwd 未知时一律不计入（否则仓库外 .md 会被误算成文档）。"""
     if cwd is None:
@@ -134,7 +150,8 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         return bool(target) and _inside(target, cwd) and (rel.endswith(".md") or _docs_scoped(rel))
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
-        in_repo = _inside(target, cwd) if target else _pattern_in_repo(pattern)
+        in_repo = (_inside(target, cwd) and _pattern_stays_in_repo(pattern, target, cwd)
+                   if target else _pattern_in_repo(pattern))
         rel = relative_doc(target, cwd) if target else ""
         return in_repo and (rel.endswith(".md") or MARKDOWN.search(pattern) is not None
                             or _docs_scoped(rel) or _docs_scoped(pattern))

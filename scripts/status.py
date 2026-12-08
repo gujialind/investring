@@ -22,15 +22,16 @@ GH_TIMEOUT = 60
 GLOBAL_BUDGET = 300  # 单次查询的总墙钟预算（秒）：避免逐次 60s 超时叠加成几十分钟挂死
 TIMELINE_LIMIT = 100
 SEARCH_LIMIT = 50
-COMMENTS_LIMIT = 100
+COMMENTS_LIMIT = 100  # 仅用于"可能截断"的保守提示；实际页大小由 gh 内部决定，脚本不显式传 limit
 DETAIL_LIMIT = 20
 VERIFY_LIMIT = 20
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+CONTROL = re.compile(
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 URL_TARGET = re.compile(
     r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)(?:$|[/?#])")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
-PR_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
+PR_FIELDS = "number,state,closedAt,labels,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
 # 关联 PR 的明细查询不需要 comments（只有顶层 pr view 的 last_comment 用），避免每次白拉 100 条正文。
 PR_DETAIL_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences"
 LINKED_PR_QUERY = """
@@ -354,13 +355,17 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
         return None
     if not isinstance(nodes, list):
         return None  # 列表缺失属于无法判定，不得断言"未关闭"
+    unknown = False
     for node in nodes:
-        if not isinstance(node, dict) or node.get("number") != issue_number:
+        if not isinstance(node, dict):
+            unknown = True  # null 节点无法判定，不得据此断言「未关闭」
+            continue
+        if node.get("number") != issue_number:
             continue
         reference_repo = (node.get("repository") or {}).get("nameWithOwner")
         if isinstance(reference_repo, str) and reference_repo.lower() == repo.lower():
             return True
-    return None if truncated else False
+    return None if truncated or unknown else False
 
 
 def _url_is_pull_request(url) -> bool:
@@ -478,9 +483,9 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "number": entry["number"],
         "title": entry["title"],
         "state": entry["state"],
-        "closedAt": None,
+        "closedAt": pull.get("closedAt"),
         "mergedAt": entry["mergedAt"],
-        "labels": [],
+        "labels": [label["name"] for label in pull.get("labels") or []],
         "url": entry["url"],
         "linkedPullRequests": [],
         "closingIssues": [_closing_reference(ref) for ref in pull.get("closingIssuesReferences") or []],

@@ -340,7 +340,8 @@ def test_verify_closing_reference_returns_none_when_references_are_truncated(mon
 def test_verify_closing_reference_returns_none_for_null_nodes(monkeypatch):
     monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
         "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
-            "nodes": None, "pageInfo": {"hasNextPage": False}}}}}})
+            "nodes": [None, {"number": 1, "repository": {"nameWithOwner": "gujialind/investring"}}],
+            "pageInfo": {"hasNextPage": False}}}}}})
     assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
 
 
