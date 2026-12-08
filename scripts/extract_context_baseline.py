@@ -126,11 +126,14 @@ def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
     """给了 `path` 时，模式的前导非通配段解析后仍须落在仓库内（绝对模式直接拒绝）。"""
     if pattern.startswith(("/", "~")):
         return False
+    segments = pattern.split("/")
     head: list[str] = []
-    for segment in pattern.split("/"):
+    for segment in segments:
         if any(char in segment for char in "*?["):
             break
         head.append(segment)
+    if ".." in segments[len(head):]:
+        return False  # 通配之后的 .. 无法静态验证，一律按可能越界处理
     if not head:
         return True
     joined = "/".join(head)
@@ -286,7 +289,9 @@ def summarize(path: Path, sample: str) -> dict:
                 call_id = record.get("callId")
                 if (isinstance(call_id, (str, int)) and not isinstance(call_id, bool)
                         and call_id != ""):  # 整数 0 是合法 id，不能按 falsy 丢弃
-                    pending[call_id] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
+                    pending[call_id] = {"name": record.get("name", ""),
+                                        "arguments": call_arguments(record),
+                                        "cwd": cwd}  # 快照调用时的 cwd，避免会话中途切换导致口径漂移
             if kind == "function_call_result":
                 text = result_text(record)
                 tool_return_chars += len(text)
@@ -302,8 +307,9 @@ def summarize(path: Path, sample: str) -> dict:
                     # 无匹配调用且无法恢复文档目标：文档口径必然失真，必须让消费方看见
                     unmatched_results += 1
                 call = matched or {
-                    "name": record.get("name", ""), "arguments": call_arguments(record)}
+                    "name": record.get("name", ""), "arguments": call_arguments(record), "cwd": cwd}
                 name, arguments = call["name"], call["arguments"]
+                call_cwd = call.get("cwd") or cwd  # 用调用发生时的 cwd 判定与导出
                 status = record.get("status")
                 if is_permission_denial(text):
                     denied += 1  # 拒绝可能以任意 status 返回，不能只在非 completed 时才判定
@@ -312,8 +318,8 @@ def summarize(path: Path, sample: str) -> dict:
                 target = str(arguments.get("file_path") or arguments.get("path") or "")
                 if not target and name == "Glob":
                     target = str(arguments.get("glob") or arguments.get("pattern") or "")
-                doc = is_doc_call(name, arguments, cwd)
-                entry = {"tool": name, "doc": doc, "target": export_target(target, cwd),
+                doc = is_doc_call(name, arguments, call_cwd)
+                entry = {"tool": name, "doc": doc, "target": export_target(target, call_cwd),
                          "chars": len(text), "status": status}
                 entry.update(read_range(arguments) if name == "Read" else {"offset": None, "limit": None, "lines": None})
                 calls.append(entry)

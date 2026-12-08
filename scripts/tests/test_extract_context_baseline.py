@@ -124,8 +124,26 @@ def test_is_doc_call_rejects_escaping_glob_pattern_with_in_repo_path():
     cwd = Path(CWD)
     assert not baseline.is_doc_call("Glob", {"pattern": "../../**/*.md", "path": "docs"}, cwd)
     assert not baseline.is_doc_call("Glob", {"pattern": "/etc/**/*.md", "path": "docs"}, cwd)
+    # 通配之后的 .. 无法静态验证，一律按可能越界处理
+    assert not baseline.is_doc_call("Glob", {"pattern": "*/../../*.md", "path": "docs"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "docs/*/../../*.md", "path": "docs"}, cwd)
     # 解析后仍落在仓库内的相对模式照常计入
     assert baseline.is_doc_call("Glob", {"pattern": "../*.md", "path": "docs/reference"}, cwd)
+
+
+def test_summarize_classifies_with_call_time_cwd(tmp_path):
+    """会话中途切换 cwd 时，调用必须按其发生时的 cwd 判定。"""
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call", "callId": "c1", "name": "Read", "cwd": CWD,
+         "arguments": json.dumps({"file_path": "AGENTS.md"})},
+        {"type": "message", "role": "assistant", "cwd": "/tmp/other-repo", "content": []},
+        {"type": "function_call_result", "callId": "c1", "name": "Read", "status": "completed",
+         "cwd": "/tmp/other-repo", "output": {"type": "text", "text": "d" * 1000}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 1000
+    assert report["docReads"]["AGENTS.md"][0]["chars"] == 1000
 
 
 def test_is_doc_call_counts_docs_scoped_glob_pattern():
