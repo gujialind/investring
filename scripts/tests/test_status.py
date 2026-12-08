@@ -61,7 +61,9 @@ class FakeGh:
             number = int(args[2])
             return self.pulls.get(number) or _pull(number=number, state="OPEN")
         if args[0] == "pr" and args[1] == "list":
-            return list(self.pulls.values())
+            # `gh pr list` 的行不含 statusCheckRollup / closingIssuesReferences / comments。
+            fields = ("number", "title", "state", "mergedAt", "mergeCommit", "headRefName", "url")
+            return [{field: pull.get(field) for field in fields} for pull in self.pulls.values()]
         raise AssertionError(f"unexpected gh call: {args}")
 
 
@@ -231,6 +233,32 @@ def test_closing_reference_from_other_repo_is_not_authoritative(monkeypatch):
     assert report["closingReferenceUnverified"] is False
 
 
+def test_cross_repo_pull_request_is_never_marked_as_closing_this_issue(monkeypatch):
+    """他仓 PR 即使声明关闭同号 issue，也不得在条目上打 closes-this-issue。"""
+    monkeypatch.setattr(status, "load_gh", FakeGh(
+        issue=_issue(), pulls={}, graphql_nodes=[
+            {"__typename": "CrossReferencedEvent",
+             "source": {"number": 1062, "repository": {"nameWithOwner": "other/repo"}}},
+        ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    entry = report["linkedPullRequests"][0]
+    assert entry["repository"] == "other/repo"
+    assert entry["closesIssue"] is False
+    assert "closes-this-issue" not in status.render(report)
+
+
+def test_entries_without_detail_query_are_marked_not_queried(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={
+        1062: _pull(number=1062, state="OPEN", merged_at=None, closes=()),
+    }, graphql_nodes=[]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    entry = report["linkedPullRequests"][0]
+    assert entry["source"] == "titleSearch"
+    assert entry["checksNotQueried"] is True
+    assert entry["checks"] is None
+    assert "checks: not queried" in status.render(report)
+
+
 def test_unverifiable_closing_reference_is_flagged(monkeypatch):
     monkeypatch.setattr(status, "load_gh", FakeGh(
         issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
@@ -361,6 +389,21 @@ def test_build_report_auto_falls_back_to_pull_request(monkeypatch):
     assert report["mergeCommit"] == "a" * 40
 
 
+def test_auto_detects_pull_request_returned_by_issue_view(monkeypatch):
+    """gh 的 issue view 对 PR 也会成功返回；必须按 url 路径段改走 PR 分支。"""
+    payload = _issue(number=1062)
+    payload["url"] = "https://github.com/gujialind/investring/pull/1062"
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=payload, pulls={1062: _pull(number=1062, closes=())}))
+    report = status.build_report("auto", 1062, "gujialind/investring")
+    assert report["kind"] == "pr"
+    assert report["number"] == 1062
+
+
+def test_auto_keeps_issue_when_url_points_at_issues(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue()))
+    assert status.build_report("auto", 1061, "gujialind/investring")["kind"] == "issue"
+
+
 def test_auto_does_not_treat_transport_failure_as_pull_request(monkeypatch):
     def boom(args, repo=None):
         raise status.StatusError("gh issue view failed (exit 1): bad credentials")
@@ -411,6 +454,33 @@ def test_render_warns_when_details_were_skipped(monkeypatch):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={}, graphql_nodes=nodes))
     text = status.render(status.build_report("issue", 1061, "gujialind/investring"))
     assert "some PR details were skipped or failed" in text
+
+
+def test_pull_report_reports_closing_reference_repository(monkeypatch):
+    pull = _pull(number=1062, closes=())
+    pull["closingIssuesReferences"] = [
+        {"number": 1061, "url": "https://github.com/gujialind/investring/issues/1061"},
+        {"number": 5, "url": "https://github.com/other/repo/issues/5"},
+    ]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=None, pulls={1062: pull}))
+    report = status.build_report("pr", 1062, "gujialind/investring")
+    assert report["closingIssues"] == [
+        {"number": 1061, "url": "https://github.com/gujialind/investring/issues/1061",
+         "repository": "gujialind/investring"},
+        {"number": 5, "url": "https://github.com/other/repo/issues/5", "repository": "other/repo"},
+    ]
+    assert "#5 (other/repo)" in status.render(report)
+
+
+def test_timeline_parse_failure_does_not_leave_partial_entries(monkeypatch, capsys):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        {"__typename": "CrossReferencedEvent", "source": {"number": 1063, "repository": "not-a-dict"}},
+    ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["timelineQueryFailed"] is True
+    assert all(entry["source"] == "titleSearch" for entry in report["linkedPullRequests"])
+    assert "timeline query failed" in capsys.readouterr().err
 
 
 def test_main_json_output_is_machine_readable(monkeypatch, capsys):

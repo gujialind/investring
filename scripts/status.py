@@ -187,12 +187,15 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         "closesIssue": False,
         "detailQueryFailed": False,
         "detailSkipped": False,
+        "checksNotQueried": False,
         "source": source,
     }
     needs_detail = "statusCheckRollup" in raw or raw.get("state") == "MERGED" or source == "timeline"
     if not needs_detail or not allow_detail:
         entry["detailSkipped"] = needs_detail and not allow_detail
+        entry["checksNotQueried"] = not needs_detail
         return entry
+    entry["checksNotQueried"] = False
     detail = raw if "statusCheckRollup" in raw else None
     if detail is None:
         try:
@@ -209,8 +212,9 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         entry["mergeCommit"] = detail["mergeCommit"].get("oid")
     elif detail.get("mergeCommit"):
         entry["mergeCommit"] = detail["mergeCommit"]
-    entry["closesIssue"] = any(_closing_reference_matches(ref, repo, issue_number)
-                               for ref in detail.get("closingIssuesReferences") or [])
+    same_repo = bool(repo) and bool(detail_repo) and detail_repo.lower() == repo.lower()
+    entry["closesIssue"] = same_repo and any(_closing_reference_matches(ref, repo, issue_number)
+                                            for ref in detail.get("closingIssuesReferences") or [])
     return entry
 
 
@@ -238,6 +242,7 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
                 key = ((subject.get("repository") or {}).get("nameWithOwner") or repo, subject["number"])
                 timeline[key] = subject
     except (StatusError, KeyError, TypeError, AttributeError) as exc:
+        timeline.clear()  # 半成品不得冒充时间线结果，否则降级标记与数据自相矛盾
         flags["timelineQueryFailed"] = True
         print(f"warning: timeline query failed ({exc}); falling back to title search only", file=sys.stderr)
     rows = load_gh([
@@ -288,6 +293,14 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
     return None if truncated else False
 
 
+def _url_is_pull_request(url) -> bool:
+    """按 URL 的路径段判定（owner/repo 恰好叫 pull 时也不会误判）。"""
+    if not isinstance(url, str):
+        return False
+    match = URL_TARGET.match(url)
+    return bool(match) and match["kind"] == "pull"
+
+
 def _probe_is_pull_request(repo: str, number: int) -> bool:
     """用 REST 探针区分 issue / PR，不依赖 gh 的英文报错文案。
 
@@ -299,17 +312,39 @@ def _probe_is_pull_request(repo: str, number: int) -> bool:
     return "pull_request" in payload
 
 
+def _closing_reference(ref) -> dict:
+    """`gh pr view` 的关闭引用只带 id/number/url；仓库从 url 推导，避免他仓同号 issue 被读成本仓。"""
+    reference = ref if isinstance(ref, dict) else {}
+    url = reference.get("url")
+    repository = None
+    if isinstance(url, str):
+        match = URL_TARGET.match(url)
+        if match:
+            repository = f"{match['owner']}/{match['repo']}"
+    return {"number": reference.get("number"), "url": url, "repository": repository}
+
+
 def build_report(kind: str, number: int, repo: str) -> dict:
     issue = None
     if kind == "auto":
         try:
             issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
-            kind = "issue"
         except StatusError as exc:
             # 鉴权/限流/超时不是「这是 PR」的信号：只有 REST 探针确认是 PR 才改走 PR 分支。
-            if not _probe_is_pull_request(repo, number):
+            try:
+                is_pull_request = _probe_is_pull_request(repo, number)
+            except StatusError as probe_exc:
+                raise StatusError(f"{exc}; PR probe also failed: {probe_exc}") from probe_exc
+            if not is_pull_request:
                 raise
             kind = "pr"
+        else:
+            # gh 的 issue view 对 PR 也会成功返回（url 指向 /pull/），此时必须按 PR 分支读取。
+            if _url_is_pull_request(issue.get("url") if isinstance(issue, dict) else None):
+                kind = "pr"
+                issue = None
+            else:
+                kind = "issue"
     if kind == "issue":
         if issue is None:
             issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
@@ -363,7 +398,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "labels": [],
         "url": entry["url"],
         "linkedPullRequests": [],
-        "closingIssues": [ref["number"] for ref in pull.get("closingIssuesReferences") or []],
+        "closingIssues": [_closing_reference(ref) for ref in pull.get("closingIssuesReferences") or []],
         "mergeCommit": entry["mergeCommit"],
         "checks": entry["checks"],
         "lastComment": last_comment(comments),
@@ -396,7 +431,11 @@ def render(report: dict) -> str:
         lines.append(f"labels: {', '.join(report['labels']) or '-'}")
     else:
         lines.append(f"mergedAt: {report['mergedAt'] or '-'}")
-        lines.append(f"closingIssues: {', '.join(f'#{n}' for n in report.get('closingIssues') or []) or '-'}")
+        refs = report.get("closingIssues") or []
+        rendered = ", ".join(
+            f"#{ref['number']}" + (f" ({ref['repository']})" if ref.get("repository") else "")
+            for ref in refs) or "-"
+        lines.append(f"closingIssues: {rendered}")
     lines.append(f"mergeCommit: {report['mergeCommit'] or '-'}")
     lines.append(format_checks(report["checks"]))
     pulls = report["linkedPullRequests"]
@@ -413,7 +452,7 @@ def render(report: dict) -> str:
             lines.append(f"  #{entry['number']} [{entry['state']}] {entry['title']}  ({', '.join(flags)})")
             lines.append(f"    repo={entry['repository']} branch={entry['headRefName']} "
                          f"mergedAt={entry['mergedAt'] or '-'} mergeCommit={entry['mergeCommit'] or '-'}")
-            lines.append(f"    {format_checks(entry['checks'])}")
+            lines.append(f"    {format_checks(entry['checks']) if not entry.get('checksNotQueried') else 'checks: not queried'}")
     if report.get("timelineQueryFailed"):
         lines.append("warning: timeline query failed; linked PRs come from title search only")
     if report.get("titleSearchOnly"):

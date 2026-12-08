@@ -92,6 +92,13 @@ def test_is_doc_call_rejects_out_of_repo_grep_and_glob():
     assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md", "path": "/tmp/other-repo"}, cwd)
 
 
+def test_is_doc_call_rejects_home_relative_targets():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Read", {"file_path": "~/notes.md"}, cwd)
+    assert not baseline.is_doc_call("Grep", {"path": "~/docs"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md", "path": "~/docs"}, cwd)
+
+
 def test_is_doc_call_counts_docs_scoped_glob_pattern():
     cwd = Path(CWD)
     assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)

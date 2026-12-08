@@ -59,7 +59,8 @@ def call_arguments(record: dict) -> dict:
 
 
 def _resolved(target: str, cwd: Path | None) -> Path | None:
-    if cwd is None:
+    if cwd is None or target.startswith("~"):
+        # `~` 要么被工具展开成家目录（越界），要么变成 <cwd>/~ 的虚构路径；两种都不该计入仓库内。
         return None
     try:
         return (cwd / target).resolve()
@@ -314,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     for report in reports:
         print(f"{report['sample']}  models={','.join(report['models']) or '-'}  calls={report['modelCalls']}  "
               f"toolChars={report['toolReturnChars']}  docChars={report['docReturnChars']}  "
+              f"cwdKnown={report['cwdKnown']}  "
               f"peak={report['modelReportedInput']['peakInputTokens']}  "
               f"cumulative={report['modelReportedInput']['cumulativeInputTokens']}  "
               f"denied={report['deniedToolResults']}  failed={report['failedToolResults']}  "
