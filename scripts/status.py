@@ -605,6 +605,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
     start_budget()
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            # 非 UTF-8 输出流（本地代码页重定向、PYTHONIOENCODING=ascii）下打印中文会抛 UnicodeEncodeError
+            stream.reconfigure(encoding="utf-8", errors="replace")
     try:
         kind, number, url_repo = parse_target(" ".join(args.target))
         if args.repo and url_repo and args.repo.lower() != url_repo.lower():
