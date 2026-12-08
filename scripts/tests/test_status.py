@@ -20,11 +20,16 @@ CHECKS = [
 
 
 class FakeGh:
-    def __init__(self, issue=None, pulls=None, graphql_nodes=None, graphql_error=None):
+    def __init__(self, issue=None, pulls=None, graphql_nodes=None, graphql_error=None, closing_nodes=None,
+                 closing_error=None):
         self.issue = issue
         self.pulls = pulls or {}
         self.graphql_nodes = graphql_nodes or []
         self.graphql_error = graphql_error
+        self.closing_error = closing_error
+        self.closing_nodes = closing_nodes if closing_nodes is not None else [
+            {"number": 1061, "repository": {"nameWithOwner": "gujialind/investring"}},
+        ]
         self.calls = []
         self.repos = []
 
@@ -34,6 +39,12 @@ class FakeGh:
         if args[0] == "repo":
             return {"nameWithOwner": "gujialind/investring"}
         if args[0] == "api":
+            query = next((arg for arg in args if arg.startswith("query=")), "")
+            if "closingIssuesReferences" in query:
+                if self.closing_error:
+                    raise self.closing_error
+                return {"data": {"repository": {"pullRequest": {
+                    "closingIssuesReferences": {"nodes": self.closing_nodes}}}}}
             if self.graphql_error:
                 raise self.graphql_error
             return {"data": {"repository": {"issue": {"timelineItems": {"nodes": self.graphql_nodes}}}}}
@@ -191,15 +202,26 @@ def test_build_issue_report_ignores_title_search_for_top_level_merge(monkeypatch
 
 
 def test_closing_reference_from_other_repo_is_not_authoritative(monkeypatch):
-    pull = _pull(number=1062)
-    pull["closingIssuesReferences"] = [{"number": 1061, "repository": {"name": "investring",
-                                                                      "owner": {"login": "someone-else"}}}]
-    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: pull}, graphql_nodes=[
-        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
-    ]))
+    """gh 的 closingIssuesReferences 不含仓库，跨仓判定必须走 GraphQL；此处模拟他仓同号 issue。"""
+    monkeypatch.setattr(status, "load_gh", FakeGh(
+        issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+            {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        ],
+        closing_nodes=[{"number": 1061, "repository": {"nameWithOwner": "someone-else/investring"}}]))
     report = status.build_report("issue", 1061, "gujialind/investring")
-    assert report["linkedPullRequests"][0]["closesIssue"] is False
+    assert report["linkedPullRequests"][0]["closesIssue"] is True  # PR 声明关闭同号 issue
+    assert report["mergeCommit"] is None  # 但 GraphQL 核实不是本仓，不作为权威结论
+    assert report["closingReferenceUnverified"] is False
+
+
+def test_unverifiable_closing_reference_is_flagged(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(
+        issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+            {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        ], closing_error=status.StatusError("gh api failed (exit 1): rate limited")))
+    report = status.build_report("issue", 1061, "gujialind/investring")
     assert report["mergeCommit"] is None
+    assert report["closingReferenceUnverified"] is True
 
 
 def test_timeline_null_nodes_are_skipped(monkeypatch):

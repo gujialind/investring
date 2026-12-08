@@ -59,7 +59,10 @@ def call_arguments(record: dict) -> dict:
 def _resolved(target: str, cwd: Path | None) -> Path | None:
     if cwd is None:
         return None
-    return (cwd / target).resolve()
+    try:
+        return (cwd / target).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _inside(target: str, cwd: Path | None) -> bool:
@@ -248,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"session directory not found: {directory}", file=sys.stderr)
         return 2
     reports = []
+    skipped_sessions: list[str] = []
     for path in sorted(directory.glob("*.jsonl")):
         try:
             if path.stat().st_size == 0:
@@ -258,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             report = summarize(path, sample)
         except OSError as exc:
             print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
+            skipped_sessions.append(path.name)
             continue
         if args.model and args.model not in report["models"]:
             continue
@@ -270,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
     if args.json:
-        print(json.dumps(reports, ensure_ascii=False, indent=2))
+        print(json.dumps({"reports": reports, "skippedSessions": skipped_sessions},
+                         ensure_ascii=False, indent=2))
         return 0
     for report in reports:
         print(f"{report['sample']}  models={','.join(report['models']) or '-'}  calls={report['modelCalls']}  "

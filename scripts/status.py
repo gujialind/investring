@@ -41,6 +41,15 @@ query($owner:String!,$name:String!,$number:Int!){
   }
 }
 """ % TIMELINE_LIMIT
+CLOSING_QUERY = """
+query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}
+    }
+  }
+}
+"""
 PASSED = {"SUCCESS"}
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 SKIPPED = {"SKIPPED", "CANCELLED", "STALE", "NEUTRAL"}
@@ -177,7 +186,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     }
     needs_detail = "statusCheckRollup" in raw or raw.get("state") == "MERGED" or source == "timeline"
     if not needs_detail or not allow_detail:
-        entry["detailSkipped"] = True
+        entry["detailSkipped"] = needs_detail and not allow_detail
         return entry
     detail = raw if "statusCheckRollup" in raw else None
     if detail is None:
@@ -237,12 +246,36 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     for raw in timeline.values():
         entries.append(pull_request_entry(raw, repo, "timeline", number, allow_detail=len(entries) < DETAIL_LIMIT))
     for raw in rows:
-        if (repo, raw["number"]) not in timeline:
+        if (repo.lower(), raw["number"]) not in {(key[0].lower(), key[1]) for key in timeline}:
             entries.append(pull_request_entry(raw, repo, "titleSearch", number,
                                                allow_detail=len(entries) < DETAIL_LIMIT))
-    flags["detailTruncated"] = any(entry["detailSkipped"] for entry in entries)
+    flags["detailTruncated"] = any(entry["detailSkipped"] or entry["detailQueryFailed"] for entry in entries)
     flags["titleSearchOnly"] = bool(entries) and not any(entry["source"] == "timeline" for entry in entries)
     return sorted(entries, key=lambda entry: (entry["repository"] or "", entry["number"])), flags
+
+
+def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bool | None:
+    """用 GraphQL 核实该 PR 的关闭引用确实指向本仓的该 issue。
+
+    `gh pr view --json closingIssuesReferences` 只导出 id/number/url，不含仓库，
+    因此跨仓同号 issue 必须走 GraphQL 判定；查询失败返回 None（无法判定）。
+    """
+    owner, _, name = repo.partition("/")
+    try:
+        data = load_gh([
+            "api", "graphql", "-f", f"query={CLOSING_QUERY}",
+            "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
+        ])
+        nodes = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]["nodes"]
+    except (StatusError, KeyError, TypeError, AttributeError):
+        return None
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict) or node.get("number") != issue_number:
+            continue
+        reference_repo = (node.get("repository") or {}).get("nameWithOwner")
+        if isinstance(reference_repo, str) and reference_repo.lower() == repo.lower():
+            return True
+    return False
 
 
 def build_report(kind: str, number: int, repo: str) -> dict:
@@ -259,10 +292,20 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         if issue is None:
             issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
         pulls, flags = linked_pull_requests(repo, number)
-        closing = [entry for entry in pulls
-                   if entry["source"] == "timeline" and entry["closesIssue"]
-                   and entry["repository"] == repo and entry["state"] == "MERGED" and entry["mergeCommit"]]
-        latest = max(closing, key=lambda entry: entry["mergedAt"] or "", default=None)
+        candidates = [entry for entry in pulls
+                      if entry["source"] == "timeline" and entry["closesIssue"]
+                      and (entry["repository"] or "").lower() == repo.lower()
+                      and entry["state"] == "MERGED" and entry["mergeCommit"]]
+        candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
+        latest = None
+        unverified = False
+        for candidate in candidates:
+            verdict = verify_closing_reference(repo, candidate["number"], number)
+            if verdict is True:
+                latest = candidate
+                break
+            if verdict is None:
+                unverified = True
         comments = issue.get("comments")
         return {
             "kind": "issue",
@@ -276,6 +319,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "linkedPullRequests": pulls,
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
+            "closingReferenceUnverified": unverified,
             "lastComment": last_comment(comments),
             "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
             **flags,
@@ -303,6 +347,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "truncated": False,
         "titleSearchOnly": False,
         "detailTruncated": False,
+        "closingReferenceUnverified": False,
     }
 
 
