@@ -3,6 +3,7 @@
 只报告不判红：超限只标记 `over`，退出码恒为 0。体量是复核信号而非门禁
 （docs/reference/documentation.md §重构与同步），未声明 limit 的文档只给 actual。
 章节口径与 `scripts/check_context_docs.py` 对齐（先去掉代码围栏、允许标题前 0–3 个空白）。
+每行带 `caliber` 字段：`file` 行按原始文本（含代码围栏），章节行按 `without_fences` 口径，两者不可直接互比。
 """
 
 import argparse
@@ -96,12 +97,11 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) 
     for name in docs:
         path = root / name
         if not path.is_file():
-            rows.append({"path": name, "scope": "file", "actual": None, "limit": limits.get(name),
-                         "headroom": None, "over": None, "missing": True})
+            rows.append({**_row(name, "file", None, limits.get(name)), "missing": True})
             for numbers in SECTIONS.get(name, ()):
                 # 声明的章节基线条目必须显式报 missing，不能凭空消失（否则 Phase 2 对照会少行）。
-                rows.append({"path": name, "scope": "§" + "+§".join(numbers), "actual": None,
-                             "limit": None, "headroom": None, "over": None, "missing": True})
+                rows.append({**_row(name, "§" + "+§".join(numbers), None, None),
+                             "missing": True, "caliber": "fence-stripped"})
             continue
         text = path.read_text(encoding="utf-8")
         rows.append(_row(name, "file", non_whitespace(text), limits.get(name)))
@@ -110,22 +110,25 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) 
             parts = [section_text(text, number, checker) for number in numbers]
             if any(not part for part in parts):
                 # 章节找不到时不得报 0：那会让基线看起来像一次合法测量。
-                rows.append({"path": name, "scope": scope, "actual": None, "limit": None,
-                             "headroom": None, "over": None, "missing": True})
+                rows.append({**_row(name, scope, None, None), "missing": True,
+                             "caliber": "fence-stripped"})
                 continue
-            rows.append(_row(name, scope, sum(non_whitespace(part) for part in parts), None))
+            rows.append(_row(name, scope, sum(non_whitespace(part) for part in parts), None,
+                             caliber="fence-stripped"))
     return rows
 
 
-def _row(path: str, scope: str, actual: int, limit: int | None) -> dict:
+def _row(path: str, scope: str, actual: int | None, limit: int | None, caliber: str = "raw") -> dict:
     return {
         "path": path,
         "scope": scope,
         "actual": actual,
         "limit": limit,
-        "headroom": None if limit is None else limit - actual,
-        "over": None if limit is None else actual > limit,
+        "headroom": None if limit is None or actual is None else limit - actual,
+        "over": None if limit is None or actual is None else actual > limit,
         "missing": False,
+        # file 行按原始文本计量（含代码围栏），章节行按 without_fences 口径；两者不可直接互比。
+        "caliber": caliber,
     }
 
 

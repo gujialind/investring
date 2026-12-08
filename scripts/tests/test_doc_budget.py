@@ -121,6 +121,15 @@ def test_parse_limits_overrides_and_validates():
         budget.parse_limits(["AGENTS.md=٦٠٠٠"], docs)
 
 
+def test_rows_declare_measurement_caliber(tree, monkeypatch):
+    monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("1.3", "2"),))
+    rows = budget.measure(tree, ("AGENTS.md", "backend/AGENTS.md"), {}, CHECKER)
+    file_row = next(row for row in rows if row["path"] == "AGENTS.md" and row["scope"] == "file")
+    section_row = next(row for row in rows if row["scope"] == "§1.3+§2")
+    assert file_row["caliber"] == "raw"
+    assert section_row["caliber"] == "fence-stripped"
+
+
 def test_render_uses_dash_for_missing_actual(tree):
     rows = budget.measure(tree, ("absent.md",), {}, CHECKER)
     assert "absent.md" in budget.render(rows)

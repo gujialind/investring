@@ -21,6 +21,7 @@ TIMELINE_LIMIT = 100
 SEARCH_LIMIT = 50
 COMMENTS_LIMIT = 100
 DETAIL_LIMIT = 20
+VERIFY_LIMIT = 20
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 URL_TARGET = re.compile(
@@ -260,7 +261,8 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
         timeline.clear()  # 半成品不得冒充时间线结果，否则降级标记与数据自相矛盾
         flags["truncated"] = False  # 时间线数据已丢弃，截断标记不再成立（pr list 仍可再次置真）
         flags["timelineQueryFailed"] = True
-        print(f"warning: timeline query failed ({exc}); falling back to title search only", file=sys.stderr)
+        print(f"warning: timeline query failed ({scrub(str(exc))}); falling back to title search only",
+              file=sys.stderr)
     rows = load_gh([
         "pr", "list", "--state", "all", "--limit", str(SEARCH_LIMIT),
         "--search", f"{number} in:title",
@@ -305,7 +307,7 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
         nodes = references["nodes"]
         truncated = (references.get("pageInfo") or {}).get("hasNextPage") is True
     except (StatusError, KeyError, TypeError, AttributeError) as exc:
-        print(f"warning: closing-reference verification failed for {repo}#{pr_number}: {exc}",
+        print(f"warning: closing-reference verification failed for {repo}#{pr_number}: {scrub(str(exc))}",
               file=sys.stderr)
         return None
     if not isinstance(nodes, list):
@@ -386,13 +388,16 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
         latest = None
         unverified_seen = False
-        for candidate in candidates:
+        verification_truncated = len(candidates) > VERIFY_LIMIT
+        for candidate in candidates[:VERIFY_LIMIT]:  # 复核预算：避免上百次串行 GraphQL 拖死查询
             verdict = verify_closing_reference(repo, candidate["number"], number)
             if verdict is True:
                 latest = candidate
                 break
             if verdict is None:
                 unverified_seen = True
+        if verification_truncated and latest is None:
+            unverified_seen = True  # 预算内没核实出结果：不能断言"没有关闭 PR"
         comments = issue.get("comments")
         return {
             "kind": "issue",
@@ -413,6 +418,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "closingReferenceUnverified": latest is None and unverified_seen,
             # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
             "newerCandidateUnverified": latest is not None and unverified_seen,
+            "verificationTruncated": verification_truncated,
             "lastComment": last_comment(comments),
             "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
             **flags,
@@ -443,6 +449,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "detailTruncated": entry["detailSkipped"] or entry["detailQueryFailed"],
         "closingReferenceUnverified": False,
         "newerCandidateUnverified": False,
+        "verificationTruncated": False,
     }
 
 
@@ -510,6 +517,8 @@ def render(report: dict) -> str:
         lines.append("warning: closing-reference verification failed; mergeCommit/checks are unknown, not absent")
     if report.get("newerCandidateUnverified"):
         lines.append("warning: a newer merged closing PR could not be verified; mergeCommit/checks may be stale")
+    if report.get("verificationTruncated"):
+        lines.append(f"warning: closing-reference verification capped at {VERIFY_LIMIT} candidates; result may be incomplete")
     comment = report["lastComment"]
     if comment:
         lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")

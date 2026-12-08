@@ -341,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
             report = summarize(path, sample)
         except OSError as exc:
             print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
-            skipped_sessions.append(path.name)
+            skipped_sessions.append(sample)  # 只导出匿名编号，真实文件名仅留在本机 stderr
             continue
         if args.model and args.model not in report["models"]:
             continue

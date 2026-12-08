@@ -363,6 +363,18 @@ def test_top_level_checks_are_unknown_when_closing_pr_detail_failed(monkeypatch)
     assert "checks: unknown" in status.render(report)
 
 
+def test_verification_budget_is_capped_and_flagged(monkeypatch):
+    pulls = {n: _pull(number=n, merged_at=f"2026-12-09T00:00:{n:02d}Z", closes=())
+             for n in range(1, status.VERIFY_LIMIT + 3)}
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[],
+                                                 closing_nodes=[]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["verificationTruncated"] is True
+    assert report["mergeCommit"] is None
+    assert report["closingReferenceUnverified"] is True
+    assert "verification capped" in status.render(report)
+
+
 def test_render_scrubs_remote_controlled_strings(monkeypatch):
     pull = _pull(number=1062)
     pull["title"] = "evil\x1b[31m\nfake: 0 failed"
