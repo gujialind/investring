@@ -2,6 +2,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1] / "extract_context_baseline.py"
 SPEC = importlib.util.spec_from_file_location("extract_context_baseline", SCRIPT)
 baseline = importlib.util.module_from_spec(SPEC)
@@ -10,8 +12,8 @@ SPEC.loader.exec_module(baseline)
 CWD = "/home/ubuntu/investring"
 
 
-def _write(tmp_path, records):
-    path = tmp_path / "session.jsonl"
+def _write(tmp_path, records, name="session.jsonl"):
+    path = tmp_path / name
     path.write_text("\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
                     encoding="utf-8")
     return path
@@ -57,6 +59,32 @@ def test_is_doc_call_only_for_markdown_targets():
     assert not baseline.is_doc_call("Grep", {"pattern": "SNAPSHOT_NOT_CONTINUOUS"}, cwd)
 
 
+def test_is_doc_call_ignores_grep_pattern_as_file_filter():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Grep", {"pattern": r"\.md\b", "path": "backend/app"}, cwd)
+    assert baseline.is_doc_call("Glob", {"pattern": "docs/**/*.md"}, cwd)
+
+
+def test_is_doc_call_anchors_markdown_suffix():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Grep", {"path": "backend/app/notes.mdx"}, cwd)
+    assert not baseline.is_doc_call("Grep", {"path": "backend/app/checksums.md5"}, cwd)
+    assert baseline.is_doc_call("Grep", {"path": "backend/AGENTS.md"}, cwd)
+    # docs/ 作用域下的调用一律计入：返回内容就是文档内容，与具体扩展名无关。
+    assert baseline.is_doc_call("Grep", {"path": "docs/notes.mdx"}, cwd)
+
+
+def test_is_doc_call_accepts_bare_docs_directory():
+    cwd = Path(CWD)
+    assert baseline.is_doc_call("Grep", {"path": "docs"}, cwd)
+    assert baseline.is_doc_call("Grep", {"path": "docs/"}, cwd)
+    assert baseline.is_doc_call("Grep", {"path": "/home/ubuntu/investring/docs"}, cwd)
+
+
+def test_is_doc_call_returns_false_without_known_cwd():
+    assert not baseline.is_doc_call("Read", {"file_path": f"{CWD}/AGENTS.md"}, None)
+
+
 def test_read_range_defaults_offset_to_one_and_open_end():
     assert baseline.read_range({"offset": 70, "limit": 30})["lines"] == [70, 99]
     assert baseline.read_range({"limit": 25})["lines"] == [1, 25]
@@ -89,12 +117,49 @@ def test_summarize_separates_the_five_metrics(tmp_path):
     assert report["toolReturnChars"] == 6000 + len("Error: Permission to use Read has been denied")
     assert report["docReturnChars"] == 5000
     assert report["deniedToolResults"] == 1
+    assert report["failedToolResults"] == 0
     assert report["completed"] is True
     assert report["modelReportedInput"]["cumulativeInputTokens"] == 30000
     assert report["modelReportedInput"]["peakInputTokens"] == 20000
     assert report["modelReportedInput"]["firstCallInputTokens"] == 10000
     assert report["tokenizerEstimate"]["method"] is None
+    assert report["tokenizerEstimate"]["tokens"] is None
     assert report["docReads"]["AGENTS.md"][0]["lines"] == [40, 64]
+
+
+def test_summarize_separates_permission_denial_from_other_failures(tmp_path):
+    path = _write(tmp_path, [
+        _call("c1", "Read", {"file_path": f"{CWD}/AGENTS.md"}),
+        _result("c1", "Read", "Error: Permission to use Read has been denied", status="incomplete"),
+        _call("c2", "Grep", {"pattern": "x", "path": "docs"}),
+        _result("c2", "Grep", "Error: request timed out", status="incomplete"),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["deniedToolResults"] == 1
+    assert report["failedToolResults"] == 1
+
+
+def test_summarize_does_not_classify_docs_without_known_cwd(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "function_call", "callId": "c1", "name": "Read",
+         "arguments": json.dumps({"file_path": "/home/ubuntu/investring/AGENTS.md"})},
+        {"type": "function_call_result", "callId": "c1", "name": "Read", "status": "completed",
+         "output": {"type": "text", "text": "d" * 4000}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 0
+    assert report["toolReturnChars"] == 4000
+
+
+def test_summarize_resolves_relative_paths_against_session_cwd(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        _call("c1", "Read", {"file_path": "docs/reference/business-constraints.md"}),
+        _result("c1", "Read", "d" * 3000),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 3000
+    assert "docs/reference/business-constraints.md" in report["docReads"]
 
 
 def test_summarize_marks_incomplete_session(tmp_path):
@@ -105,7 +170,18 @@ def test_summarize_marks_incomplete_session(tmp_path):
     assert baseline.summarize(path, "S-test")["completed"] is False
 
 
-def test_summarize_skips_malformed_lines(tmp_path):
+def test_summarize_skips_malformed_and_non_dict_lines(tmp_path):
     path = tmp_path / "session.jsonl"
-    path.write_text("not json\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
+    path.write_text("not json\n[1, 2, 3]\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
     assert baseline.summarize(path, "S-test")["modelCalls"] == 1
+
+
+def test_summarize_tolerates_unexpected_shapes(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": "纯字符串内容"},
+        {"type": "message", "role": "assistant", "cwd": CWD, "status": "completed",
+         "providerData": "not-a-dict", "message": "not-a-dict", "content": "not-a-list"},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["modelCalls"] == 0
+    assert report["completed"] is False

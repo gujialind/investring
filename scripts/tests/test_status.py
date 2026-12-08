@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,10 +20,11 @@ CHECKS = [
 
 
 class FakeGh:
-    def __init__(self, issue=None, pulls=None, graphql_nodes=None):
+    def __init__(self, issue=None, pulls=None, graphql_nodes=None, graphql_error=None):
         self.issue = issue
         self.pulls = pulls or {}
         self.graphql_nodes = graphql_nodes or []
+        self.graphql_error = graphql_error
         self.calls = []
 
     def __call__(self, args, repo=None):
@@ -30,13 +32,16 @@ class FakeGh:
         if args[0] == "repo":
             return {"nameWithOwner": "gujialind/investring"}
         if args[0] == "api":
+            if self.graphql_error:
+                raise self.graphql_error
             return {"data": {"repository": {"issue": {"timelineItems": {"nodes": self.graphql_nodes}}}}}
         if args[0] == "issue":
             if self.issue is None:
                 raise status.StatusError("gh issue view failed (exit 1): not found")
             return self.issue
         if args[0] == "pr" and args[1] == "view":
-            return self.pulls[int(args[2])]
+            number = int(args[2])
+            return self.pulls.get(number) or _pull(number=number, state="OPEN")
         if args[0] == "pr" and args[1] == "list":
             return list(self.pulls.values())
         raise AssertionError(f"unexpected gh call: {args}")
@@ -54,12 +59,12 @@ def _issue(number=1061, comments=None):
     }
 
 
-def _pull(number=1062, state="MERGED", checks=None):
+def _pull(number=1062, state="MERGED", checks=None, merged_at="2026-12-09T00:00:00Z"):
     return {
         "number": number,
-        "title": f"chore(scripts): status 查询 (#1061)",
+        "title": "chore(scripts): status 查询 (#1061)",
         "state": state,
-        "mergedAt": "2026-12-09T00:00:00Z" if state == "MERGED" else None,
+        "mergedAt": merged_at if state == "MERGED" else None,
         "mergeCommit": {"oid": "a" * 40} if state == "MERGED" else None,
         "headRefName": "chore/1061-phase0",
         "statusCheckRollup": checks if checks is not None else CHECKS,
@@ -76,6 +81,7 @@ def _pull(number=1062, state="MERGED", checks=None):
     ("PR 1062", ("pr", 1062, None)),
     ("https://github.com/gujialind/investring/issues/1061", ("issue", 1061, "gujialind/investring")),
     ("https://github.com/gujialind/investring/pull/1062", ("pr", 1062, "gujialind/investring")),
+    ("https://github.com/pull/investring/issues/5", ("issue", 5, "pull/investring")),
 ])
 def test_parse_target_accepts_supported_forms(raw, expected):
     assert status.parse_target(raw) == expected
@@ -94,6 +100,20 @@ def test_rollup_buckets_and_names_failures():
     assert summary["skipped"] == 1
     assert summary["pending"] == 1
     assert summary["failedNames"] == ["Frontend E2E"]
+
+
+def test_rollup_counts_completed_check_without_conclusion_as_pending():
+    checks = [{"__typename": "CheckRun", "name": "Mystery", "status": "COMPLETED", "conclusion": None}]
+    summary = status.rollup(checks)
+    assert summary["pending"] == 1
+    assert summary["passed"] == 0
+
+
+def test_rollup_counts_unknown_conclusion_as_failed_and_names_it():
+    checks = [{"__typename": "CheckRun", "name": "Weird", "status": "COMPLETED", "conclusion": "NEW_STATE"}]
+    summary = status.rollup(checks)
+    assert summary["failed"] == 1
+    assert summary["failedNames"] == ["Weird"]
 
 
 def test_rollup_returns_none_without_checks():
@@ -115,8 +135,7 @@ def test_last_comment_is_none_when_empty():
 
 
 def test_build_issue_report_merges_timeline_and_title_search(monkeypatch):
-    pull = _pull()
-    fake = FakeGh(issue=_issue(), pulls={1062: pull}, graphql_nodes=[
+    fake = FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
         {"__typename": "CrossReferencedEvent", "source": {"number": 1062}},
     ])
     monkeypatch.setattr(status, "load_gh", fake)
@@ -126,6 +145,38 @@ def test_build_issue_report_merges_timeline_and_title_search(monkeypatch):
     assert report["mergeCommit"] == "a" * 40
     assert report["checks"]["failed"] == 1
     assert report["labels"] == ["documentation", "chore"]
+    assert report["timelineQueryFailed"] is False
+    assert report["truncated"] is False
+
+
+def test_build_issue_report_picks_latest_merged_by_time(monkeypatch):
+    pulls = {
+        1070: _pull(number=1070, merged_at="2026-12-01T00:00:00Z"),
+        1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z"),
+    }
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[
+        {"__typename": "CrossReferencedEvent", "source": {"number": 1070}},
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert [entry["number"] for entry in report["linkedPullRequests"]] == [1062, 1070]
+    assert report["mergeCommit"] == "a" * 40
+
+
+def test_build_issue_report_marks_timeline_failure(monkeypatch, capsys):
+    fake = FakeGh(issue=_issue(), pulls={1062: _pull()},
+                  graphql_error=status.StatusError("gh api failed (exit 1): bad credentials"))
+    monkeypatch.setattr(status, "load_gh", fake)
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["timelineQueryFailed"] is True
+    assert "timeline query failed" in capsys.readouterr().err
+
+
+def test_build_issue_report_marks_truncation(monkeypatch):
+    nodes = [{"__typename": "ConnectedEvent", "subject": {"number": 1}}] * status.TIMELINE_LIMIT
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={}, graphql_nodes=nodes))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["truncated"] is True
 
 
 def test_build_report_auto_falls_back_to_pull_request(monkeypatch):
@@ -157,12 +208,20 @@ def test_render_contains_required_fields(monkeypatch):
         assert expected in text
 
 
+def test_render_surfaces_degraded_and_truncated_warnings(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={},
+                                                 graphql_error=status.StatusError("boom")))
+    text = status.render(status.build_report("issue", 1061, "gujialind/investring"))
+    assert "timeline query failed" in text
+
+
 def test_main_json_output_is_machine_readable(monkeypatch, capsys):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue()))
     assert status.main(["1061", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["number"] == 1061
     assert payload["linkedPullRequests"] == []
+    assert payload["timelineQueryFailed"] is False
 
 
 def test_main_returns_error_code_when_gh_fails(monkeypatch, capsys):
@@ -177,3 +236,19 @@ def test_main_returns_error_code_when_gh_fails(monkeypatch, capsys):
 def test_main_rejects_unparsable_target(capsys):
     assert status.main(["nonsense"]) == status.EXIT_ERROR
     assert "cannot parse target" in capsys.readouterr().err
+
+
+def test_load_gh_converts_non_json_output_into_status_error(monkeypatch):
+    monkeypatch.setattr(status, "run_gh", lambda args, repo=None: "<html>rate limited</html>")
+    with pytest.raises(status.StatusError):
+        status.load_gh(["issue", "view", "1"])
+
+
+def test_run_gh_converts_timeout_into_status_error(monkeypatch):
+    def timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="gh", timeout=status.GH_TIMEOUT)
+
+    monkeypatch.setattr(status.shutil, "which", lambda name: "/usr/bin/gh")
+    monkeypatch.setattr(status.subprocess, "run", timeout)
+    with pytest.raises(status.StatusError):
+        status.run_gh(["issue", "view", "1"])

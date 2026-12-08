@@ -38,6 +38,21 @@ def test_section_text_stops_at_next_same_level_heading():
     assert "戊" not in budget.section_text(text, "2")
 
 
+def test_section_text_stops_at_unnumbered_heading_of_same_level():
+    text = "## 1. 架构\n\n甲\n\n## 附录\n\n乙\n\n## 2. 跑测试\n\n丙\n"
+    section = budget.section_text(text, "1")
+    assert "甲" in section
+    assert "乙" not in section
+
+
+def test_section_text_ignores_numbered_lines_inside_fences():
+    text = "## 1. 架构\n\n甲\n\n```bash\n# 2. 这不是标题\n```\n\n## 2. 跑测试\n\n乙\n"
+    checker = budget.load_checker()
+    section = budget.section_text(text, "1", checker)
+    assert "这不是标题" not in section
+    assert "乙" not in section
+
+
 def test_section_text_returns_empty_for_unknown_number():
     assert budget.section_text("# t\n\n## 1. 架构\n", "9.9") == ""
 
@@ -63,6 +78,14 @@ def test_measure_marks_missing_document(tree):
     assert rows[0]["actual"] is None
 
 
+def test_measure_marks_missing_section_instead_of_zero(tree, monkeypatch):
+    monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("9.9",),))
+    rows = budget.measure(tree, ("backend/AGENTS.md",), {})
+    section = next(row for row in rows if row["scope"] == "§9.9")
+    assert section["missing"] is True
+    assert section["actual"] is None
+
+
 def test_measure_adds_declared_section_rows(tree, monkeypatch):
     monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("1.3", "2"),))
     rows = budget.measure(tree, ("backend/AGENTS.md",), {})
@@ -73,10 +96,19 @@ def test_measure_adds_declared_section_rows(tree, monkeypatch):
 
 
 def test_parse_limits_overrides_and_validates():
-    assert budget.parse_limits(["docs/a.md=120"])["docs/a.md"] == 120
-    assert budget.parse_limits([]) == budget.LIMITS
+    docs = ("AGENTS.md", "docs/a.md")
+    assert budget.parse_limits(["docs/a.md=120"], docs)["docs/a.md"] == 120
+    assert budget.parse_limits([], docs) == budget.LIMITS
     with pytest.raises(ValueError):
-        budget.parse_limits(["docs/a.md"])
+        budget.parse_limits(["docs/a.md"], docs)
+    with pytest.raises(ValueError):
+        budget.parse_limits(["AGNETS.md=6000"], docs)
+
+
+def test_render_uses_dash_for_missing_actual(tree):
+    rows = budget.measure(tree, ("absent.md",), {})
+    assert "absent.md" in budget.render(rows)
+    assert "None" not in budget.render(rows)
 
 
 def test_repository_report_is_report_only():
@@ -101,3 +133,17 @@ def test_invalid_limit_exits_with_error_code():
                           capture_output=True, text=True, check=False)
     assert proc.returncode == 2
     assert "doc budget report failed" in proc.stderr
+
+
+def test_unmanaged_limit_path_exits_with_error_code():
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--limit", "AGNETS.md=6000"], cwd=ROOT,
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 2
+    assert "not a managed document" in proc.stderr
+
+
+def test_invalid_root_exits_with_error_code(tmp_path):
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path / "nope")], cwd=ROOT,
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 2
+    assert "is not a directory" in proc.stderr

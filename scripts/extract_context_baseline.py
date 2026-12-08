@@ -1,18 +1,26 @@
 """Extract the #1061 context-loading baseline from CodeBuddy session logs.
 
-只读聚合，不导出完整会话：输出原始提示词、匿名样本编号、文档读取区间，以及五类分开标注的度量
+只读聚合，不导出完整会话：输出原始提示词、匿名样本编号、文档读取区间，以及分开标注的度量
 （工具返回字符 / 模型上报 input / tokenizer 估算 / 累计输入 / 单次峰值）。Phase 2 复测须用同一脚本。
+
+口径要点：
+- 工具返回字符取 `function_call_result.output.text`（`providerData.toolResult.content` 常是截断预览）。
+- 文档口径：Read 仓库内 `.md`；Grep 以 `path` 判定（`pattern` 是搜索正则，不是文件过滤器）；
+  Glob 以 `glob`/`pattern` 判定；作用域为 `docs` 目录也算。未给 `path` 的 Grep 不计入。
+- 相对路径一律相对会话 `cwd` 解析，保证在任何工作目录运行得到同一结果。
+- tokenizer 估算恒为 `null`：`scripts/` 保持 stdlib-only（ci.yml 约定），不引入 tiktoken。
 """
 
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 DEFAULT_SESSIONS = Path.home() / ".codebuddy/projects/home-ubuntu-investring"
 PROMPT_LIMIT = 2000
-DOC_SUFFIXES = (".md",)
+MARKDOWN = re.compile(r"\.md\b")
 
 
 def result_text(record: dict) -> str:
@@ -43,47 +51,53 @@ def call_arguments(record: dict) -> dict:
     return {}
 
 
-def is_doc_call(name: str, arguments: dict, cwd: Path) -> bool:
-    """文档口径：Read 仓库内 .md；Grep/Glob 显式以 .md 为目标，或作用域是 docs/ 目录。
-
-    未给 path 的 Grep/Glob 作用域是整个仓库，返回混合内容，不计入文档。
-    """
-    target = str(arguments.get("file_path") or arguments.get("path") or "")
-    pattern = str(arguments.get("pattern") or arguments.get("glob") or "")
-    if name == "Read":
-        return target.endswith(DOC_SUFFIXES) and _inside(target, cwd)
-    if name in {"Grep", "Glob"}:
-        if ".md" in target or ".md" in pattern:
-            return True
-        return target.startswith("docs/") or "/docs/" in target or target.endswith("/docs")
-    return False
+def _resolved(target: str, cwd: Path | None) -> Path | None:
+    if cwd is None:
+        return None
+    return (cwd / target).resolve()
 
 
-def _inside(target: str, cwd: Path) -> bool:
+def _inside(target: str, cwd: Path | None) -> bool:
+    resolved = _resolved(target, cwd)
+    if resolved is None:
+        return False
     try:
-        Path(str(target)).resolve().relative_to(cwd.resolve())
+        resolved.relative_to(cwd.resolve())
     except (ValueError, OSError):
         return False
     return True
 
 
-def relative_doc(target: str, cwd: Path) -> str:
+def _docs_scoped(target: str) -> bool:
+    normalized = target.rstrip("/")
+    return (normalized == "docs" or normalized.startswith("docs/")
+            or "/docs/" in normalized or normalized.endswith("/docs"))
+
+
+def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
+    """文档口径判定；cwd 未知时一律不计入（否则仓库外 .md 会被误算成文档）。"""
+    if cwd is None:
+        return False
+    target = str(arguments.get("file_path") or arguments.get("path") or "")
+    if name == "Read":
+        return target.endswith(".md") and _inside(target, cwd)
+    if name == "Grep":
+        return bool(target) and (target.endswith(".md") or _docs_scoped(target))
+    if name == "Glob":
+        pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
+        return MARKDOWN.search(target) is not None or MARKDOWN.search(pattern) is not None \
+            or _docs_scoped(target)
+    return False
+
+
+def relative_doc(target: str, cwd: Path | None) -> str:
+    resolved = _resolved(target, cwd)
+    if resolved is None:
+        return str(target)
     try:
-        return Path(str(target)).resolve().relative_to(cwd.resolve()).as_posix()
+        return resolved.relative_to(cwd.resolve()).as_posix()
     except (ValueError, OSError):
         return str(target)
-
-
-def tokenizer_estimate(texts: list[str]) -> dict:
-    """scripts/ 保持 stdlib-only：没有 tiktoken 就明确留空，不伪造 token 数。"""
-    try:
-        import tiktoken  # noqa: PLC0415
-    except ImportError:
-        return {"method": None, "tokens": None,
-                "reason": "tiktoken unavailable (scripts/ stays stdlib-only); compare characters instead"}
-    encoding = tiktoken.get_encoding("o200k_base")
-    return {"method": "o200k_base", "tokens": sum(len(encoding.encode(text)) for text in texts),
-            "reason": None}
 
 
 def read_range(arguments: dict) -> dict:
@@ -94,70 +108,84 @@ def read_range(arguments: dict) -> dict:
     return {"offset": offset, "limit": limit, "lines": [start, end]}
 
 
+def is_permission_denial(text: str) -> bool:
+    return text.startswith("Error: Permission") or ("Permission to use" in text and "denied" in text)
+
+
 def summarize(path: Path, sample: str) -> dict:
     prompt = ""
     models: set[str] = set()
     inputs: list[int] = []
     tool_return_chars = 0
     doc_chars = 0
-    texts: list[str] = []
     tool_calls = 0
     calls: list[dict] = []
     doc_reads: dict[str, list[dict]] = {}
     denied = 0
+    failed = 0
     assistant_messages = 0
     last_status = None
     last_output = ""
-    cwd = Path("/")
+    cwd: Path | None = None
     pending: dict[str, dict] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get("cwd"):
-            cwd = Path(record["cwd"])
-        kind = record.get("type")
-        if kind == "message" and record.get("role") == "user" and not prompt:
-            for part in record.get("content") or []:
-                if part.get("type") == "input_text":
-                    prompt = part.get("text") or ""
-                    break
-        provider = record.get("providerData") or {}
-        if provider.get("requestModelId") or provider.get("model"):
-            models.add(provider.get("requestModelId") or provider["model"])
-        usage = (record.get("message") or {}).get("usage") or {}
-        if isinstance(usage.get("input_tokens"), int):
-            inputs.append(usage["input_tokens"])
-        if kind == "message" and record.get("role") == "assistant":
-            assistant_messages += 1
-            last_status = record.get("status")
-            last_output = "".join(part.get("text") or "" for part in record.get("content") or []
-                                  if part.get("type") == "output_text")
-        if kind == "function_call":
-            tool_calls += 1
-            pending[record.get("callId")] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
-        if kind == "function_call_result":
-            text = result_text(record)
-            texts.append(text)
-            tool_return_chars += len(text)
-            call = pending.get(record.get("callId"), {"name": record.get("name", ""), "arguments": {}})
-            name, arguments = call["name"], call["arguments"]
-            status = record.get("status")
-            if status != "completed" or text.startswith("Error: Permission"):
-                denied += 1
-            target = arguments.get("file_path") or arguments.get("path") or arguments.get("pattern") \
-                or arguments.get("glob") or ""
-            doc = is_doc_call(name, arguments, cwd)
-            entry = {"tool": name, "doc": doc, "target": relative_doc(target, cwd) if target else "",
-                     "chars": len(text), "status": status}
-            entry.update(read_range(arguments) if name == "Read" else {"offset": None, "limit": None, "lines": None})
-            calls.append(entry)
-            if doc:
-                doc_chars += len(text)
-                doc_reads.setdefault(entry["target"], []).append(entry)
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(record, dict):
+                continue
+            if isinstance(record.get("cwd"), str) and record["cwd"]:
+                cwd = Path(record["cwd"])
+            kind = record.get("type")
+            if kind == "message" and record.get("role") == "user" and not prompt:
+                content = record.get("content")
+                for part in content if isinstance(content, list) else []:
+                    if isinstance(part, dict) and part.get("type") == "input_text":
+                        prompt = part.get("text") or ""
+                        break
+            provider = record.get("providerData")
+            provider = provider if isinstance(provider, dict) else {}
+            if provider.get("requestModelId") or provider.get("model"):
+                models.add(provider.get("requestModelId") or provider["model"])
+            message = record.get("message")
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
+                inputs.append(usage["input_tokens"])
+            if kind == "message" and record.get("role") == "assistant":
+                assistant_messages += 1
+                last_status = record.get("status")
+                content = record.get("content")
+                parts = content if isinstance(content, list) else []
+                last_output = "".join(part.get("text") or "" for part in parts
+                                      if isinstance(part, dict) and part.get("type") == "output_text")
+            if kind == "function_call":
+                tool_calls += 1
+                pending[record.get("callId")] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
+            if kind == "function_call_result":
+                text = result_text(record)
+                tool_return_chars += len(text)
+                call = pending.get(record.get("callId"), {"name": record.get("name", ""), "arguments": {}})
+                name, arguments = call["name"], call["arguments"]
+                status = record.get("status")
+                if status != "completed":
+                    if is_permission_denial(text):
+                        denied += 1
+                    else:
+                        failed += 1
+                target = arguments.get("file_path") or arguments.get("path") or arguments.get("pattern") \
+                    or arguments.get("glob") or ""
+                doc = is_doc_call(name, arguments, cwd)
+                entry = {"tool": name, "doc": doc, "target": relative_doc(target, cwd) if target else "",
+                         "chars": len(text), "status": status}
+                entry.update(read_range(arguments) if name == "Read" else {"offset": None, "limit": None, "lines": None})
+                calls.append(entry)
+                if doc:
+                    doc_chars += len(text)
+                    doc_reads.setdefault(entry["target"], []).append(entry)
     return {
         "sample": sample,
         "prompt": prompt[:PROMPT_LIMIT],
@@ -166,6 +194,7 @@ def summarize(path: Path, sample: str) -> dict:
         "assistantMessages": assistant_messages,
         "completed": last_status == "completed" and bool(last_output),
         "deniedToolResults": denied,
+        "failedToolResults": failed,
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
@@ -176,7 +205,11 @@ def summarize(path: Path, sample: str) -> dict:
             "firstCallInputTokens": inputs[0] if inputs else None,
             "calls": len(inputs),
         },
-        "tokenizerEstimate": tokenizer_estimate(texts),
+        "tokenizerEstimate": {
+            "method": None,
+            "tokens": None,
+            "reason": "scripts/ 保持 stdlib-only（ci.yml 约定），不引入 tiktoken；跨模型可比指标只用字符数",
+        },
         "calls": calls,
         "docReads": doc_reads,
     }
@@ -203,10 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     for path in sorted(directory.glob("*.jsonl")):
         if path.stat().st_size == 0:
             continue
-        report = summarize(path, sample_id(path))
-        if args.model and args.model not in report["models"]:
+        sample = sample_id(path)
+        if args.sample and sample != args.sample:
             continue
-        if args.sample and report["sample"] != args.sample:
+        report = summarize(path, sample)
+        if args.model and args.model not in report["models"]:
             continue
         if report["toolReturnChars"] < args.min_chars:
             continue
@@ -221,7 +255,8 @@ def main(argv: list[str] | None = None) -> int:
               f"toolChars={report['toolReturnChars']}  docChars={report['docReturnChars']}  "
               f"peak={report['modelReportedInput']['peakInputTokens']}  "
               f"cumulative={report['modelReportedInput']['cumulativeInputTokens']}  "
-              f"denied={report['deniedToolResults']}  completed={report['completed']}")
+              f"denied={report['deniedToolResults']}  failed={report['failedToolResults']}  "
+              f"completed={report['completed']}")
         print(f"  prompt: {report['prompt'][:120]}")
         if args.show_session_ids:
             print(f"  session: {report.get('sessionFile')}")

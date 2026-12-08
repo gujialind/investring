@@ -13,15 +13,19 @@ import sys
 
 EXIT_ERROR = 2
 COMMENT_PREVIEW = 200
+GH_TIMEOUT = 60
+TIMELINE_LIMIT = 100
+SEARCH_LIMIT = 50
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
-URL_TARGET = re.compile(r"^https?://[^/]+/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:issues|pull)/(?P<number>\d+)")
+URL_TARGET = re.compile(
+    r"^https?://[^/]+/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
 PR_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
 LINKED_PR_QUERY = """
 query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
     issue(number:$number){
-      timelineItems(first:100,itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){
+      timelineItems(first:%d, itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){
         nodes{
           __typename
           ... on CrossReferencedEvent{source{... on PullRequest{number title state mergedAt url headRefName mergeCommit{oid}}}}
@@ -31,10 +35,11 @@ query($owner:String!,$name:String!,$number:Int!){
     }
   }
 }
-"""
+""" % TIMELINE_LIMIT
 PASSED = {"SUCCESS"}
 FAILED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 SKIPPED = {"SKIPPED", "CANCELLED", "STALE", "NEUTRAL"}
+PENDING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
 
 
 class StatusError(RuntimeError):
@@ -47,7 +52,10 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
     command = ["gh", *args]
     if repo:
         command += ["--repo", repo]
-    proc = subprocess.run(command, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise StatusError(f"gh {args[0]} timed out after {GH_TIMEOUT}s") from exc
     if proc.returncode:
         detail = proc.stderr.strip()[:200]
         raise StatusError(f"gh {args[0]} failed (exit {proc.returncode}): {detail}")
@@ -55,11 +63,17 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
 
 
 def load_gh(args: list[str], repo: str | None = None):
-    return json.loads(run_gh(args, repo))
+    try:
+        return json.loads(run_gh(args, repo))
+    except json.JSONDecodeError as exc:
+        raise StatusError(f"gh {args[0]} returned non-JSON output: {exc}") from exc
 
 
 def detect_repo() -> str:
-    return load_gh(["repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
+    name = load_gh(["repo", "view", "--json", "nameWithOwner"]).get("nameWithOwner")
+    if not name:
+        raise StatusError("cannot detect repository; pass --repo owner/name")
+    return name
 
 
 def parse_target(raw: str) -> tuple[str, int, str | None]:
@@ -67,8 +81,7 @@ def parse_target(raw: str) -> tuple[str, int, str | None]:
     text = raw.strip()
     url = URL_TARGET.match(text)
     if url:
-        kind = "pr" if "/pull/" in text else "issue"
-        return kind, int(url["number"]), f"{url['owner']}/{url['repo']}"
+        return ("pr" if url["kind"] == "pull" else "issue"), int(url["number"]), f"{url['owner']}/{url['repo']}"
     hit = TARGET.match(text)
     if not hit:
         raise StatusError(f"cannot parse target: {raw!r} (use 1061, issue 1061, pr 1062 or a URL)")
@@ -76,7 +89,11 @@ def parse_target(raw: str) -> tuple[str, int, str | None]:
 
 
 def rollup(checks: list[dict] | None) -> dict | None:
-    """把 statusCheckRollup 归并成 passed / failed / pending / skipped 计数，并点名失败项。"""
+    """把 statusCheckRollup 归并成 passed / failed / pending / skipped 计数，并点名失败项。
+
+    无结论（conclusion 为空）一律归 pending；未识别的结论字符串归 failed 并点名——
+    报绿比报未知更危险。
+    """
     if checks is None:
         return None
     summary = {"total": len(checks), "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failedNames": []}
@@ -86,15 +103,18 @@ def rollup(checks: list[dict] | None) -> dict | None:
         else:
             verdict, done = check.get("conclusion") or "", check.get("status") == "COMPLETED"
         name = check.get("name") or check.get("context") or "?"
-        if not done or verdict in {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}:
+        if not done or not verdict or verdict in PENDING:
             summary["pending"] += 1
-        elif verdict in FAILED or (verdict not in PASSED | SKIPPED and verdict):
+        elif verdict in FAILED:
             summary["failed"] += 1
             summary["failedNames"].append(name)
         elif verdict in SKIPPED:
             summary["skipped"] += 1
-        else:
+        elif verdict in PASSED:
             summary["passed"] += 1
+        else:  # 未识别的结论字符串：按失败处理并点名，不静默报绿
+            summary["failed"] += 1
+            summary["failedNames"].append(name)
     return summary
 
 
@@ -127,29 +147,39 @@ def pull_request_entry(raw: dict, repo: str | None = None) -> dict:
     }
 
 
-def linked_pull_requests(repo: str, number: int) -> list[dict]:
-    """双路检索：issue 时间线（cross-referenced / connected）+ PR 标题含编号。"""
+def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
+    """双路检索：issue 时间线（cross-referenced / connected）+ PR 标题含编号。
+
+    返回 (entries, flags)；flags 记录降级与截断，机器消费者据此判断结果是否完整。
+    """
     owner, _, name = repo.partition("/")
+    flags = {"timelineQueryFailed": False, "truncated": False}
     found: dict[int, dict] = {}
     try:
         data = load_gh([
             "api", "graphql", "-f", f"query={LINKED_PR_QUERY}",
             "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
         ])
-        for node in data["data"]["repository"]["issue"]["timelineItems"]["nodes"]:
+        nodes = data["data"]["repository"]["issue"]["timelineItems"]["nodes"]
+        flags["truncated"] = len(nodes) >= TIMELINE_LIMIT
+        for node in nodes:
             subject = node.get("source") or node.get("subject") or {}
             if subject.get("number"):
                 found[subject["number"]] = subject
-    except (StatusError, KeyError, TypeError):
-        pass  # 时间线不可用时仍可用标题检索兜底
-    for raw in load_gh([
-        "pr", "list", "--state", "all", "--limit", "50",
+    except (StatusError, KeyError, TypeError) as exc:
+        flags["timelineQueryFailed"] = True
+        print(f"warning: timeline query failed ({exc}); falling back to title search only", file=sys.stderr)
+    rows = load_gh([
+        "pr", "list", "--state", "all", "--limit", str(SEARCH_LIMIT),
         "--search", f"{number} in:title",
         "--json", "number,title,state,mergedAt,mergeCommit,headRefName,url",
-    ], repo):
+    ], repo)
+    if len(rows) >= SEARCH_LIMIT:
+        flags["truncated"] = True
+    for raw in rows:
         found.setdefault(raw["number"], raw)
     entries = [pull_request_entry(raw, repo) for raw in found.values()]
-    return sorted(entries, key=lambda entry: entry["number"])
+    return sorted(entries, key=lambda entry: entry["number"]), flags
 
 
 def build_report(kind: str, number: int, repo: str) -> dict:
@@ -161,8 +191,9 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             kind = "pr"
     if kind == "issue":
         issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
-        pulls = linked_pull_requests(repo, number)
+        pulls, flags = linked_pull_requests(repo, number)
         merged = [entry for entry in pulls if entry["state"] == "MERGED" and entry["mergeCommit"]]
+        latest = max(merged, key=lambda entry: entry["mergedAt"] or "", default=None)
         return {
             "kind": "issue",
             "repo": repo,
@@ -173,9 +204,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "labels": [label["name"] for label in issue.get("labels") or []],
             "url": issue.get("url"),
             "linkedPullRequests": pulls,
-            "mergeCommit": merged[-1]["mergeCommit"] if merged else None,
-            "checks": merged[-1]["checks"] if merged else None,
+            "mergeCommit": latest["mergeCommit"] if latest else None,
+            "checks": latest["checks"] if latest else None,
             "lastComment": last_comment(issue.get("comments")),
+            **flags,
         }
     pull = load_gh(["pr", "view", str(number), "--json", PR_FIELDS], repo)
     entry = pull_request_entry(pull, repo)
@@ -194,6 +226,8 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "mergeCommit": entry["mergeCommit"],
         "checks": entry["checks"],
         "lastComment": last_comment(pull.get("comments")),
+        "timelineQueryFailed": False,
+        "truncated": False,
     }
 
 
@@ -227,6 +261,10 @@ def render(report: dict) -> str:
             lines.append(f"    branch={entry['headRefName']} mergedAt={entry['mergedAt'] or '-'} "
                          f"mergeCommit={entry['mergeCommit'] or '-'}")
             lines.append(f"    {format_checks(entry['checks'])}")
+    if report.get("timelineQueryFailed"):
+        lines.append("warning: timeline query failed; linked PRs come from title search only")
+    if report.get("truncated"):
+        lines.append("warning: result truncated at the retrieval limit; treat linked PR set as incomplete")
     comment = report["lastComment"]
     if comment:
         lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")

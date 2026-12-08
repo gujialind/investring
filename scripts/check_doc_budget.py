@@ -2,6 +2,7 @@
 
 只报告不判红：超限只标记 `over`，退出码恒为 0。体量是复核信号而非门禁
 （docs/reference/documentation.md §重构与同步），未声明 limit 的文档只给 actual。
+章节口径与 `scripts/check_context_docs.py` 对齐（先去掉代码围栏、允许标题前 0–3 个空白）。
 """
 
 import argparse
@@ -20,26 +21,30 @@ LIMITS = {
 SECTIONS = {
     "backend/AGENTS.md": (("1.3", "2"),),
 }
-HEADING = re.compile(r"^(#{1,6})\s+(\d+(?:\.\d+)*)(?!\.?\d)", re.MULTILINE)
+ATX = re.compile(r"^[ \t]{0,3}(#{1,6})\s+(.*)$", re.MULTILINE)
+NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?!\.?\d)")
 
 
-def load_managed_docs() -> tuple[str, ...]:
+def load_checker():
     path = Path(__file__).resolve().parent / "check_context_docs.py"
     spec = importlib.util.spec_from_file_location("check_context_docs", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.MANAGED_DOCS
+    return module
 
 
 def non_whitespace(text: str) -> int:
     return len(re.sub(r"\s+", "", text))
 
 
-def section_text(text: str, number: str) -> str:
-    """取编号章节正文：从该编号标题到下一个同级或更高级标题之前。"""
-    headings = list(HEADING.finditer(text))
+def section_text(text: str, number: str, checker=None) -> str:
+    """取编号章节正文：从该编号标题到下一个同级或更高级标题之前（不论其是否编号）。"""
+    if checker is not None:
+        text = checker.without_fences(text)
+    headings = list(ATX.finditer(text))
     for index, heading in enumerate(headings):
-        if heading[2] != number:
+        numbered = NUMBERED.match(heading[2].strip())
+        if not numbered or numbered[1] != number:
             continue
         level = len(heading[1])
         end = len(text)
@@ -51,17 +56,19 @@ def section_text(text: str, number: str) -> str:
     return ""
 
 
-def parse_limits(values: list[str]) -> dict[str, int]:
+def parse_limits(values: list[str], docs: tuple[str, ...]) -> dict[str, int]:
     limits = dict(LIMITS)
     for value in values:
         path, _, limit = value.rpartition("=")
         if not path or not limit.isdigit():
             raise ValueError(f"invalid --limit {value!r} (use PATH=N)")
+        if path not in docs:
+            raise ValueError(f"--limit path {path!r} is not a managed document")
         limits[path] = int(limit)
     return limits
 
 
-def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int]) -> list[dict]:
+def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker=None) -> list[dict]:
     rows = []
     for name in docs:
         path = root / name
@@ -73,8 +80,13 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int]) -> list[d
         rows.append(_row(name, "file", non_whitespace(text), limits.get(name)))
         for numbers in SECTIONS.get(name, ()):
             scope = "§" + "+§".join(numbers)
-            actual = sum(non_whitespace(section_text(text, number)) for number in numbers)
-            rows.append(_row(name, scope, actual, None))
+            parts = [section_text(text, number, checker) for number in numbers]
+            if any(not part for part in parts):
+                # 章节找不到时不得报 0：那会让基线看起来像一次合法测量。
+                rows.append({"path": name, "scope": scope, "actual": None, "limit": None,
+                             "headroom": None, "over": None, "missing": True})
+                continue
+            rows.append(_row(name, scope, sum(non_whitespace(part) for part in parts), None))
     return rows
 
 
@@ -95,8 +107,9 @@ def render(rows: list[dict]) -> str:
     for row in rows:
         limit = "-" if row["limit"] is None else str(row["limit"])
         headroom = "-" if row["headroom"] is None else str(row["headroom"])
+        actual = "-" if row["actual"] is None else str(row["actual"])
         note = "missing" if row["missing"] else ("over" if row["over"] else "")
-        lines.append(f"{row['path']:<48} {row['scope']:<10} {str(row['actual']):>8} {limit:>8} {headroom:>9}  {note}")
+        lines.append(f"{row['path']:<48} {row['scope']:<10} {actual:>8} {limit:>8} {headroom:>9}  {note}")
     return "\n".join(lines)
 
 
@@ -108,8 +121,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=str(REPO_ROOT), help="仓库根目录")
     args = parser.parse_args(argv)
     try:
-        limits = parse_limits(args.limit)
-        rows = measure(Path(args.root).resolve(), load_managed_docs(), limits)
+        root = Path(args.root).resolve()
+        if not root.is_dir():
+            raise ValueError(f"--root {args.root!r} is not a directory")
+        checker = load_checker()
+        limits = parse_limits(args.limit, checker.MANAGED_DOCS)
+        rows = measure(root, checker.MANAGED_DOCS, limits, checker)
     except (ValueError, OSError) as exc:
         print(f"doc budget report failed: {exc}", file=sys.stderr)
         return 2
