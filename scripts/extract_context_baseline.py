@@ -100,12 +100,14 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     if name == "Read":
         return target.endswith(".md") and _inside(target, cwd)
     if name == "Grep":
-        return bool(target) and _inside(target, cwd) and (target.endswith(".md") or _docs_scoped(target))
+        rel = relative_doc(target, cwd) if target else ""
+        return bool(target) and _inside(target, cwd) and (rel.endswith(".md") or _docs_scoped(rel))
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = _inside(target, cwd) if target else _pattern_in_repo(pattern)
-        return in_repo and (target.endswith(".md") or MARKDOWN.search(pattern) is not None
-                            or _docs_scoped(target) or _docs_scoped(pattern))
+        rel = relative_doc(target, cwd) if target else ""
+        return in_repo and (rel.endswith(".md") or MARKDOWN.search(pattern) is not None
+                            or _docs_scoped(rel) or _docs_scoped(pattern))
     return False
 
 
@@ -120,15 +122,23 @@ def relative_doc(target: str, cwd: Path | None) -> str:
 
 
 def read_range(arguments: dict) -> dict:
-    """offset 缺省按 1 起；limit 缺省表示读到文件末尾。"""
+    """offset 缺省按 1 起；limit 缺省表示读到文件末尾。
+
+    非正数与 bool 一律按缺省处理，避免导出 [1, 0] 之类的倒挂区间（原始值仍保留供排查）。
+    """
     offset, limit = arguments.get("offset"), arguments.get("limit")
-    start = offset if isinstance(offset, int) else 1
-    end = start + limit - 1 if isinstance(limit, int) else None
+    valid_offset = isinstance(offset, int) and not isinstance(offset, bool) and offset >= 1
+    valid_limit = isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+    start = offset if valid_offset else 1
+    end = start + limit - 1 if valid_limit else None
     return {"offset": offset, "limit": limit, "lines": [start, end]}
 
 
 def is_permission_denial(text: str) -> bool:
-    return text.startswith("Error: Permission") or ("Permission to use" in text and "denied" in text)
+    """只在错误形状的返回里判定：成功返回的大段内容可能引用拒绝文案，不能按子串误判。"""
+    if text.startswith("Error: Permission"):
+        return True
+    return text.startswith("Error") and "Permission to use" in text and "denied" in text
 
 
 def session_cwd(path: Path) -> Path | None:

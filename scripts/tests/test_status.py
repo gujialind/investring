@@ -168,6 +168,17 @@ def test_last_comment_reports_preview_and_length():
     assert len(comment["bodyPreview"]) == status.COMMENT_PREVIEW
 
 
+def test_last_comment_strips_control_characters_and_newlines():
+    comment = status.last_comment([
+        {"author": {"login": "a"}, "createdAt": "t", "url": "u",
+         "body": "line1\nline2\x1b[31mred\x00"},
+    ])
+    assert "\n" not in comment["bodyPreview"]
+    assert "\x1b" not in comment["bodyPreview"]
+    assert "\x00" not in comment["bodyPreview"]
+    assert comment["bodyLength"] == len("line1\nline2\x1b[31mred\x00")
+
+
 def test_last_comment_is_none_when_empty():
     assert status.last_comment([]) is None
 
@@ -218,6 +229,30 @@ def test_build_issue_report_ignores_title_search_for_top_level_merge(monkeypatch
     report = status.build_report("issue", 1061, "gujialind/investring")
     assert [entry["source"] for entry in report["linkedPullRequests"]] == ["titleSearch"]
     assert report["mergeCommit"] is None
+
+
+def test_closing_reference_url_from_other_repo_is_not_a_match():
+    repo = "gujialind/investring"
+    assert status._closing_reference_matches(
+        {"number": 1061, "url": "https://github.com/other/repo/issues/1061"}, repo, 1061) is False
+    assert status._closing_reference_matches(
+        {"number": 1061, "url": "https://github.com/gujialind/investring/issues/1061"}, repo, 1061) is True
+
+
+def test_explicit_issue_target_on_pull_request_is_rejected(monkeypatch):
+    payload = _issue(number=1062)
+    payload["url"] = "https://github.com/gujialind/investring/pull/1062"
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=payload, pulls={1062: _pull(number=1062)}))
+    with pytest.raises(status.StatusError) as excinfo:
+        status.build_report("issue", 1062, "gujialind/investring")
+    assert "is a pull request" in str(excinfo.value)
+
+
+def test_top_level_checks_are_marked_unknown_without_verified_closing_pr(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue()))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["checksUnknown"] is True
+    assert "checks: unknown" in status.render(report)
 
 
 def test_closing_reference_from_other_repo_is_not_authoritative(monkeypatch):

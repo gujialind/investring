@@ -99,6 +99,27 @@ def test_is_doc_call_rejects_home_relative_targets():
     assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md", "path": "~/docs"}, cwd)
 
 
+def test_is_doc_call_classifies_on_normalized_path():
+    """docs/../src 解析后不在 docs 下，不得按原始字符串算作文档。"""
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Grep", {"path": "docs/../src"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.py", "path": "docs/../src"}, cwd)
+    assert baseline.is_doc_call("Grep", {"path": "docs/reference"}, cwd)
+
+
+def test_permission_denial_requires_error_shaped_output():
+    assert baseline.is_permission_denial("Error: Permission to use Read has been denied")
+    assert baseline.is_permission_denial("Error: something\nPermission to use Grep was denied")
+    assert not baseline.is_permission_denial("文档正文引用：Permission to use Read has been denied")
+
+
+def test_read_range_rejects_non_positive_and_boolean_values():
+    assert baseline.read_range({"offset": 0, "limit": 0})["lines"] == [1, None]
+    assert baseline.read_range({"offset": -5, "limit": -3})["lines"] == [1, None]
+    assert baseline.read_range({"offset": True, "limit": True})["lines"] == [1, None]
+    assert baseline.read_range({"offset": 70, "limit": 30})["lines"] == [70, 99]
+
+
 def test_is_doc_call_counts_docs_scoped_glob_pattern():
     cwd = Path(CWD)
     assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)

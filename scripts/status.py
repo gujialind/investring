@@ -22,6 +22,7 @@ SEARCH_LIMIT = 50
 COMMENTS_LIMIT = 100
 DETAIL_LIMIT = 20
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 URL_TARGET = re.compile(
     r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)(?:$|[/?#])")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
@@ -143,12 +144,14 @@ def last_comment(comments: list[dict] | None) -> dict | None:
         return None
     comment = comments[-1]
     body = comment.get("body") or ""
+    # 评论正文来自远端任意用户：清掉控制字符与换行，避免终端转义注入与按行渲染被打乱。
+    preview = CONTROL.sub("", body).replace("\n", " ")[:COMMENT_PREVIEW]
     return {
         "author": (comment.get("author") or {}).get("login"),
         "createdAt": comment.get("createdAt"),
         "url": comment.get("url"),
         "bodyLength": len(body),
-        "bodyPreview": body[:COMMENT_PREVIEW],
+        "bodyPreview": preview,
     }
 
 
@@ -161,6 +164,11 @@ def _closing_reference_matches(ref: dict, repo: str | None, issue_number: int | 
     if ref.get("number") != issue_number:
         return False
     reference_repo = ref.get("repository")
+    if not isinstance(reference_repo, dict) and isinstance(ref.get("url"), str):
+        # gh 只导出 id/number/url：仓库从 url 推导，避免他仓同号 issue 被当成本仓关闭依据。
+        match = URL_TARGET.match(ref["url"])
+        if match:
+            reference_repo = {"nameWithOwner": f"{match['owner']}/{match['repo']}"}
     if not isinstance(reference_repo, dict) or repo is None:
         return True
     name_with_owner = reference_repo.get("nameWithOwner")
@@ -353,6 +361,9 @@ def build_report(kind: str, number: int, repo: str) -> dict:
     if kind == "issue":
         if issue is None:
             issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
+        if _url_is_pull_request(issue.get("url") if isinstance(issue, dict) else None):
+            # gh 的 issue view 对 PR 也会成功返回；显式要求 issue 时不得输出一份"PR 当 issue"的报告。
+            raise StatusError(f"#{number} is a pull request, not an issue (use `pr {number}`)")
         pulls, flags = linked_pull_requests(repo, number)
         candidates = [entry for entry in pulls
                       if entry["source"] == "timeline" and entry["closesIssue"]
@@ -379,8 +390,11 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "labels": [label["name"] for label in issue.get("labels") or []],
             "url": issue.get("url"),
             "linkedPullRequests": pulls,
+            "mergedAt": None,
+            "closingIssues": [],
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
+            "checksUnknown": latest is None,
             # 顶层字段未知（没有任何可核实的关闭引用）时为 true；有核实结果时为 false。
             "closingReferenceUnverified": latest is None and unverified_seen,
             # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
@@ -406,6 +420,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "closingIssues": [_closing_reference(ref) for ref in pull.get("closingIssuesReferences") or []],
         "mergeCommit": entry["mergeCommit"],
         "checks": entry["checks"],
+        "checksUnknown": False,
         "lastComment": last_comment(comments),
         "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
         "timelineQueryFailed": False,
@@ -442,7 +457,10 @@ def render(report: dict) -> str:
             for ref in refs) or "-"
         lines.append(f"closingIssues: {rendered}")
     lines.append(f"mergeCommit: {report['mergeCommit'] or '-'}")
-    lines.append(format_checks(report["checks"]))
+    if report.get("checksUnknown"):
+        lines.append("checks: unknown (no verified closing pull request)")
+    else:
+        lines.append(format_checks(report["checks"]))
     pulls = report["linkedPullRequests"]
     if report["kind"] == "issue":
         lines.append(f"linked PRs: {len(pulls)}")
