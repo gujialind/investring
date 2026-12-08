@@ -220,11 +220,10 @@ def summarize(path: Path, sample: str) -> dict:
                     "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]
                 status = record.get("status")
-                if status != "completed":
-                    if is_permission_denial(text):
-                        denied += 1
-                    else:
-                        failed += 1
+                if is_permission_denial(text):
+                    denied += 1  # 拒绝可能以任意 status 返回，不能只在非 completed 时才判定
+                elif status is not None and status != "completed":
+                    failed += 1  # status 缺失属于形状未知，不计入失败
                 target = str(arguments.get("file_path") or arguments.get("path") or "")
                 if not target and name == "Glob":
                     target = str(arguments.get("glob") or arguments.get("pattern") or "")

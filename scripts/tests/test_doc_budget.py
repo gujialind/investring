@@ -95,8 +95,14 @@ def test_measure_adds_declared_section_rows(tree, monkeypatch):
     assert section["limit"] is None
 
 
+def test_parse_limits_rejects_section_path_outside_managed_docs():
+    with pytest.raises(ValueError) as excinfo:
+        budget.parse_limits([], ("AGENTS.md",))
+    assert "built-in section path" in str(excinfo.value)
+
+
 def test_parse_limits_overrides_and_validates():
-    docs = ("AGENTS.md", "docs/a.md")
+    docs = ("AGENTS.md", "backend/AGENTS.md", "docs/a.md")
     assert budget.parse_limits(["docs/a.md=120"], docs)["docs/a.md"] == 120
     assert budget.parse_limits([], docs) == budget.LIMITS
     with pytest.raises(ValueError):

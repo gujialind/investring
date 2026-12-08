@@ -77,6 +77,10 @@ def parse_limits(values: list[str], docs: tuple[str, ...]) -> dict[str, int]:
         # 内置预算同样要校验：受管文档改名后若静默丢弃，唯一真实预算会变成"0 with limit"的假绿报告。
         if name not in docs:
             raise ValueError(f"built-in limit path {name!r} is not a managed document")
+    for name in SECTIONS:
+        # 章节基线条目也不能静默消失，否则 Phase 2 复测会与归档基线失去可比性。
+        if name not in docs:
+            raise ValueError(f"built-in section path {name!r} is not a managed document")
     for value in values:
         path, _, limit = value.rpartition("=")
         if not path or not (limit.isascii() and limit.isdigit()):

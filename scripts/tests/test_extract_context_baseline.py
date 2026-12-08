@@ -194,6 +194,19 @@ def test_summarize_separates_permission_denial_from_other_failures(tmp_path):
     assert report["failedToolResults"] == 1
 
 
+def test_summarize_does_not_count_status_less_results_as_failures(tmp_path):
+    path = _write(tmp_path, [
+        _call("c1", "Read", {"file_path": f"{CWD}/AGENTS.md"}),
+        {"type": "function_call_result", "callId": "c1", "name": "Read", "cwd": CWD,
+         "output": {"type": "text", "text": "d" * 100}},
+        _call("c2", "Read", {"file_path": f"{CWD}/AGENTS.md"}),
+        _result("c2", "Read", "Error: Permission to use Read has been denied", status="completed"),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["failedToolResults"] == 0
+    assert report["deniedToolResults"] == 1  # 拒绝文本即使 status=completed 也要计数
+
+
 def test_summarize_does_not_classify_docs_without_known_cwd(tmp_path):
     path = _write(tmp_path, [
         {"type": "function_call", "callId": "c1", "name": "Read",
