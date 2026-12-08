@@ -375,6 +375,25 @@ def test_verification_budget_is_capped_and_flagged(monkeypatch):
     assert "verification capped" in status.render(report)
 
 
+def test_degraded_discovery_without_candidates_is_not_reported_as_absent(monkeypatch):
+    """时间线查询失败且标题检索无命中时，不得断言"没有关闭 PR"。"""
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={},
+                                                 graphql_error=status.StatusError("boom")))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["linkedPullRequests"] == []
+    assert report["mergeCommit"] is None
+    assert report["closingReferenceUnverified"] is True
+
+
+def test_last_comment_prefers_newest_created_at():
+    comment = status.last_comment([
+        {"author": {"login": "old"}, "createdAt": "2026-12-01T00:00:00Z", "url": "u1", "body": "旧"},
+        {"author": {"login": "new"}, "createdAt": "2026-12-09T00:00:00Z", "url": "u2", "body": "新"},
+        {"author": {"login": "mid"}, "createdAt": "2026-12-05T00:00:00Z", "url": "u3", "body": "中"},
+    ])
+    assert comment["author"] == "new"
+
+
 def test_render_scrubs_remote_controlled_strings(monkeypatch):
     pull = _pull(number=1062)
     pull["title"] = "evil\x1b[31m\nfake: 0 failed"

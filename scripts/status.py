@@ -68,11 +68,13 @@ class StatusError(RuntimeError):
 
 
 _deadline: float | None = None
+_budget_seconds: float = GLOBAL_BUDGET
 
 
 def start_budget(seconds: float = GLOBAL_BUDGET) -> None:
     """给整次查询设总墙钟预算；超时后剩余的 gh 调用直接放弃（按降级或 exit 2 处理）。"""
-    global _deadline
+    global _deadline, _budget_seconds
+    _budget_seconds = seconds
     _deadline = time.monotonic() + seconds
 
 
@@ -84,7 +86,7 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
     if shutil.which("gh") is None:
         raise StatusError("gh CLI not found in PATH")
     if budget_exceeded():
-        raise StatusError(f"global time budget ({GLOBAL_BUDGET}s) exceeded before gh {args[0]}")
+        raise StatusError(f"global time budget ({_budget_seconds:g}s) exceeded before gh {args[0]}")
     command = ["gh", *args]
     if repo:
         command += ["--repo", repo]
@@ -168,7 +170,11 @@ def rollup(checks: list[dict] | None) -> dict | None:
 def last_comment(comments: list[dict] | None) -> dict | None:
     if not comments:
         return None
-    comment = comments[-1]
+    usable = [item for item in comments if isinstance(item, dict)]
+    if not usable:
+        return None
+    # 不依赖 gh 的返回顺序：按 createdAt 取最新，避免分页/排序变化把旧评论当成最新。
+    comment = max(usable, key=lambda item: item.get("createdAt") or "")
     body = comment.get("body") or ""
     # 评论正文来自远端任意用户：清掉控制字符与换行，避免终端转义注入与按行渲染被打乱。
     preview = CONTROL.sub("", body).replace("\n", " ")[:COMMENT_PREVIEW]
@@ -222,6 +228,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         "detailQueryFailed": False,
         "detailSkipped": False,
         "checksNotQueried": False,
+        "detailQueried": False,
         "source": source,
     }
     needs_detail = "statusCheckRollup" in raw or raw.get("state") == "MERGED" or source == "timeline"
@@ -233,6 +240,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     detail = raw if "statusCheckRollup" in raw else None
     if detail is None:
         try:
+            entry["detailQueried"] = True  # 预算只统计真正发起过的查询
             detail = load_gh(["pr", "view", str(number), "--json", PR_DETAIL_FIELDS], detail_repo)
         except StatusError as exc:
             print(f"warning: detail query failed for {detail_repo}#{number}: {scrub(str(exc))}",
@@ -255,8 +263,8 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
 
 
 def _detail_attempted(entry: dict) -> bool:
-    """明细是否真的发起过查询（含查询失败）；预算按实际发起的查询计数。"""
-    return not entry["checksNotQueried"] or entry["detailQueryFailed"]
+    """明细查询是否真的发起过；预算按实际发起的查询计数（内嵌明细的条目不占预算）。"""
+    return bool(entry.get("detailQueried"))
 
 
 def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
@@ -265,8 +273,8 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     返回 (entries, flags)；flags 记录降级与截断，机器消费者据此判断结果是否完整。
     """
     owner, _, name = repo.partition("/")
-    flags = {"timelineQueryFailed": False, "truncated": False, "titleSearchOnly": False,
-             "detailTruncated": False}
+    flags = {"timelineQueryFailed": False, "timelineTruncated": False, "truncated": False,
+             "titleSearchOnly": False, "detailTruncated": False}
     timeline: dict[tuple[str, int], dict] = {}
     try:
         data = load_gh([
@@ -275,6 +283,7 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
         ])
         nodes = data["data"]["repository"]["issue"]["timelineItems"]["nodes"]
         flags["truncated"] = len(nodes) >= TIMELINE_LIMIT
+        flags["timelineTruncated"] = len(nodes) >= TIMELINE_LIMIT
         for node in nodes:
             if not isinstance(node, dict):
                 continue
@@ -285,6 +294,7 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     except (StatusError, KeyError, TypeError, AttributeError) as exc:
         timeline.clear()  # 半成品不得冒充时间线结果，否则降级标记与数据自相矛盾
         flags["truncated"] = False  # 时间线数据已丢弃，截断标记不再成立（pr list 仍可再次置真）
+        flags["timelineTruncated"] = False
         flags["timelineQueryFailed"] = True
         print(f"warning: timeline query failed ({scrub(str(exc))}); falling back to title search only",
               file=sys.stderr)
@@ -412,7 +422,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
                       and entry["state"] == "MERGED" and entry["mergeCommit"]]
         candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
         latest = None
-        unverified_seen = False
+        verification_uncertain = False
         verification_truncated = len(candidates) > VERIFY_LIMIT
         for candidate in candidates[:VERIFY_LIMIT]:  # 复核预算：避免上百次串行 GraphQL 拖死查询
             verdict = verify_closing_reference(repo, candidate["number"], number)
@@ -420,9 +430,11 @@ def build_report(kind: str, number: int, repo: str) -> dict:
                 latest = candidate
                 break
             if verdict is None:
-                unverified_seen = True
+                verification_uncertain = True
         if verification_truncated and latest is None:
-            unverified_seen = True  # 预算内没核实出结果：不能断言"没有关闭 PR"
+            verification_uncertain = True  # 预算内没核实出结果：不能断言"没有关闭 PR"
+        # 发现阶段本身降级（时间线查询失败或被截断）时，"没找到关闭 PR"同样只是未知。
+        discovery_degraded = bool(flags["timelineQueryFailed"] or flags["timelineTruncated"])
         comments = issue.get("comments")
         return {
             "kind": "issue",
@@ -439,10 +451,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
             "checksUnknown": latest is None or latest["checksNotQueried"],
-            # 顶层字段未知（没有任何可核实的关闭引用）时为 true；有核实结果时为 false。
-            "closingReferenceUnverified": latest is None and unverified_seen,
+            # 顶层字段未知（没有可核实的关闭引用，或发现/复核阶段降级）时为 true。
+            "closingReferenceUnverified": latest is None and (verification_uncertain or discovery_degraded),
             # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
-            "newerCandidateUnverified": latest is not None and unverified_seen,
+            "newerCandidateUnverified": latest is not None and verification_uncertain,
             "verificationTruncated": verification_truncated,
             "lastComment": last_comment(comments),
             "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
@@ -469,6 +481,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "lastComment": last_comment(comments),
         "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
         "timelineQueryFailed": False,
+        "timelineTruncated": False,
         "truncated": False,
         "titleSearchOnly": False,
         "detailTruncated": entry["detailSkipped"] or entry["detailQueryFailed"],
@@ -591,8 +604,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(scrub_payload(report), ensure_ascii=False, indent=2) if args.json
               else render(report))
     except BrokenPipeError:  # 管道被 head 之类提前关闭：不算查询失败
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())  # 防止解释器退出时再次 flush 失败（exit 120）
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())  # 防止解释器退出时再次 flush 失败（exit 120）
+            os.close(devnull)
+        except (OSError, ValueError):
+            pass  # stdout 无真实 fd（进程内重定向）时放弃恢复，仍按成功返回
         return 0
     return 0
 

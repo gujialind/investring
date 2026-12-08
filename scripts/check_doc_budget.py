@@ -177,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
           f"({len(rows)} rows incl. section scopes; report-only, exit 0)")
     for row in over:
         print(f"  over: {row['path']} actual={row['actual']} limit={row['limit']} headroom={row['headroom']}")
+    for row in rows:
+        if row["scope"] != "file" and row["missing"]:
+            print(f"  missing section: {row['path']} {row['scope']}")
     return 0
 
 

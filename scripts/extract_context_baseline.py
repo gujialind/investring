@@ -225,8 +225,9 @@ def summarize(path: Path, sample: str) -> dict:
                 for part in content if isinstance(content, list) else []:
                     if isinstance(part, dict) and part.get("type") == "input_text":
                         text = part.get("text")
-                        prompt = text if isinstance(text, str) else ""
-                        break
+                        if isinstance(text, str) and text:  # 取第一条非空 input_text，避免被空片段抢占
+                            prompt = text
+                            break
             provider = record.get("providerData")
             provider = provider if isinstance(provider, dict) else {}
             model_id = provider.get("requestModelId") or provider.get("model")
