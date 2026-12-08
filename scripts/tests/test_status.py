@@ -355,6 +355,50 @@ def test_detail_cap_marks_entries_as_skipped(monkeypatch):
     assert any(entry["detailSkipped"] for entry in report["linkedPullRequests"])
 
 
+def test_skipped_detail_entries_report_checks_as_not_queried(monkeypatch):
+    nodes = [{"__typename": "ConnectedEvent", "subject": {"number": n}} for n in range(1, status.DETAIL_LIMIT + 3)]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={}, graphql_nodes=nodes))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    skipped = [entry for entry in report["linkedPullRequests"] if entry["detailSkipped"]]
+    assert skipped
+    assert all(entry["checksNotQueried"] is True for entry in skipped)
+    assert "checks: not queried" in status.render(report)
+
+
+def test_detail_budget_prioritizes_newest_merged_pull_request(monkeypatch):
+    """时间线按最旧在前返回；预算耗尽时必须先给已合并且最新的那条。"""
+    nodes = []
+    for index in range(1, status.DETAIL_LIMIT + 2):
+        nodes.append({"__typename": "ConnectedEvent", "subject": {
+            "number": index, "state": "OPEN", "mergedAt": None,
+            "repository": {"nameWithOwner": "gujialind/investring"}}})
+    nodes.append({"__typename": "ConnectedEvent", "subject": {
+        "number": 2000, "state": "MERGED", "mergedAt": "2026-12-09T00:00:00Z",
+        "mergeCommit": {"oid": "b" * 40}, "repository": {"nameWithOwner": "gujialind/investring"}}})
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={
+        2000: _pull(number=2000, merged_at="2026-12-09T00:00:00Z"),
+    }, graphql_nodes=nodes))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["mergeCommit"] == "a" * 40
+    assert report["closingReferenceUnverified"] is False
+
+
+def test_failed_detail_query_reports_checks_as_not_queried(monkeypatch):
+    def fake(args, repo=None):
+        if args[:2] == ["pr", "view"]:
+            raise status.StatusError("gh pr view failed (exit 1): rate limited")
+        return FakeGh(issue=_issue(), pulls={}, graphql_nodes=[
+            {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        ])(args, repo)
+
+    monkeypatch.setattr(status, "load_gh", fake)
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    entry = report["linkedPullRequests"][0]
+    assert entry["detailQueryFailed"] is True
+    assert entry["checksNotQueried"] is True
+    assert "checks: not queried" in status.render(report)
+
+
 def test_build_issue_report_uses_timeline_repository_for_detail_fetch(monkeypatch):
     fake = FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
         {"__typename": "CrossReferencedEvent",

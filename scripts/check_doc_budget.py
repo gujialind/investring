@@ -73,6 +73,10 @@ def section_text(text: str, number: str, checker) -> str:
 
 def parse_limits(values: list[str], docs: tuple[str, ...]) -> dict[str, int]:
     limits = dict(LIMITS)
+    for name in limits:
+        # 内置预算同样要校验：受管文档改名后若静默丢弃，唯一真实预算会变成"0 with limit"的假绿报告。
+        if name not in docs:
+            raise ValueError(f"built-in limit path {name!r} is not a managed document")
     for value in values:
         path, _, limit = value.rpartition("=")
         if not path or not (limit.isascii() and limit.isdigit()):

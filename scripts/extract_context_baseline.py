@@ -166,7 +166,7 @@ def summarize(path: Path, sample: str) -> dict:
     last_status = None
     last_output = ""
     cwd: Path | None = session_cwd(path)
-    pending: dict[str, dict] = {}
+    pending: dict[str | int, dict] = {}
     with path.open(encoding="utf-8", errors="replace") as handle:
         for line in handle:
             if not line.strip():

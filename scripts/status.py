@@ -193,7 +193,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     needs_detail = "statusCheckRollup" in raw or raw.get("state") == "MERGED" or source == "timeline"
     if not needs_detail or not allow_detail:
         entry["detailSkipped"] = needs_detail and not allow_detail
-        entry["checksNotQueried"] = not needs_detail
+        entry["checksNotQueried"] = True  # 两条早退路径都没有 checks：未知 ≠ 没有
         return entry
     entry["checksNotQueried"] = False
     detail = raw if "statusCheckRollup" in raw else None
@@ -203,6 +203,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         except StatusError as exc:
             print(f"warning: detail query failed for {detail_repo}#{number}: {exc}", file=sys.stderr)
             entry["detailQueryFailed"] = True
+            entry["checksNotQueried"] = True
             return entry
     entry["checks"] = rollup(detail.get("statusCheckRollup"))
     for field in ("title", "state", "mergedAt", "headRefName", "url"):
@@ -253,7 +254,11 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     if len(rows) >= SEARCH_LIMIT:
         flags["truncated"] = True
     entries = []
-    for raw in timeline.values():
+    # 明细预算优先给已合并且最新的 PR：时间线按最旧在前返回，预算耗尽时不能把权威结论所在的那条跳过。
+    prioritized = sorted(timeline.values(),
+                         key=lambda raw: (raw.get("state") == "MERGED", raw.get("mergedAt") or ""),
+                         reverse=True)
+    for raw in prioritized:
         entries.append(pull_request_entry(raw, repo, "timeline", number, allow_detail=len(entries) < DETAIL_LIMIT))
     seen = {(key[0].lower(), key[1]) for key in timeline}
     for raw in rows:
