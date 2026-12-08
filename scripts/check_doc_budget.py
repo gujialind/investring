@@ -37,7 +37,7 @@ def load_checker():
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
-    except (SyntaxError, ImportError, OSError, ValueError, AttributeError) as exc:
+    except Exception as exc:  # 执行整个模块，导入期可能抛任意异常；一律归一为 setup 错误
         raise ValueError(f"cannot load checker module from {path}: {exc}") from exc
     for attribute in ("MANAGED_DOCS", "without_fences"):
         if not hasattr(module, attribute):
@@ -139,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         root = Path(args.root).resolve()
         if not root.is_dir():
             raise ValueError(f"--root {args.root!r} is not a directory")
+        if not (root / "AGENTS.md").is_file():
+            raise ValueError(f"--root {args.root!r} does not look like the repository root (AGENTS.md missing)")
         checker = load_checker()
         limits = parse_limits(args.limit, checker.MANAGED_DOCS)
         rows = measure(root, checker.MANAGED_DOCS, limits, checker)

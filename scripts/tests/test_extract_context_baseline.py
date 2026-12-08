@@ -209,6 +209,21 @@ def test_summarize_marks_known_cwd(tmp_path):
     assert baseline.summarize(path, "S-test")["cwdKnown"] is True
 
 
+def test_summarize_classifies_calls_seen_before_first_cwd_record(tmp_path):
+    """cwd 必须预扫确定：先于首条 cwd 记录出现的调用不得被静默漏算。"""
+    path = _write(tmp_path, [
+        {"type": "function_call", "callId": "c1", "name": "Read",
+         "arguments": json.dumps({"file_path": f"{CWD}/AGENTS.md"})},
+        {"type": "function_call_result", "callId": "c1", "name": "Read", "status": "completed",
+         "output": {"type": "text", "text": "d" * 3000}},
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["cwdKnown"] is True
+    assert report["docReturnChars"] == 3000
+    assert "AGENTS.md" in report["docReads"]
+
+
 def test_summarize_does_not_misattribute_calls_without_call_id(tmp_path):
     """callId 缺失的调用不得写进 pending，否则后续同缺 callId 的结果会错配到无关调用。"""
     path = _write(tmp_path, [

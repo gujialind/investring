@@ -26,6 +26,8 @@ URL_TARGET = re.compile(
     r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)(?:$|[/?#])")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
 PR_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
+# 关联 PR 的明细查询不需要 comments（只有顶层 pr view 的 last_comment 用），避免每次白拉 100 条正文。
+PR_DETAIL_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences"
 LINKED_PR_QUERY = """
 query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
@@ -194,7 +196,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     detail = raw if "statusCheckRollup" in raw else None
     if detail is None:
         try:
-            detail = load_gh(["pr", "view", str(number), "--json", PR_FIELDS], detail_repo)
+            detail = load_gh(["pr", "view", str(number), "--json", PR_DETAIL_FIELDS], detail_repo)
         except StatusError as exc:
             print(f"warning: detail query failed for {detail_repo}#{number}: {exc}", file=sys.stderr)
             entry["detailQueryFailed"] = True
@@ -286,6 +288,17 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
     return None if truncated else False
 
 
+def _probe_is_pull_request(repo: str, number: int) -> bool:
+    """用 REST 探针区分 issue / PR，不依赖 gh 的英文报错文案。
+
+    `repos/{repo}/issues/{number}` 对 issue 与 PR 都返回 200，只有 PR 带 `pull_request` 字段。
+    """
+    payload = load_gh(["api", f"repos/{repo}/issues/{number}"])
+    if not isinstance(payload, dict):
+        raise StatusError(f"unexpected gh payload for repos/{repo}/issues/{number}")
+    return "pull_request" in payload
+
+
 def build_report(kind: str, number: int, repo: str) -> dict:
     issue = None
     if kind == "auto":
@@ -293,8 +306,9 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
             kind = "issue"
         except StatusError as exc:
-            if "Could not resolve to an Issue" not in str(exc):
-                raise  # 鉴权/限流/超时不是「这是 PR」的信号
+            # 鉴权/限流/超时不是「这是 PR」的信号：只有 REST 探针确认是 PR 才改走 PR 分支。
+            if not _probe_is_pull_request(repo, number):
+                raise
             kind = "pr"
     if kind == "issue":
         if issue is None:
@@ -306,14 +320,14 @@ def build_report(kind: str, number: int, repo: str) -> dict:
                       and entry["state"] == "MERGED" and entry["mergeCommit"]]
         candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
         latest = None
-        unverified = False
+        unverified_seen = False
         for candidate in candidates:
             verdict = verify_closing_reference(repo, candidate["number"], number)
             if verdict is True:
                 latest = candidate
                 break
             if verdict is None:
-                unverified = True
+                unverified_seen = True
         comments = issue.get("comments")
         return {
             "kind": "issue",
@@ -327,7 +341,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "linkedPullRequests": pulls,
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
-            "closingReferenceUnverified": unverified,
+            # 顶层字段未知（没有任何可核实的关闭引用）时为 true；有核实结果时为 false。
+            "closingReferenceUnverified": latest is None and unverified_seen,
+            # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
+            "newerCandidateUnverified": latest is not None and unverified_seen,
             "lastComment": last_comment(comments),
             "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
             **flags,
@@ -356,6 +373,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "titleSearchOnly": False,
         "detailTruncated": False,
         "closingReferenceUnverified": False,
+        "newerCandidateUnverified": False,
     }
 
 
@@ -402,10 +420,14 @@ def render(report: dict) -> str:
         lines.append("warning: no timeline link found; linked PRs are title-search guesses")
     if report.get("truncated"):
         lines.append("warning: result truncated at the retrieval limit; treat linked PR set as incomplete")
+    if report.get("detailTruncated"):
+        lines.append("warning: some PR details were skipped or failed; mergeCommit/checks may be unknown, not absent")
     if report.get("commentsTruncated"):
         lines.append(f"warning: comments truncated at {COMMENTS_LIMIT}; last comment may be stale")
     if report.get("closingReferenceUnverified"):
         lines.append("warning: closing-reference verification failed; mergeCommit/checks are unknown, not absent")
+    if report.get("newerCandidateUnverified"):
+        lines.append("warning: a newer merged closing PR could not be verified; mergeCommit/checks may be stale")
     comment = report["lastComment"]
     if comment:
         lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")
@@ -425,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         kind, number, url_repo = parse_target(" ".join(args.target))
+        if args.repo and url_repo and args.repo.lower() != url_repo.lower():
+            raise StatusError(f"--repo {args.repo!r} conflicts with URL repository {url_repo!r}")
         repo = args.repo or url_repo or detect_repo()
         report = build_report(kind, number, repo)
     except StatusError as exc:

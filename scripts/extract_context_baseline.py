@@ -130,6 +130,25 @@ def is_permission_denial(text: str) -> bool:
     return text.startswith("Error: Permission") or ("Permission to use" in text and "denied" in text)
 
 
+def session_cwd(path: Path) -> Path | None:
+    """预扫一遍取会话 cwd。
+
+    增量学习会让先于首条 `cwd` 记录出现的调用被静默漏算（`cwdKnown` 仍报 true），
+    破坏 Phase 2 复测的同口径要求，因此必须先确定 cwd 再分类。
+    """
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if '"cwd"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict) and isinstance(record.get("cwd"), str) and record["cwd"]:
+                return Path(record["cwd"])
+    return None
+
+
 def summarize(path: Path, sample: str) -> dict:
     prompt = ""
     models: set[str] = set()
@@ -145,7 +164,7 @@ def summarize(path: Path, sample: str) -> dict:
     assistant_messages = 0
     last_status = None
     last_output = ""
-    cwd: Path | None = None
+    cwd: Path | None = session_cwd(path)
     pending: dict[str, dict] = {}
     with path.open(encoding="utf-8", errors="replace") as handle:
         for line in handle:

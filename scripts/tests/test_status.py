@@ -21,7 +21,7 @@ CHECKS = [
 
 class FakeGh:
     def __init__(self, issue=None, pulls=None, graphql_nodes=None, graphql_error=None, closing_nodes=None,
-                 closing_error=None):
+                 closing_error=None, probe_payload=None):
         self.issue = issue
         self.pulls = pulls or {}
         self.graphql_nodes = graphql_nodes or []
@@ -30,6 +30,9 @@ class FakeGh:
         self.closing_nodes = closing_nodes if closing_nodes is not None else [
             {"number": 1061, "repository": {"nameWithOwner": "gujialind/investring"}},
         ]
+        # REST 探针（区分 issue / PR）默认与 issue view 的结果一致：issue 不存在即视为 PR。
+        self.probe_payload = probe_payload if probe_payload is not None else (
+            {"number": 1, "pull_request": {}} if issue is None else {"number": 1})
         self.calls = []
         self.repos = []
 
@@ -38,6 +41,8 @@ class FakeGh:
         self.repos.append(repo)
         if args[0] == "repo":
             return {"nameWithOwner": "gujialind/investring"}
+        if args[0] == "api" and args[1].startswith("repos/"):
+            return self.probe_payload
         if args[0] == "api":
             query = next((arg for arg in args if arg.startswith("query=")), "")
             if "closingIssuesReferences" in query:
@@ -274,6 +279,37 @@ def test_verify_closing_reference_confirms_hit_even_when_truncated(monkeypatch):
     assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is True
 
 
+def test_older_verified_candidate_is_reported_as_possibly_stale(monkeypatch):
+    """更新的候选无法核实时不得声称顶层字段"未知"，而应标记可能过期。"""
+    pulls = {
+        1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z"),
+        1070: _pull(number=1070, merged_at="2026-12-01T00:00:00Z"),
+    }
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        {"__typename": "ConnectedEvent", "subject": {"number": 1070}},
+    ]))
+    monkeypatch.setattr(status, "verify_closing_reference",
+                        lambda repo, pr_number, issue_number: None if pr_number == 1062 else True)
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["mergeCommit"] == "a" * 40
+    assert report["closingReferenceUnverified"] is False
+    assert report["newerCandidateUnverified"] is True
+    assert "may be stale" in status.render(report)
+
+
+def test_detail_query_does_not_download_comments(monkeypatch):
+    fake = FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ])
+    monkeypatch.setattr(status, "load_gh", fake)
+    status.build_report("issue", 1061, "gujialind/investring")
+    detail_fields = next(call[call.index("--json") + 1] for call in fake.calls
+                         if call[:2] == ["pr", "view"])
+    assert "comments" not in detail_fields
+    assert "statusCheckRollup" in detail_fields
+
+
 def test_timeline_null_nodes_are_skipped(monkeypatch):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
         None,
@@ -325,6 +361,23 @@ def test_build_report_auto_falls_back_to_pull_request(monkeypatch):
     assert report["mergeCommit"] == "a" * 40
 
 
+def test_auto_does_not_treat_transport_failure_as_pull_request(monkeypatch):
+    def boom(args, repo=None):
+        raise status.StatusError("gh issue view failed (exit 1): bad credentials")
+
+    monkeypatch.setattr(status, "load_gh", boom)
+    with pytest.raises(status.StatusError) as excinfo:
+        status.build_report("auto", 1062, "gujialind/investring")
+    assert "bad credentials" in str(excinfo.value)
+
+
+def test_auto_keeps_original_error_when_probe_says_issue(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=None, probe_payload={"number": 1062}))
+    with pytest.raises(status.StatusError) as excinfo:
+        status.build_report("auto", 1062, "gujialind/investring")
+    assert "Could not resolve to an Issue" in str(excinfo.value)
+
+
 def test_build_issue_report_without_linked_pull_requests(monkeypatch):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue()))
     report = status.build_report("issue", 1061, "gujialind/investring")
@@ -353,6 +406,13 @@ def test_render_surfaces_degraded_and_truncated_warnings(monkeypatch):
     assert "timeline query failed" in text
 
 
+def test_render_warns_when_details_were_skipped(monkeypatch):
+    nodes = [{"__typename": "ConnectedEvent", "subject": {"number": n}} for n in range(1, status.DETAIL_LIMIT + 3)]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={}, graphql_nodes=nodes))
+    text = status.render(status.build_report("issue", 1061, "gujialind/investring"))
+    assert "some PR details were skipped or failed" in text
+
+
 def test_main_json_output_is_machine_readable(monkeypatch, capsys):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue()))
     assert status.main(["1061", "--json"]) == 0
@@ -374,6 +434,18 @@ def test_main_returns_error_code_when_gh_fails(monkeypatch, capsys):
 def test_main_rejects_unparsable_target(capsys):
     assert status.main(["nonsense"]) == status.EXIT_ERROR
     assert "cannot parse target" in capsys.readouterr().err
+
+
+def test_main_rejects_repo_conflicting_with_url(capsys):
+    assert status.main(["https://github.com/other/repo/issues/5", "--repo", "me/mine"]) == status.EXIT_ERROR
+    assert "conflicts with URL repository" in capsys.readouterr().err
+
+
+def test_main_accepts_repo_matching_url_case_insensitively(monkeypatch, capsys):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(number=5)))
+    assert status.main(["https://github.com/Gujialind/Investring/issues/5",
+                        "--repo", "gujialind/investring", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["number"] == 5
 
 
 def test_main_returns_error_code_on_unexpected_payload_shape(monkeypatch, capsys):

@@ -158,6 +158,13 @@ def test_invalid_root_exits_with_error_code(tmp_path):
     assert "is not a directory" in proc.stderr
 
 
+def test_wrong_but_existing_root_exits_with_error_code(tmp_path):
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path)], cwd=ROOT,
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 2
+    assert "does not look like the repository root" in proc.stderr
+
+
 def test_load_checker_reports_missing_spec_as_setup_error(monkeypatch):
     monkeypatch.setattr(budget.importlib.util, "spec_from_file_location", lambda name, path: None)
     with pytest.raises(ValueError):
