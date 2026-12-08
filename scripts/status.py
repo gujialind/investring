@@ -433,8 +433,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
                 verification_uncertain = True
         if verification_truncated and latest is None:
             verification_uncertain = True  # 预算内没核实出结果：不能断言"没有关闭 PR"
-        # 发现阶段本身降级（时间线查询失败或被截断）时，"没找到关闭 PR"同样只是未知。
-        discovery_degraded = bool(flags["timelineQueryFailed"] or flags["timelineTruncated"])
+        # 发现阶段本身降级（时间线失败/截断，或标题检索被 SEARCH_LIMIT 截断）时，
+        # "没找到关闭 PR"同样只是未知。
+        discovery_degraded = bool(flags["timelineQueryFailed"] or flags["timelineTruncated"]
+                                  or flags["truncated"])
         comments = issue.get("comments")
         return {
             "kind": "issue",

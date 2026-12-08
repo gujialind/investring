@@ -25,6 +25,22 @@ PROMPT_LIMIT = 2000
 MARKDOWN = re.compile(r"\.md(?![.\w~-])")
 
 
+def safe_text(text: str) -> str:
+    """孤立代理字符（截断预览里常见）会让 UTF-8 输出抛 UnicodeEncodeError；统一替换掉。"""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def sanitize(value):
+    """导出前递归清洗字符串，保证 --json 与文本输出都能安全写进 UTF-8。"""
+    if isinstance(value, str):
+        return safe_text(value)
+    if isinstance(value, list):
+        return [sanitize(item) for item in value]
+    if isinstance(value, dict):
+        return {key: sanitize(item) for key, item in value.items()}
+    return value
+
+
 def result_text(record: dict) -> str:
     """优先 output.text：providerData.toolResult.content 常是 ~235 字符的截断预览。
 
@@ -53,7 +69,7 @@ def arguments_malformed(record: dict) -> bool:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             return True
         return not isinstance(parsed, dict)
     return True
@@ -66,7 +82,7 @@ def call_arguments(record: dict) -> dict:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
@@ -88,7 +104,7 @@ def _inside(target: str, cwd: Path | None) -> bool:
         return False
     try:
         resolved.relative_to(cwd.resolve())
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):  # 符号链接环在 3.12 及以下抛 RuntimeError
         return False
     return True
 
@@ -131,7 +147,7 @@ def relative_doc(target: str, cwd: Path | None) -> str:
         return str(target)
     try:
         return resolved.relative_to(cwd.resolve()).as_posix()
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):
         return str(target)
 
 
@@ -176,7 +192,7 @@ def session_cwd(path: Path) -> Path | None:
                 continue
             try:
                 record = json.loads(line)
-            except (json.JSONDecodeError, RecursionError):
+            except (ValueError, RecursionError):  # 含超长整数字面量等 ValueError 变体
                 continue
             if (isinstance(record, dict) and isinstance(record.get("cwd"), str)
                     and record["cwd"] and Path(record["cwd"]).is_absolute()):
@@ -210,7 +226,7 @@ def summarize(path: Path, sample: str) -> dict:
                 continue
             try:
                 record = json.loads(line)
-            except (json.JSONDecodeError, RecursionError):
+            except (ValueError, RecursionError):
                 skipped_lines += 1
                 continue
             if not isinstance(record, dict):
@@ -359,11 +375,11 @@ def main(argv: list[str] | None = None) -> int:
     if not reports:
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
+    payload = sanitize({"reports": reports, "skippedSessions": skipped_sessions})
     if args.json:
-        print(json.dumps({"reports": reports, "skippedSessions": skipped_sessions},
-                         ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
-    for report in reports:
+    for report in payload["reports"]:
         print(f"{report['sample']}  models={','.join(report['models']) or '-'}  calls={report['modelCalls']}  "
               f"toolChars={report['toolReturnChars']}  docChars={report['docReturnChars']}  "
               f"cwdKnown={report['cwdKnown']}  "

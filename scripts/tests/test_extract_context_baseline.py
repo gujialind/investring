@@ -367,6 +367,22 @@ def test_summarize_marks_incomplete_session(tmp_path):
     assert baseline.summarize(path, "S-test")["completed"] is False
 
 
+def test_sanitize_replaces_lone_surrogates():
+    assert baseline.safe_text("ok\ud800") == "ok?"
+    payload = baseline.sanitize({"a": ["x\ud800"], "b": 1, "c": {"d": "y\udfff"}})
+    assert payload == {"a": ["x?"], "b": 1, "c": {"d": "y?"}}
+    json.dumps(payload, ensure_ascii=False)  # 不再抛 UnicodeEncodeError
+
+
+def test_summarize_skips_lines_with_oversized_integer_literals(tmp_path):
+    path = tmp_path / "session.jsonl"
+    path.write_text('{"type": "message", "n": ' + "9" * 5000 + '}\n'
+                    + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
+    report = baseline.summarize(path, "S-test")
+    assert report["skippedLines"] == 1
+    assert report["modelCalls"] == 1
+
+
 def test_summarize_skips_deeply_nested_lines(tmp_path):
     path = tmp_path / "session.jsonl"
     path.write_text("[" * 100000 + "\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
