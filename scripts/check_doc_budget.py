@@ -98,6 +98,10 @@ def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) 
         if not path.is_file():
             rows.append({"path": name, "scope": "file", "actual": None, "limit": limits.get(name),
                          "headroom": None, "over": None, "missing": True})
+            for numbers in SECTIONS.get(name, ()):
+                # 声明的章节基线条目必须显式报 missing，不能凭空消失（否则 Phase 2 对照会少行）。
+                rows.append({"path": name, "scope": "§" + "+§".join(numbers), "actual": None,
+                             "limit": None, "headroom": None, "over": None, "missing": True})
             continue
         text = path.read_text(encoding="utf-8")
         rows.append(_row(name, "file", non_whitespace(text), limits.get(name)))

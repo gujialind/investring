@@ -227,6 +227,11 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     return entry
 
 
+def _detail_attempted(entry: dict) -> bool:
+    """明细是否真的发起过查询（含查询失败）；预算按实际发起的查询计数。"""
+    return not entry["checksNotQueried"] or entry["detailQueryFailed"]
+
+
 def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     """双路检索：issue 时间线（cross-referenced / connected）+ PR 标题含编号。
 
@@ -266,13 +271,17 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     prioritized = sorted(timeline.values(),
                          key=lambda raw: (raw.get("state") == "MERGED", raw.get("mergedAt") or ""),
                          reverse=True)
+    detail_queries = 0
     for raw in prioritized:
-        entries.append(pull_request_entry(raw, repo, "timeline", number, allow_detail=len(entries) < DETAIL_LIMIT))
+        entries.append(pull_request_entry(raw, repo, "timeline", number,
+                                          allow_detail=detail_queries < DETAIL_LIMIT))
+        detail_queries += 1 if _detail_attempted(entries[-1]) else 0
     seen = {(key[0].lower(), key[1]) for key in timeline}
     for raw in rows:
         if (repo.lower(), raw["number"]) not in seen:
             entries.append(pull_request_entry(raw, repo, "titleSearch", number,
-                                               allow_detail=len(entries) < DETAIL_LIMIT))
+                                               allow_detail=detail_queries < DETAIL_LIMIT))
+            detail_queries += 1 if _detail_attempted(entries[-1]) else 0
     flags["detailTruncated"] = any(entry["detailSkipped"] or entry["detailQueryFailed"] for entry in entries)
     flags["titleSearchOnly"] = bool(entries) and not any(entry["source"] == "timeline" for entry in entries)
     return sorted(entries, key=lambda entry: (entry["repository"] or "", entry["number"])), flags
@@ -367,8 +376,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             # gh 的 issue view 对 PR 也会成功返回；显式要求 issue 时不得输出一份"PR 当 issue"的报告。
             raise StatusError(f"#{number} is a pull request, not an issue (use `pr {number}`)")
         pulls, flags = linked_pull_requests(repo, number)
+        # 权威性只取决于「确实关闭本仓该 issue」+ GraphQL 复核，与发现来源无关：
+        # 时间线降级时，标题检索命中且经核实的 PR 仍然是权威答案（降级标记另行提示）。
         candidates = [entry for entry in pulls
-                      if entry["source"] == "timeline" and entry["closesIssue"]
+                      if entry["closesIssue"]
                       and (entry["repository"] or "").lower() == repo.lower()
                       and entry["state"] == "MERGED" and entry["mergeCommit"]]
         candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
@@ -392,7 +403,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "labels": [label["name"] for label in issue.get("labels") or []],
             "url": issue.get("url"),
             "linkedPullRequests": pulls,
-            "mergedAt": None,
+            "mergedAt": latest["mergedAt"] if latest else None,
             "closingIssues": [],
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
@@ -455,6 +466,7 @@ def render(report: dict) -> str:
              f"url: {report['url']}"]
     if report["kind"] == "issue":
         lines.append(f"closedAt: {report['closedAt'] or '-'}")
+        lines.append(f"mergedAt: {report.get('mergedAt') or '-'}")
         lines.append(f"labels: {', '.join(scrub(label) for label in report['labels']) or '-'}")
     else:
         lines.append(f"mergedAt: {report['mergedAt'] or '-'}")

@@ -206,8 +206,9 @@ def summarize(path: Path, sample: str) -> dict:
                 models.add(model_id)
             message = record.get("message")
             usage = message.get("usage") if isinstance(message, dict) else None
-            if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
-                inputs.append(usage["input_tokens"])
+            tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
+            if isinstance(tokens, int) and not isinstance(tokens, bool):  # bool 是 int 子类，必须排除
+                inputs.append(tokens)
             if kind == "message" and record.get("role") == "assistant":
                 assistant_messages += 1
                 last_status = record.get("status")
@@ -219,14 +220,16 @@ def summarize(path: Path, sample: str) -> dict:
             if kind == "function_call":
                 tool_calls += 1
                 call_id = record.get("callId")
-                if isinstance(call_id, (str, int)) and call_id:
+                if (isinstance(call_id, (str, int)) and not isinstance(call_id, bool)
+                        and call_id != ""):  # 整数 0 是合法 id，不能按 falsy 丢弃
                     pending[call_id] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
             if kind == "function_call_result":
                 text = result_text(record)
                 tool_return_chars += len(text)
                 result_call_id = record.get("callId")
                 call = (pending.pop(result_call_id, None)
-                        if isinstance(result_call_id, (str, int)) else None) or {
+                        if isinstance(result_call_id, (str, int))
+                        and not isinstance(result_call_id, bool) else None) or {
                     "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]
                 status = record.get("status")

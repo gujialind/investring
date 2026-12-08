@@ -168,6 +168,29 @@ def test_read_range_defaults_offset_to_one_and_open_end():
     assert baseline.read_range({})["lines"] == [1, None]
 
 
+def test_summarize_skips_boolean_input_tokens(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "assistant", "cwd": CWD, "status": "completed",
+         "providerData": {"requestModelId": "m"}, "message": {"usage": {"input_tokens": True}},
+         "content": [{"type": "output_text", "text": "done"}]},
+        _assistant(5000),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["modelCalls"] == 1
+    assert report["modelReportedInput"]["cumulativeInputTokens"] == 5000
+
+
+def test_summarize_keeps_integer_zero_call_id(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        _call(0, "Read", {"file_path": f"{CWD}/AGENTS.md"}),
+        _result(0, "Read", "d" * 1500),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 1500
+    assert "AGENTS.md" in report["docReads"]
+
+
 def test_sample_id_is_stable_and_distinct():
     assert baseline.sample_id(Path("a.jsonl")) == baseline.sample_id(Path("a.jsonl"))
     assert baseline.sample_id(Path("a.jsonl")) != baseline.sample_id(Path("b.jsonl"))

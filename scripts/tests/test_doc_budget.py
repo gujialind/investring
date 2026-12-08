@@ -78,6 +78,14 @@ def test_measure_marks_missing_document(tree):
     assert rows[0]["actual"] is None
 
 
+def test_measure_keeps_declared_section_rows_for_missing_document(tmp_path, monkeypatch):
+    monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("1.3", "2"),))
+    rows = budget.measure(tmp_path, ("backend/AGENTS.md",), {}, CHECKER)
+    scopes = {row["scope"] for row in rows}
+    assert scopes == {"file", "§1.3+§2"}
+    assert all(row["missing"] is True for row in rows)
+
+
 def test_measure_marks_missing_section_instead_of_zero(tree, monkeypatch):
     monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("9.9",),))
     rows = budget.measure(tree, ("backend/AGENTS.md",), {}, CHECKER)

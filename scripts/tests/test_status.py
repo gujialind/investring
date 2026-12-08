@@ -219,16 +219,18 @@ def test_build_issue_report_marks_timeline_failure(monkeypatch, capsys):
     report = status.build_report("issue", 1061, "gujialind/investring")
     assert report["timelineQueryFailed"] is True
     assert report["titleSearchOnly"] is True
-    assert report["mergeCommit"] is None  # 标题检索命中不作为权威 merge commit
+    # 权威性取决于 GraphQL 核实而非发现来源：降级下经核实的标题命中仍是权威答案。
+    assert report["mergeCommit"] == "a" * 40
     assert "timeline query failed" in capsys.readouterr().err
 
 
-def test_build_issue_report_ignores_title_search_for_top_level_merge(monkeypatch):
-    pulls = {1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z")}
+def test_title_search_hit_without_closing_reference_is_not_authoritative(monkeypatch):
+    pulls = {1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z", closes=())}
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[]))
     report = status.build_report("issue", 1061, "gujialind/investring")
     assert [entry["source"] for entry in report["linkedPullRequests"]] == ["titleSearch"]
     assert report["mergeCommit"] is None
+    assert report["checksUnknown"] is True
 
 
 def test_closing_reference_url_from_other_repo_is_not_a_match():
