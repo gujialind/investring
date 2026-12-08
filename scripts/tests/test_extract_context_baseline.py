@@ -220,9 +220,11 @@ def test_summarize_counts_unmatched_results(tmp_path):
         {"type": "message", "role": "user", "cwd": CWD, "content": []},
         {"type": "function_call_result", "callId": "missing", "status": "completed", "cwd": CWD,
          "output": {"type": "text", "text": "d" * 100}},
+        {"type": "function_call_result", "callId": "missing2", "name": "Read", "status": "completed",
+         "cwd": CWD, "output": {"type": "text", "text": "d" * 100}},
     ])
     report = baseline.summarize(path, "S-test")
-    assert report["unmatchedResults"] == 1
+    assert report["unmatchedResults"] == 2  # 无 name 与"有 name 但无 arguments"都要计数
 
 
 def test_export_target_redacts_out_of_repo_paths():

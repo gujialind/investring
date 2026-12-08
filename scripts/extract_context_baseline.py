@@ -279,8 +279,11 @@ def summarize(path: Path, sample: str) -> dict:
                 matched = (pending.pop(result_call_id, None)
                            if isinstance(result_call_id, (str, int))
                            and not isinstance(result_call_id, bool) else None)
-                if matched is None and not record.get("name") and not record.get("arguments"):
-                    unmatched_results += 1  # 既无匹配调用、自身也无可用 name/arguments：文档口径必然失真
+                if matched is None and (not record.get("name")
+                                        or (record.get("name") in ("Read", "Grep", "Glob")
+                                            and not call_arguments(record))):
+                    # 无匹配调用且无法恢复文档目标：文档口径必然失真，必须让消费方看见
+                    unmatched_results += 1
                 call = matched or {
                     "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]

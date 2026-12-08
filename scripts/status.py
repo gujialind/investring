@@ -97,7 +97,7 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
         proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise StatusError(f"gh {args[0]} timed out after {GH_TIMEOUT}s") from exc
+        raise StatusError(f"gh {args[0]} timed out after {timeout:g}s") from exc
     except OSError as exc:
         raise StatusError(f"gh {args[0]} could not be executed: {exc}") from exc
     if proc.returncode:
@@ -150,6 +150,8 @@ def rollup(checks: list[dict] | None) -> dict | None:
         return None
     summary = {"total": len(checks), "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failedNames": []}
     for check in checks:
+        if not isinstance(check, dict):
+            continue  # GraphQL 连接里可能出现 null 节点：跳过而不是让整份报告崩掉
         if check.get("__typename") == "StatusContext":
             verdict, done = check.get("state", ""), True
         else:
@@ -600,6 +602,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.repo and url_repo and args.repo.lower() != url_repo.lower():
             raise StatusError(f"--repo {args.repo!r} conflicts with URL repository {url_repo!r}")
         repo = args.repo or url_repo or detect_repo()
+        owner_part, slash, name_part = repo.partition("/")
+        if not slash or not owner_part or not name_part or "/" in name_part:
+            raise StatusError(f"invalid repository {repo!r}; expected owner/name")
         report = build_report(kind, number, repo)
     except StatusError as exc:
         print(f"status query failed: {scrub(str(exc))[:200]}", file=sys.stderr)

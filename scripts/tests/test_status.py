@@ -644,6 +644,19 @@ def test_main_json_output_is_machine_readable(monkeypatch, capsys):
     assert payload["timelineQueryFailed"] is False
 
 
+def test_rollup_skips_null_check_nodes():
+    checks = [None, "not-a-dict", {"__typename": "CheckRun", "name": "ok", "status": "COMPLETED",
+                                   "conclusion": "SUCCESS"}]
+    summary = status.rollup(checks)
+    assert summary["total"] == 3
+    assert summary["passed"] == 1
+
+
+def test_main_rejects_malformed_repo(capsys):
+    assert status.main(["1061", "--repo", "owner"]) == status.EXIT_ERROR
+    assert "expected owner/name" in capsys.readouterr().err
+
+
 def test_main_json_output_scrubs_control_characters(monkeypatch, capsys):
     issue = _issue()
     issue["title"] = "标题\x9b31m伪造"
