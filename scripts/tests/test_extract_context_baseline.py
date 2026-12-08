@@ -202,6 +202,19 @@ def test_summarize_counts_malformed_arguments(tmp_path):
     assert report["docReturnChars"] == 0  # 口径失真可被消费方识别
 
 
+def test_summarize_treats_relative_cwd_as_unknown(tmp_path):
+    """相对 cwd 会随调用目录漂移，必须按未知处理（cwdKnown=false）。"""
+    path = _write(tmp_path, [
+        {"type": "function_call", "callId": "c1", "name": "Read", "cwd": "investring",
+         "arguments": json.dumps({"file_path": "AGENTS.md"})},
+        {"type": "function_call_result", "callId": "c1", "name": "Read", "status": "completed",
+         "cwd": "investring", "output": {"type": "text", "text": "d" * 2000}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["cwdKnown"] is False
+    assert report["docReturnChars"] == 0
+
+
 def test_export_target_redacts_out_of_repo_paths():
     cwd = Path(CWD)
     assert baseline.export_target(f"{CWD}/AGENTS.md", cwd) == "AGENTS.md"

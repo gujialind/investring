@@ -209,7 +209,8 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         try:
             detail = load_gh(["pr", "view", str(number), "--json", PR_DETAIL_FIELDS], detail_repo)
         except StatusError as exc:
-            print(f"warning: detail query failed for {detail_repo}#{number}: {exc}", file=sys.stderr)
+            print(f"warning: detail query failed for {detail_repo}#{number}: {scrub(str(exc))}",
+                  file=sys.stderr)
             entry["detailQueryFailed"] = True
             entry["checksNotQueried"] = True
             return entry
@@ -377,11 +378,10 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             # gh 的 issue view 对 PR 也会成功返回；显式要求 issue 时不得输出一份"PR 当 issue"的报告。
             raise StatusError(f"#{number} is a pull request, not an issue (use `pr {number}`)")
         pulls, flags = linked_pull_requests(repo, number)
-        # 权威性只取决于「确实关闭本仓该 issue」+ GraphQL 复核，与发现来源无关：
-        # 时间线降级时，标题检索命中且经核实的 PR 仍然是权威答案（降级标记另行提示）。
+        # 权威性只取决于 GraphQL 复核「确实关闭本仓该 issue」，与发现来源、条目级 closesIssue 标记无关：
+        # 明细查询失败或被预算跳过时，条目级标记不可用，但 GraphQL 仍能独立判定。
         candidates = [entry for entry in pulls
-                      if entry["closesIssue"]
-                      and (entry["repository"] or "").lower() == repo.lower()
+                      if (entry["repository"] or "").lower() == repo.lower()
                       and entry["state"] == "MERGED" and entry["mergeCommit"]]
         candidates.sort(key=lambda entry: entry["mergedAt"] or "", reverse=True)
         latest = None
@@ -408,7 +408,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "closingIssues": [],
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
-            "checksUnknown": latest is None,
+            "checksUnknown": latest is None or latest["checksNotQueried"],
             # 顶层字段未知（没有任何可核实的关闭引用）时为 true；有核实结果时为 false。
             "closingReferenceUnverified": latest is None and unverified_seen,
             # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
@@ -434,13 +434,13 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "closingIssues": [_closing_reference(ref) for ref in pull.get("closingIssuesReferences") or []],
         "mergeCommit": entry["mergeCommit"],
         "checks": entry["checks"],
-        "checksUnknown": False,
+        "checksUnknown": entry["checksNotQueried"],
         "lastComment": last_comment(comments),
         "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
         "timelineQueryFailed": False,
         "truncated": False,
         "titleSearchOnly": False,
-        "detailTruncated": False,
+        "detailTruncated": entry["detailSkipped"] or entry["detailQueryFailed"],
         "closingReferenceUnverified": False,
         "newerCandidateUnverified": False,
     }
@@ -534,10 +534,10 @@ def main(argv: list[str] | None = None) -> int:
         repo = args.repo or url_repo or detect_repo()
         report = build_report(kind, number, repo)
     except StatusError as exc:
-        print(f"status query failed: {str(exc)[:200]}", file=sys.stderr)
+        print(f"status query failed: {scrub(str(exc))[:200]}", file=sys.stderr)
         return EXIT_ERROR
     except (KeyError, TypeError, AttributeError) as exc:  # gh 返回了形状不对的 payload
-        print(f"status query failed: unexpected gh payload shape: {exc!r}"[:200], file=sys.stderr)
+        print(scrub(f"status query failed: unexpected gh payload shape: {exc!r}")[:200], file=sys.stderr)
         return EXIT_ERROR
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report))
     return 0

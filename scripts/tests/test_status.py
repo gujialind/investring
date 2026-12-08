@@ -226,7 +226,8 @@ def test_build_issue_report_marks_timeline_failure(monkeypatch, capsys):
 
 def test_title_search_hit_without_closing_reference_is_not_authoritative(monkeypatch):
     pulls = {1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z", closes=())}
-    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[]))
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[],
+                                                 closing_nodes=[]))
     report = status.build_report("issue", 1061, "gujialind/investring")
     assert [entry["source"] for entry in report["linkedPullRequests"]] == ["titleSearch"]
     assert report["mergeCommit"] is None
@@ -341,6 +342,25 @@ def test_verify_closing_reference_returns_none_for_null_nodes(monkeypatch):
         "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
             "nodes": None, "pageInfo": {"hasNextPage": False}}}}}})
     assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
+
+
+def test_top_level_checks_are_unknown_when_closing_pr_detail_failed(monkeypatch):
+    def fake(args, repo=None):
+        if args[:2] == ["pr", "view"]:
+            raise status.StatusError("gh pr view failed (exit 1): rate limited")
+        return FakeGh(issue=_issue(), pulls={}, graphql_nodes=[
+            {"__typename": "ConnectedEvent", "subject": {
+                "number": 1062, "state": "MERGED", "mergedAt": "2026-12-09T00:00:00Z",
+                "mergeCommit": {"oid": "c" * 40},
+                "repository": {"nameWithOwner": "gujialind/investring"}}},
+        ])(args, repo)
+
+    monkeypatch.setattr(status, "load_gh", fake)
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["mergeCommit"] == "c" * 40
+    assert report["checks"] is None
+    assert report["checksUnknown"] is True
+    assert "checks: unknown" in status.render(report)
 
 
 def test_render_scrubs_remote_controlled_strings(monkeypatch):

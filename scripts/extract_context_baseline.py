@@ -178,7 +178,9 @@ def session_cwd(path: Path) -> Path | None:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(record, dict) and isinstance(record.get("cwd"), str) and record["cwd"]:
+            if (isinstance(record, dict) and isinstance(record.get("cwd"), str)
+                    and record["cwd"] and Path(record["cwd"]).is_absolute()):
+                # 相对 cwd 会被 resolve 到进程工作目录，口径随调用位置漂移：按未知处理。
                 return Path(record["cwd"])
     return None
 
@@ -213,7 +215,8 @@ def summarize(path: Path, sample: str) -> dict:
             if not isinstance(record, dict):
                 skipped_lines += 1
                 continue
-            if isinstance(record.get("cwd"), str) and record["cwd"]:
+            if (isinstance(record.get("cwd"), str) and record["cwd"]
+                    and Path(record["cwd"]).is_absolute()):
                 cwd = Path(record["cwd"])
             kind = record.get("type")
             if kind == "message" and record.get("role") == "user" and not prompt:
