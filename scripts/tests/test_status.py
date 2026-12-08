@@ -111,6 +111,18 @@ def test_parse_target_rejects_non_github_host():
     assert "unsupported host" in str(excinfo.value)
 
 
+def test_parse_target_rejects_trailing_garbage_after_number():
+    with pytest.raises(status.StatusError):
+        status.parse_target("https://github.com/gujialind/investring/issues/12abc")
+
+
+def test_parse_target_accepts_legitimate_url_suffixes():
+    assert status.parse_target("https://github.com/gujialind/investring/pull/1062/files") == (
+        "pr", 1062, "gujialind/investring")
+    assert status.parse_target("https://github.com/gujialind/investring/issues/1061#issuecomment-1") == (
+        "issue", 1061, "gujialind/investring")
+
+
 def test_rollup_buckets_and_names_failures():
     summary = status.rollup(CHECKS)
     assert summary["total"] == 5
@@ -224,6 +236,44 @@ def test_unverifiable_closing_reference_is_flagged(monkeypatch):
     assert report["closingReferenceUnverified"] is True
 
 
+def test_unverifiable_closing_reference_is_rendered_and_warned(monkeypatch, capsys):
+    monkeypatch.setattr(status, "load_gh", FakeGh(
+        issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+            {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+        ], closing_error=status.StatusError("gh api failed (exit 1): rate limited")))
+    text = status.render(status.build_report("issue", 1061, "gujialind/investring"))
+    assert "closing-reference verification failed" in text
+    assert "closing-reference verification failed" in capsys.readouterr().err
+
+
+def test_closing_reference_match_reads_name_with_owner_case_insensitively():
+    repo = "gujialind/investring"
+    assert status._closing_reference_matches(
+        {"number": 1061, "repository": {"nameWithOwner": "Gujialind/InvestRing"}}, repo, 1061) is True
+    assert status._closing_reference_matches(
+        {"number": 1061, "repository": {"nameWithOwner": "other/investring"}}, repo, 1061) is False
+    assert status._closing_reference_matches({"number": 1061}, repo, 1061) is True  # 无仓库信息时无法判定
+    assert status._closing_reference_matches(
+        {"number": 1062, "repository": {"nameWithOwner": repo}}, repo, 1061) is False
+
+
+def test_verify_closing_reference_returns_none_when_references_are_truncated(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
+        "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
+            "nodes": [{"number": 1, "repository": {"nameWithOwner": "gujialind/investring"}}],
+            "pageInfo": {"hasNextPage": True}}}}}})
+    # 目标 issue 不在首页且已分页截断：不能断言"未关闭"，只能报无法判定。
+    assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
+
+
+def test_verify_closing_reference_confirms_hit_even_when_truncated(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
+        "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
+            "nodes": [{"number": 1061, "repository": {"nameWithOwner": "gujialind/investring"}}],
+            "pageInfo": {"hasNextPage": True}}}}}})
+    assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is True
+
+
 def test_timeline_null_nodes_are_skipped(monkeypatch):
     monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
         None,
@@ -324,6 +374,15 @@ def test_main_returns_error_code_when_gh_fails(monkeypatch, capsys):
 def test_main_rejects_unparsable_target(capsys):
     assert status.main(["nonsense"]) == status.EXIT_ERROR
     assert "cannot parse target" in capsys.readouterr().err
+
+
+def test_main_returns_error_code_on_unexpected_payload_shape(monkeypatch, capsys):
+    def boom(kind, number, repo):
+        raise KeyError("number")
+
+    monkeypatch.setattr(status, "build_report", boom)
+    assert status.main(["1061", "--repo", "gujialind/investring"]) == status.EXIT_ERROR
+    assert "unexpected gh payload shape" in capsys.readouterr().err
 
 
 def test_load_gh_converts_non_json_output_into_status_error(monkeypatch):

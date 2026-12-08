@@ -97,6 +97,24 @@ def test_is_doc_call_counts_docs_scoped_glob_pattern():
     assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)
 
 
+def test_is_doc_call_rejects_out_of_repo_glob_pattern_without_path():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Glob", {"pattern": "/tmp/other-repo/docs/**"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "../docs/**/*.md"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "/tmp/elsewhere/README.md"}, cwd)
+    assert baseline.is_doc_call("Glob", {"pattern": "docs/**/*.md"}, cwd)
+
+
+def test_is_doc_call_anchors_glob_markdown_suffix():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.mdx"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md.bak"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md~"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"path": "backend/app/README.md.bak"}, cwd)
+    assert baseline.is_doc_call("Glob", {"pattern": "**/*.md"}, cwd)
+    assert baseline.is_doc_call("Glob", {"path": "backend/AGENTS.md"}, cwd)
+
+
 def test_result_text_tolerates_non_dict_provider_data():
     record = {"type": "function_call_result", "providerData": "not-a-dict",
               "output": {"type": "list"}}
@@ -179,6 +197,33 @@ def test_summarize_does_not_classify_docs_without_known_cwd(tmp_path):
     report = baseline.summarize(path, "S-test")
     assert report["docReturnChars"] == 0
     assert report["toolReturnChars"] == 4000
+    assert report["cwdKnown"] is False  # 文档口径不可解析，消费方应据此丢弃该样本
+
+
+def test_summarize_marks_known_cwd(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        _call("c1", "Read", {"file_path": f"{CWD}/AGENTS.md"}),
+        _result("c1", "Read", "d" * 100),
+    ])
+    assert baseline.summarize(path, "S-test")["cwdKnown"] is True
+
+
+def test_summarize_does_not_misattribute_calls_without_call_id(tmp_path):
+    """callId 缺失的调用不得写进 pending，否则后续同缺 callId 的结果会错配到无关调用。"""
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call", "callId": None, "name": "Grep", "cwd": CWD,
+         "arguments": json.dumps({"path": "docs"})},
+        {"type": "function_call", "callId": None, "name": "Read", "cwd": CWD,
+         "arguments": json.dumps({"file_path": f"{CWD}/backend/app/main.py"})},
+        {"type": "function_call_result", "callId": None, "name": "Read", "status": "completed", "cwd": CWD,
+         "arguments": json.dumps({"file_path": f"{CWD}/AGENTS.md"}),
+         "output": {"type": "text", "text": "d" * 2000}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 2000
+    assert "AGENTS.md" in report["docReads"]
 
 
 def test_summarize_resolves_relative_paths_against_session_cwd(tmp_path):

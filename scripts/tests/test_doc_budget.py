@@ -156,3 +156,25 @@ def test_invalid_root_exits_with_error_code(tmp_path):
                           capture_output=True, text=True, check=False)
     assert proc.returncode == 2
     assert "is not a directory" in proc.stderr
+
+
+def test_load_checker_reports_missing_spec_as_setup_error(monkeypatch):
+    monkeypatch.setattr(budget.importlib.util, "spec_from_file_location", lambda name, path: None)
+    with pytest.raises(ValueError):
+        budget.load_checker()
+
+
+def test_load_checker_reports_broken_module_as_setup_error(tmp_path, monkeypatch):
+    broken = tmp_path / "check_context_docs.py"
+    broken.write_text("def broken(:\n", encoding="utf-8")
+    monkeypatch.setattr(budget, "__file__", str(tmp_path / "check_doc_budget.py"))
+    with pytest.raises(ValueError):
+        budget.load_checker()
+
+
+def test_load_checker_rejects_checker_without_required_attributes(tmp_path, monkeypatch):
+    (tmp_path / "check_context_docs.py").write_text("MANAGED_DOCS = ()\n", encoding="utf-8")
+    monkeypatch.setattr(budget, "__file__", str(tmp_path / "check_doc_budget.py"))
+    with pytest.raises(ValueError) as excinfo:
+        budget.load_checker()
+    assert "without_fences" in str(excinfo.value)

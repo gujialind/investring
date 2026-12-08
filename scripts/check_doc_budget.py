@@ -26,10 +26,22 @@ NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?!\.?\d)")
 
 
 def load_checker():
+    """动态加载同目录的 `check_context_docs`；任何加载/形状问题都归一为 ValueError（setup 错误 → exit 2）。
+
+    复测依赖同一加载路径，因此不能把 SyntaxError/ImportError/spec 为 None 漏成裸 traceback。
+    """
     path = Path(__file__).resolve().parent / "check_context_docs.py"
     spec = importlib.util.spec_from_file_location("check_context_docs", path)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"cannot load checker module from {path}")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except (SyntaxError, ImportError, OSError, ValueError, AttributeError) as exc:
+        raise ValueError(f"cannot load checker module from {path}: {exc}") from exc
+    for attribute in ("MANAGED_DOCS", "without_fences"):
+        if not hasattr(module, attribute):
+            raise ValueError(f"checker module {path} no longer exposes {attribute}")
     return module
 
 
@@ -130,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         checker = load_checker()
         limits = parse_limits(args.limit, checker.MANAGED_DOCS)
         rows = measure(root, checker.MANAGED_DOCS, limits, checker)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, AttributeError, TypeError) as exc:
         print(f"doc budget report failed: {exc}", file=sys.stderr)
         return 2
     if args.json:

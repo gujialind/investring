@@ -23,7 +23,7 @@ COMMENTS_LIMIT = 100
 DETAIL_LIMIT = 20
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
 URL_TARGET = re.compile(
-    r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)")
+    r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)(?:$|[/?#])")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
 PR_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
 LINKED_PR_QUERY = """
@@ -45,7 +45,7 @@ CLOSING_QUERY = """
 query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}
+      closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}} pageInfo{hasNextPage}}
     }
   }
 }
@@ -151,17 +151,20 @@ def last_comment(comments: list[dict] | None) -> dict | None:
 
 
 def _closing_reference_matches(ref: dict, repo: str | None, issue_number: int | None) -> bool:
-    """关闭引用必须同时命中 issue 编号与仓库，避免他仓同号 issue 被当成本仓的关闭依据。"""
+    """关闭引用必须同时命中 issue 编号与仓库，避免他仓同号 issue 被当成本仓的关闭依据。
+
+    `gh pr view --json closingIssuesReferences` 不导出仓库（只有 id/number/url），此时无法判定，
+    一律按"命中"处理；权威的顶层 mergeCommit/checks 由 `verify_closing_reference` 走 GraphQL 复核。
+    """
     if ref.get("number") != issue_number:
         return False
     reference_repo = ref.get("repository")
     if not isinstance(reference_repo, dict) or repo is None:
         return True
-    owner = (reference_repo.get("owner") or {}).get("login")
-    name = reference_repo.get("name")
-    if not owner or not name:
+    name_with_owner = reference_repo.get("nameWithOwner")
+    if not isinstance(name_with_owner, str) or not name_with_owner:
         return True
-    return f"{owner}/{name}" == repo
+    return name_with_owner.lower() == repo.lower()
 
 
 def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: int | None = None,
@@ -245,8 +248,9 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     entries = []
     for raw in timeline.values():
         entries.append(pull_request_entry(raw, repo, "timeline", number, allow_detail=len(entries) < DETAIL_LIMIT))
+    seen = {(key[0].lower(), key[1]) for key in timeline}
     for raw in rows:
-        if (repo.lower(), raw["number"]) not in {(key[0].lower(), key[1]) for key in timeline}:
+        if (repo.lower(), raw["number"]) not in seen:
             entries.append(pull_request_entry(raw, repo, "titleSearch", number,
                                                allow_detail=len(entries) < DETAIL_LIMIT))
     flags["detailTruncated"] = any(entry["detailSkipped"] or entry["detailQueryFailed"] for entry in entries)
@@ -258,7 +262,7 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
     """用 GraphQL 核实该 PR 的关闭引用确实指向本仓的该 issue。
 
     `gh pr view --json closingIssuesReferences` 只导出 id/number/url，不含仓库，
-    因此跨仓同号 issue 必须走 GraphQL 判定；查询失败返回 None（无法判定）。
+    因此跨仓同号 issue 必须走 GraphQL 判定；查询失败或引用被分页截断时返回 None（无法判定）。
     """
     owner, _, name = repo.partition("/")
     try:
@@ -266,8 +270,12 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
             "api", "graphql", "-f", f"query={CLOSING_QUERY}",
             "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={pr_number}",
         ])
-        nodes = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]["nodes"]
-    except (StatusError, KeyError, TypeError, AttributeError):
+        references = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+        nodes = references["nodes"]
+        truncated = (references.get("pageInfo") or {}).get("hasNextPage") is True
+    except (StatusError, KeyError, TypeError, AttributeError) as exc:
+        print(f"warning: closing-reference verification failed for {repo}#{pr_number}: {exc}",
+              file=sys.stderr)
         return None
     for node in nodes if isinstance(nodes, list) else []:
         if not isinstance(node, dict) or node.get("number") != issue_number:
@@ -275,7 +283,7 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
         reference_repo = (node.get("repository") or {}).get("nameWithOwner")
         if isinstance(reference_repo, str) and reference_repo.lower() == repo.lower():
             return True
-    return False
+    return None if truncated else False
 
 
 def build_report(kind: str, number: int, repo: str) -> dict:
@@ -396,6 +404,8 @@ def render(report: dict) -> str:
         lines.append("warning: result truncated at the retrieval limit; treat linked PR set as incomplete")
     if report.get("commentsTruncated"):
         lines.append(f"warning: comments truncated at {COMMENTS_LIMIT}; last comment may be stale")
+    if report.get("closingReferenceUnverified"):
+        lines.append("warning: closing-reference verification failed; mergeCommit/checks are unknown, not absent")
     comment = report["lastComment"]
     if comment:
         lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")
@@ -419,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
         report = build_report(kind, number, repo)
     except StatusError as exc:
         print(f"status query failed: {str(exc)[:200]}", file=sys.stderr)
+        return EXIT_ERROR
+    except (KeyError, TypeError, AttributeError) as exc:  # gh 返回了形状不对的 payload
+        print(f"status query failed: unexpected gh payload shape: {exc!r}"[:200], file=sys.stderr)
         return EXIT_ERROR
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else render(report))
     return 0

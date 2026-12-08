@@ -6,8 +6,10 @@
 口径要点：
 - 工具返回字符取 `function_call_result.output.text`（`providerData.toolResult.content` 常是截断预览）。
 - 文档口径：Read 仓库内 `.md`；Grep 以 `path` 判定（`pattern` 是搜索正则，不是文件过滤器）；
-  Glob 以 `glob`/`pattern` 判定；作用域为 `docs` 目录也算。未给 `path` 的 Grep 不计入。
-- 相对路径一律相对会话 `cwd` 解析，保证在任何工作目录运行得到同一结果。
+  Glob 以 `glob`/`pattern` 判定；作用域为 `docs` 目录也算。未给 `path` 的 Grep 不计入；
+  未给 `path` 且模式为绝对路径或含 `..` 的 Glob 不计入（必然越出仓库）。
+- 相对路径一律相对会话 `cwd` 解析，保证在任何工作目录运行得到同一结果；`cwd` 全程未知时
+  `cwdKnown=false`，文档指标一律 0（不是"确认为零"），消费方应丢弃该样本。
 - tokenizer 估算恒为 `null`：`scripts/` 保持 stdlib-only（ci.yml 约定），不引入 tiktoken。
 """
 
@@ -20,7 +22,7 @@ from pathlib import Path
 
 DEFAULT_SESSIONS = Path.home() / ".codebuddy/projects/home-ubuntu-investring"
 PROMPT_LIMIT = 2000
-MARKDOWN = re.compile(r"\.md\b")
+MARKDOWN = re.compile(r"\.md(?![.\w~-])")
 
 
 def result_text(record: dict) -> str:
@@ -82,6 +84,13 @@ def _docs_scoped(target: str) -> bool:
             or "/docs/" in normalized or normalized.endswith("/docs"))
 
 
+def _pattern_in_repo(pattern: str) -> bool:
+    """未给 `path` 时 Glob 相对会话 cwd；绝对或含 `..` 的模式必然越界，一律不计入。"""
+    if pattern.startswith(("/", "~")):
+        return False
+    return ".." not in pattern.split("/")
+
+
 def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     """文档口径判定；cwd 未知时一律不计入（否则仓库外 .md 会被误算成文档）。"""
     if cwd is None:
@@ -93,8 +102,8 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         return bool(target) and _inside(target, cwd) and (target.endswith(".md") or _docs_scoped(target))
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
-        in_repo = not target or _inside(target, cwd)
-        return in_repo and (MARKDOWN.search(target) is not None or MARKDOWN.search(pattern) is not None
+        in_repo = _inside(target, cwd) if target else _pattern_in_repo(pattern)
+        return in_repo and (target.endswith(".md") or MARKDOWN.search(pattern) is not None
                             or _docs_scoped(target) or _docs_scoped(pattern))
     return False
 
@@ -179,11 +188,15 @@ def summarize(path: Path, sample: str) -> dict:
                                       and isinstance(part.get("text"), str))
             if kind == "function_call":
                 tool_calls += 1
-                pending[record.get("callId")] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
+                call_id = record.get("callId")
+                if isinstance(call_id, (str, int)) and call_id:
+                    pending[call_id] = {"name": record.get("name", ""), "arguments": call_arguments(record)}
             if kind == "function_call_result":
                 text = result_text(record)
                 tool_return_chars += len(text)
-                call = pending.get(record.get("callId")) or {
+                result_call_id = record.get("callId")
+                call = (pending.pop(result_call_id, None)
+                        if isinstance(result_call_id, (str, int)) else None) or {
                     "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]
                 status = record.get("status")
@@ -216,6 +229,7 @@ def summarize(path: Path, sample: str) -> dict:
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
+        "cwdKnown": cwd is not None,
         "docShareOfToolReturn": round(doc_chars / tool_return_chars, 4) if tool_return_chars else None,
         "modelReportedInput": {
             "cumulativeInputTokens": sum(inputs),
