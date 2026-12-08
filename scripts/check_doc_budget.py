@@ -60,7 +60,7 @@ def parse_limits(values: list[str], docs: tuple[str, ...]) -> dict[str, int]:
     limits = dict(LIMITS)
     for value in values:
         path, _, limit = value.rpartition("=")
-        if not path or not limit.isdigit():
+        if not path or not (limit.isascii() and limit.isdigit()):
             raise ValueError(f"invalid --limit {value!r} (use PATH=N)")
         if path not in docs:
             raise ValueError(f"--limit path {path!r} is not a managed document")
@@ -136,11 +136,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         print(render(rows))
         return 0
-    measured = [row for row in rows if not row["missing"]]
+    doc_rows = [row for row in rows if row["scope"] == "file"]
+    measured = [row for row in doc_rows if not row["missing"]]
     limited = [row for row in measured if row["limit"] is not None]
     over = [row for row in limited if row["over"]]
-    print(f"documents: {len(measured)} measured, {len(rows) - len(measured)} missing, "
-          f"{len(limited)} with limit, {len(over)} over limit (report-only, exit 0)")
+    print(f"documents: {len(measured)} measured, {len(doc_rows) - len(measured)} missing, "
+          f"{len(limited)} with limit, {len(over)} over limit "
+          f"({len(rows)} rows incl. section scopes; report-only, exit 0)")
     for row in over:
         print(f"  over: {row['path']} actual={row['actual']} limit={row['limit']} headroom={row['headroom']}")
     return 0

@@ -24,17 +24,20 @@ MARKDOWN = re.compile(r"\.md\b")
 
 
 def result_text(record: dict) -> str:
-    """优先 output.text：providerData.toolResult.content 常是 ~235 字符的截断预览。"""
+    """优先 output.text：providerData.toolResult.content 常是 ~235 字符的截断预览。
+
+    output 是 dict 但没有字符串 text 时，先整体序列化（信息更全），截断预览只作最后兜底。
+    """
     output = record.get("output")
     if isinstance(output, dict) and isinstance(output.get("text"), str):
         return output["text"]
     if isinstance(output, str):
         return output
+    if isinstance(output, dict):
+        return json.dumps(output, ensure_ascii=False)
     content = ((record.get("providerData") or {}).get("toolResult") or {}).get("content")
     if isinstance(content, str):
         return content
-    if isinstance(output, dict):
-        return json.dumps(output, ensure_ascii=False)
     return ""
 
 
@@ -82,11 +85,12 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
     if name == "Read":
         return target.endswith(".md") and _inside(target, cwd)
     if name == "Grep":
-        return bool(target) and (target.endswith(".md") or _docs_scoped(target))
+        return bool(target) and _inside(target, cwd) and (target.endswith(".md") or _docs_scoped(target))
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
-        return MARKDOWN.search(target) is not None or MARKDOWN.search(pattern) is not None \
-            or _docs_scoped(target)
+        in_repo = not target or _inside(target, cwd)
+        return in_repo and (MARKDOWN.search(target) is not None or MARKDOWN.search(pattern) is not None
+                            or _docs_scoped(target))
     return False
 
 
@@ -123,6 +127,7 @@ def summarize(path: Path, sample: str) -> dict:
     doc_reads: dict[str, list[dict]] = {}
     denied = 0
     failed = 0
+    skipped_lines = 0
     assistant_messages = 0
     last_status = None
     last_output = ""
@@ -135,8 +140,10 @@ def summarize(path: Path, sample: str) -> dict:
             try:
                 record = json.loads(line)
             except json.JSONDecodeError:
+                skipped_lines += 1
                 continue
             if not isinstance(record, dict):
+                skipped_lines += 1
                 continue
             if isinstance(record.get("cwd"), str) and record["cwd"]:
                 cwd = Path(record["cwd"])
@@ -168,7 +175,8 @@ def summarize(path: Path, sample: str) -> dict:
             if kind == "function_call_result":
                 text = result_text(record)
                 tool_return_chars += len(text)
-                call = pending.get(record.get("callId"), {"name": record.get("name", ""), "arguments": {}})
+                call = pending.get(record.get("callId")) or {
+                    "name": record.get("name", ""), "arguments": call_arguments(record)}
                 name, arguments = call["name"], call["arguments"]
                 status = record.get("status")
                 if status != "completed":
@@ -176,8 +184,9 @@ def summarize(path: Path, sample: str) -> dict:
                         denied += 1
                     else:
                         failed += 1
-                target = arguments.get("file_path") or arguments.get("path") or arguments.get("pattern") \
-                    or arguments.get("glob") or ""
+                target = arguments.get("file_path") or arguments.get("path") or ""
+                if not target and name == "Glob":
+                    target = arguments.get("glob") or arguments.get("pattern") or ""
                 doc = is_doc_call(name, arguments, cwd)
                 entry = {"tool": name, "doc": doc, "target": relative_doc(target, cwd) if target else "",
                          "chars": len(text), "status": status}
@@ -195,6 +204,7 @@ def summarize(path: Path, sample: str) -> dict:
         "completed": last_status == "completed" and bool(last_output),
         "deniedToolResults": denied,
         "failedToolResults": failed,
+        "skippedLines": skipped_lines,
         "toolCalls": tool_calls,
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
@@ -234,12 +244,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     reports = []
     for path in sorted(directory.glob("*.jsonl")):
-        if path.stat().st_size == 0:
+        try:
+            if path.stat().st_size == 0:
+                continue
+            sample = sample_id(path)
+            if args.sample and sample != args.sample:
+                continue
+            report = summarize(path, sample)
+        except OSError as exc:
+            print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
             continue
-        sample = sample_id(path)
-        if args.sample and sample != args.sample:
-            continue
-        report = summarize(path, sample)
         if args.model and args.model not in report["models"]:
             continue
         if report["toolReturnChars"] < args.min_chars:
@@ -256,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
               f"peak={report['modelReportedInput']['peakInputTokens']}  "
               f"cumulative={report['modelReportedInput']['cumulativeInputTokens']}  "
               f"denied={report['deniedToolResults']}  failed={report['failedToolResults']}  "
-              f"completed={report['completed']}")
+              f"skippedLines={report['skippedLines']}  completed={report['completed']}")
         print(f"  prompt: {report['prompt'][:120]}")
         if args.show_session_ids:
             print(f"  session: {report.get('sessionFile')}")

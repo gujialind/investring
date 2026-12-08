@@ -16,9 +16,10 @@ COMMENT_PREVIEW = 200
 GH_TIMEOUT = 60
 TIMELINE_LIMIT = 100
 SEARCH_LIMIT = 50
+COMMENTS_LIMIT = 100
 TARGET = re.compile(r"^(?:(?P<kind>issue|pr)\s*)?#?(?P<number>\d+)$", re.IGNORECASE)
 URL_TARGET = re.compile(
-    r"^https?://[^/]+/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)")
+    r"^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?P<kind>issues|pull)/(?P<number>\d+)")
 ISSUE_FIELDS = "number,state,closedAt,title,labels,url,comments"
 PR_FIELDS = "number,state,mergedAt,mergeCommit,headRefName,statusCheckRollup,url,title,closingIssuesReferences,comments"
 LINKED_PR_QUERY = """
@@ -28,8 +29,8 @@ query($owner:String!,$name:String!,$number:Int!){
       timelineItems(first:%d, itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){
         nodes{
           __typename
-          ... on CrossReferencedEvent{source{... on PullRequest{number title state mergedAt url headRefName mergeCommit{oid}}}}
-          ... on ConnectedEvent{subject{... on PullRequest{number title state mergedAt url headRefName mergeCommit{oid}}}}
+          ... on CrossReferencedEvent{source{... on PullRequest{number title state mergedAt url headRefName mergeCommit{oid} repository{nameWithOwner}}}}
+          ... on ConnectedEvent{subject{... on PullRequest{number title state mergedAt url headRefName mergeCommit{oid} repository{nameWithOwner}}}}
         }
       }
     }
@@ -53,9 +54,12 @@ def run_gh(args: list[str], repo: str | None = None) -> str:
     if repo:
         command += ["--repo", repo]
     try:
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=GH_TIMEOUT)
+        proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=GH_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         raise StatusError(f"gh {args[0]} timed out after {GH_TIMEOUT}s") from exc
+    except OSError as exc:
+        raise StatusError(f"gh {args[0]} could not be executed: {exc}") from exc
     if proc.returncode:
         detail = proc.stderr.strip()[:200]
         raise StatusError(f"gh {args[0]} failed (exit {proc.returncode}): {detail}")
@@ -81,6 +85,8 @@ def parse_target(raw: str) -> tuple[str, int, str | None]:
     text = raw.strip()
     url = URL_TARGET.match(text)
     if url:
+        if url["host"].lower() != "github.com":
+            raise StatusError(f"unsupported host {url['host']!r}; pass --repo owner/name instead")
         return ("pr" if url["kind"] == "pull" else "issue"), int(url["number"]), f"{url['owner']}/{url['repo']}"
     hit = TARGET.match(text)
     if not hit:
@@ -132,9 +138,11 @@ def last_comment(comments: list[dict] | None) -> dict | None:
     }
 
 
-def pull_request_entry(raw: dict, repo: str | None = None) -> dict:
+def pull_request_entry(raw: dict, repo: str | None = None, source: str = "timeline") -> dict:
     number = raw["number"]
-    detail = load_gh(["pr", "view", str(number), "--json", PR_FIELDS], repo) if "statusCheckRollup" not in raw else raw
+    detail_repo = (raw.get("repository") or {}).get("nameWithOwner") or repo
+    detail = raw if "statusCheckRollup" in raw else load_gh(
+        ["pr", "view", str(number), "--json", PR_FIELDS], detail_repo)
     return {
         "number": number,
         "title": detail.get("title"),
@@ -144,6 +152,7 @@ def pull_request_entry(raw: dict, repo: str | None = None) -> dict:
         "headRefName": detail.get("headRefName"),
         "url": detail.get("url"),
         "checks": rollup(detail.get("statusCheckRollup")),
+        "source": source,
     }
 
 
@@ -151,9 +160,10 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     """双路检索：issue 时间线（cross-referenced / connected）+ PR 标题含编号。
 
     返回 (entries, flags)；flags 记录降级与截断，机器消费者据此判断结果是否完整。
+    时间线条目带 `source=timeline`；标题检索命中标 `source=titleSearch`，不参与顶层 mergeCommit 选取。
     """
     owner, _, name = repo.partition("/")
-    flags = {"timelineQueryFailed": False, "truncated": False}
+    flags = {"timelineQueryFailed": False, "truncated": False, "titleSearchOnly": False}
     found: dict[int, dict] = {}
     try:
         data = load_gh([
@@ -176,9 +186,10 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     ], repo)
     if len(rows) >= SEARCH_LIMIT:
         flags["truncated"] = True
-    for raw in rows:
-        found.setdefault(raw["number"], raw)
-    entries = [pull_request_entry(raw, repo) for raw in found.values()]
+    entries = [pull_request_entry(raw, repo, "timeline") for raw in found.values()]
+    known = {entry["number"] for entry in entries}
+    entries += [pull_request_entry(raw, repo, "titleSearch") for raw in rows if raw["number"] not in known]
+    flags["titleSearchOnly"] = not any(entry["source"] == "timeline" for entry in entries)
     return sorted(entries, key=lambda entry: entry["number"]), flags
 
 
@@ -187,13 +198,17 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         try:
             load_gh(["issue", "view", str(number), "--json", "number"], repo)
             kind = "issue"
-        except StatusError:
+        except StatusError as exc:
+            if "Could not resolve to an Issue" not in str(exc):
+                raise  # 鉴权/限流/超时不是「这是 PR」的信号
             kind = "pr"
     if kind == "issue":
         issue = load_gh(["issue", "view", str(number), "--json", ISSUE_FIELDS], repo)
         pulls, flags = linked_pull_requests(repo, number)
-        merged = [entry for entry in pulls if entry["state"] == "MERGED" and entry["mergeCommit"]]
+        linked = [entry for entry in pulls if entry["source"] == "timeline"]
+        merged = [entry for entry in linked if entry["state"] == "MERGED" and entry["mergeCommit"]]
         latest = max(merged, key=lambda entry: entry["mergedAt"] or "", default=None)
+        comments = issue.get("comments")
         return {
             "kind": "issue",
             "repo": repo,
@@ -206,11 +221,13 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "linkedPullRequests": pulls,
             "mergeCommit": latest["mergeCommit"] if latest else None,
             "checks": latest["checks"] if latest else None,
-            "lastComment": last_comment(issue.get("comments")),
+            "lastComment": last_comment(comments),
+            "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
             **flags,
         }
     pull = load_gh(["pr", "view", str(number), "--json", PR_FIELDS], repo)
-    entry = pull_request_entry(pull, repo)
+    entry = pull_request_entry(pull, repo, "timeline")
+    comments = pull.get("comments")
     return {
         "kind": "pr",
         "repo": repo,
@@ -225,9 +242,11 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "closingIssues": [ref["number"] for ref in pull.get("closingIssuesReferences") or []],
         "mergeCommit": entry["mergeCommit"],
         "checks": entry["checks"],
-        "lastComment": last_comment(pull.get("comments")),
+        "lastComment": last_comment(comments),
+        "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
         "timelineQueryFailed": False,
         "truncated": False,
+        "titleSearchOnly": False,
     }
 
 
@@ -257,14 +276,18 @@ def render(report: dict) -> str:
     if report["kind"] == "issue":
         lines.append(f"linked PRs: {len(pulls)}")
         for entry in pulls:
-            lines.append(f"  #{entry['number']} [{entry['state']}] {entry['title']}")
+            lines.append(f"  #{entry['number']} [{entry['state']}] {entry['title']}  ({entry['source']})")
             lines.append(f"    branch={entry['headRefName']} mergedAt={entry['mergedAt'] or '-'} "
                          f"mergeCommit={entry['mergeCommit'] or '-'}")
             lines.append(f"    {format_checks(entry['checks'])}")
     if report.get("timelineQueryFailed"):
         lines.append("warning: timeline query failed; linked PRs come from title search only")
+    if report.get("titleSearchOnly"):
+        lines.append("warning: no timeline link found; linked PRs are title-search guesses")
     if report.get("truncated"):
         lines.append("warning: result truncated at the retrieval limit; treat linked PR set as incomplete")
+    if report.get("commentsTruncated"):
+        lines.append(f"warning: comments truncated at {COMMENTS_LIMIT}; last comment may be stale")
     comment = report["lastComment"]
     if comment:
         lines.append(f"last comment: {comment['createdAt']} by {comment['author']} ({comment['bodyLength']} chars)")

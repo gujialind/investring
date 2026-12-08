@@ -85,6 +85,13 @@ def test_is_doc_call_returns_false_without_known_cwd():
     assert not baseline.is_doc_call("Read", {"file_path": f"{CWD}/AGENTS.md"}, None)
 
 
+def test_is_doc_call_rejects_out_of_repo_grep_and_glob():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Grep", {"path": "/tmp/other-repo/docs"}, cwd)
+    assert not baseline.is_doc_call("Grep", {"path": "/home/user/notes.md"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md", "path": "/tmp/other-repo"}, cwd)
+
+
 def test_read_range_defaults_offset_to_one_and_open_end():
     assert baseline.read_range({"offset": 70, "limit": 30})["lines"] == [70, 99]
     assert baseline.read_range({"limit": 25})["lines"] == [1, 25]
@@ -173,7 +180,29 @@ def test_summarize_marks_incomplete_session(tmp_path):
 def test_summarize_skips_malformed_and_non_dict_lines(tmp_path):
     path = tmp_path / "session.jsonl"
     path.write_text("not json\n[1, 2, 3]\n" + json.dumps(_assistant(10)) + "\n", encoding="utf-8")
-    assert baseline.summarize(path, "S-test")["modelCalls"] == 1
+    report = baseline.summarize(path, "S-test")
+    assert report["modelCalls"] == 1
+    assert report["skippedLines"] == 2
+
+
+def test_result_text_serializes_dict_output_before_truncated_preview():
+    record = {"type": "function_call_result", "output": {"type": "list", "items": ["a", "b"]},
+              "providerData": {"toolResult": {"content": "x" * 235}}}
+    text = baseline.result_text(record)
+    assert text == json.dumps(record["output"], ensure_ascii=False)
+    assert text != "x" * 235
+
+
+def test_summarize_recovers_arguments_from_result_when_call_missing(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD, "content": []},
+        {"type": "function_call_result", "callId": "missing", "name": "Read", "status": "completed",
+         "cwd": CWD, "arguments": json.dumps({"file_path": "AGENTS.md"}),
+         "output": {"type": "text", "text": "d" * 2000}},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["docReturnChars"] == 2000
+    assert report["docReads"]["AGENTS.md"][0]["lines"] == [1, None]
 
 
 def test_summarize_tolerates_unexpected_shapes(tmp_path):

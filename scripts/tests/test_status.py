@@ -26,9 +26,11 @@ class FakeGh:
         self.graphql_nodes = graphql_nodes or []
         self.graphql_error = graphql_error
         self.calls = []
+        self.repos = []
 
     def __call__(self, args, repo=None):
         self.calls.append(list(args))
+        self.repos.append(repo)
         if args[0] == "repo":
             return {"nameWithOwner": "gujialind/investring"}
         if args[0] == "api":
@@ -37,7 +39,7 @@ class FakeGh:
             return {"data": {"repository": {"issue": {"timelineItems": {"nodes": self.graphql_nodes}}}}}
         if args[0] == "issue":
             if self.issue is None:
-                raise status.StatusError("gh issue view failed (exit 1): not found")
+                raise status.StatusError("gh issue view failed (exit 1): Could not resolve to an Issue")
             return self.issue
         if args[0] == "pr" and args[1] == "view":
             number = int(args[2])
@@ -90,6 +92,12 @@ def test_parse_target_accepts_supported_forms(raw, expected):
 def test_parse_target_rejects_garbage():
     with pytest.raises(status.StatusError):
         status.parse_target("not-a-target")
+
+
+def test_parse_target_rejects_non_github_host():
+    with pytest.raises(status.StatusError) as excinfo:
+        status.parse_target("https://ghe.example.com/o/r/issues/5")
+    assert "unsupported host" in str(excinfo.value)
 
 
 def test_rollup_buckets_and_names_failures():
@@ -169,7 +177,36 @@ def test_build_issue_report_marks_timeline_failure(monkeypatch, capsys):
     monkeypatch.setattr(status, "load_gh", fake)
     report = status.build_report("issue", 1061, "gujialind/investring")
     assert report["timelineQueryFailed"] is True
+    assert report["titleSearchOnly"] is True
+    assert report["mergeCommit"] is None  # 标题检索命中不作为权威 merge commit
     assert "timeline query failed" in capsys.readouterr().err
+
+
+def test_build_issue_report_ignores_title_search_for_top_level_merge(monkeypatch):
+    pulls = {1062: _pull(number=1062, merged_at="2026-12-09T00:00:00Z")}
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls=pulls, graphql_nodes=[]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert [entry["source"] for entry in report["linkedPullRequests"]] == ["titleSearch"]
+    assert report["mergeCommit"] is None
+
+
+def test_build_issue_report_uses_timeline_repository_for_detail_fetch(monkeypatch):
+    fake = FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+        {"__typename": "CrossReferencedEvent",
+         "source": {"number": 1062, "repository": {"nameWithOwner": "other/repo"}}},
+    ])
+    monkeypatch.setattr(status, "load_gh", fake)
+    status.build_report("issue", 1061, "gujialind/investring")
+    detail_calls = [call for call in fake.calls if call[:2] == ["pr", "view"]]
+    assert detail_calls
+    assert "other/repo" in fake.repos
+
+
+def test_build_issue_report_flags_truncated_comments(monkeypatch):
+    comments = [{"author": {"login": "a"}, "createdAt": "t", "url": "u", "body": "x"}] * status.COMMENTS_LIMIT
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(comments=comments)))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["commentsTruncated"] is True
 
 
 def test_build_issue_report_marks_truncation(monkeypatch):
