@@ -21,7 +21,7 @@ LIMITS = {
 SECTIONS = {
     "backend/AGENTS.md": (("1.3", "2"),),
 }
-ATX = re.compile(r"^[ \t]{0,3}(#{1,6})\s+(.*)$", re.MULTILINE)
+ATX = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
 NUMBERED = re.compile(r"^(\d+(?:\.\d+)*)(?!\.?\d)")
 
 

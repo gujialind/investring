@@ -141,7 +141,22 @@ def last_comment(comments: list[dict] | None) -> dict | None:
     }
 
 
-def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: int | None = None) -> dict:
+def _closing_reference_matches(ref: dict, repo: str | None, issue_number: int | None) -> bool:
+    """关闭引用必须同时命中 issue 编号与仓库，避免他仓同号 issue 被当成本仓的关闭依据。"""
+    if ref.get("number") != issue_number:
+        return False
+    reference_repo = ref.get("repository")
+    if not isinstance(reference_repo, dict) or repo is None:
+        return True
+    owner = (reference_repo.get("owner") or {}).get("login")
+    name = reference_repo.get("name")
+    if not owner or not name:
+        return True
+    return f"{owner}/{name}" == repo
+
+
+def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: int | None = None,
+                       allow_detail: bool = True) -> dict:
     number = raw["number"]
     detail_repo = (raw.get("repository") or {}).get("nameWithOwner") or repo
     entry = {
@@ -161,7 +176,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         "source": source,
     }
     needs_detail = "statusCheckRollup" in raw or raw.get("state") == "MERGED" or source == "timeline"
-    if not needs_detail:
+    if not needs_detail or not allow_detail:
         entry["detailSkipped"] = True
         return entry
     detail = raw if "statusCheckRollup" in raw else None
@@ -180,7 +195,7 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
         entry["mergeCommit"] = detail["mergeCommit"].get("oid")
     elif detail.get("mergeCommit"):
         entry["mergeCommit"] = detail["mergeCommit"]
-    entry["closesIssue"] = any(ref.get("number") == issue_number
+    entry["closesIssue"] = any(_closing_reference_matches(ref, repo, issue_number)
                                for ref in detail.get("closingIssuesReferences") or [])
     return entry
 
@@ -191,7 +206,8 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     返回 (entries, flags)；flags 记录降级与截断，机器消费者据此判断结果是否完整。
     """
     owner, _, name = repo.partition("/")
-    flags = {"timelineQueryFailed": False, "truncated": False, "titleSearchOnly": False}
+    flags = {"timelineQueryFailed": False, "truncated": False, "titleSearchOnly": False,
+             "detailTruncated": False}
     timeline: dict[tuple[str, int], dict] = {}
     try:
         data = load_gh([
@@ -201,11 +217,13 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
         nodes = data["data"]["repository"]["issue"]["timelineItems"]["nodes"]
         flags["truncated"] = len(nodes) >= TIMELINE_LIMIT
         for node in nodes:
+            if not isinstance(node, dict):
+                continue
             subject = node.get("source") or node.get("subject") or {}
-            if subject.get("number"):
+            if isinstance(subject, dict) and subject.get("number"):
                 key = ((subject.get("repository") or {}).get("nameWithOwner") or repo, subject["number"])
                 timeline[key] = subject
-    except (StatusError, KeyError, TypeError) as exc:
+    except (StatusError, KeyError, TypeError, AttributeError) as exc:
         flags["timelineQueryFailed"] = True
         print(f"warning: timeline query failed ({exc}); falling back to title search only", file=sys.stderr)
     rows = load_gh([
@@ -215,9 +233,14 @@ def linked_pull_requests(repo: str, number: int) -> tuple[list[dict], dict]:
     ], repo)
     if len(rows) >= SEARCH_LIMIT:
         flags["truncated"] = True
-    entries = [pull_request_entry(raw, repo, "timeline", number) for raw in timeline.values()]
-    entries += [pull_request_entry(raw, repo, "titleSearch", number)
-                for raw in rows if (repo, raw["number"]) not in timeline]
+    entries = []
+    for raw in timeline.values():
+        entries.append(pull_request_entry(raw, repo, "timeline", number, allow_detail=len(entries) < DETAIL_LIMIT))
+    for raw in rows:
+        if (repo, raw["number"]) not in timeline:
+            entries.append(pull_request_entry(raw, repo, "titleSearch", number,
+                                               allow_detail=len(entries) < DETAIL_LIMIT))
+    flags["detailTruncated"] = any(entry["detailSkipped"] for entry in entries)
     flags["titleSearchOnly"] = bool(entries) and not any(entry["source"] == "timeline" for entry in entries)
     return sorted(entries, key=lambda entry: (entry["repository"] or "", entry["number"])), flags
 
@@ -279,6 +302,7 @@ def build_report(kind: str, number: int, repo: str) -> dict:
         "timelineQueryFailed": False,
         "truncated": False,
         "titleSearchOnly": False,
+        "detailTruncated": False,
     }
 
 
@@ -313,6 +337,8 @@ def render(report: dict) -> str:
                 flags.append("closes-this-issue")
             if entry["detailQueryFailed"]:
                 flags.append("detail-query-failed")
+            if entry["detailSkipped"]:
+                flags.append("detail-skipped")
             lines.append(f"  #{entry['number']} [{entry['state']}] {entry['title']}  ({', '.join(flags)})")
             lines.append(f"    repo={entry['repository']} branch={entry['headRefName']} "
                          f"mergedAt={entry['mergedAt'] or '-'} mergeCommit={entry['mergeCommit'] or '-'}")

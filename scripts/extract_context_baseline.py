@@ -35,7 +35,9 @@ def result_text(record: dict) -> str:
         return output
     if isinstance(output, dict):
         return json.dumps(output, ensure_ascii=False)
-    content = ((record.get("providerData") or {}).get("toolResult") or {}).get("content")
+    provider = record.get("providerData")
+    tool_result = provider.get("toolResult") if isinstance(provider, dict) else None
+    content = tool_result.get("content") if isinstance(tool_result, dict) else None
     if isinstance(content, str):
         return content
     return ""
@@ -90,7 +92,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = not target or _inside(target, cwd)
         return in_repo and (MARKDOWN.search(target) is not None or MARKDOWN.search(pattern) is not None
-                            or _docs_scoped(target))
+                            or _docs_scoped(target) or _docs_scoped(pattern))
     return False
 
 
@@ -152,7 +154,8 @@ def summarize(path: Path, sample: str) -> dict:
                 content = record.get("content")
                 for part in content if isinstance(content, list) else []:
                     if isinstance(part, dict) and part.get("type") == "input_text":
-                        prompt = part.get("text") or ""
+                        text = part.get("text")
+                        prompt = text if isinstance(text, str) else ""
                         break
             provider = record.get("providerData")
             provider = provider if isinstance(provider, dict) else {}
@@ -168,8 +171,9 @@ def summarize(path: Path, sample: str) -> dict:
                 last_status = record.get("status")
                 content = record.get("content")
                 parts = content if isinstance(content, list) else []
-                last_output = "".join(part.get("text") or "" for part in parts
-                                      if isinstance(part, dict) and part.get("type") == "output_text")
+                last_output = "".join(part["text"] for part in parts
+                                      if isinstance(part, dict) and part.get("type") == "output_text"
+                                      and isinstance(part.get("text"), str))
             if kind == "function_call":
                 tool_calls += 1
                 pending[record.get("callId")] = {"name": record.get("name", ""), "arguments": call_arguments(record)}

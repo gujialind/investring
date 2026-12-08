@@ -190,6 +190,35 @@ def test_build_issue_report_ignores_title_search_for_top_level_merge(monkeypatch
     assert report["mergeCommit"] is None
 
 
+def test_closing_reference_from_other_repo_is_not_authoritative(monkeypatch):
+    pull = _pull(number=1062)
+    pull["closingIssuesReferences"] = [{"number": 1061, "repository": {"name": "investring",
+                                                                      "owner": {"login": "someone-else"}}}]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: pull}, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["linkedPullRequests"][0]["closesIssue"] is False
+    assert report["mergeCommit"] is None
+
+
+def test_timeline_null_nodes_are_skipped(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
+        None,
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert [entry["number"] for entry in report["linkedPullRequests"]] == [1062]
+
+
+def test_detail_cap_marks_entries_as_skipped(monkeypatch):
+    nodes = [{"__typename": "ConnectedEvent", "subject": {"number": n}} for n in range(1, status.DETAIL_LIMIT + 3)]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={}, graphql_nodes=nodes))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["detailTruncated"] is True
+    assert any(entry["detailSkipped"] for entry in report["linkedPullRequests"])
+
+
 def test_build_issue_report_uses_timeline_repository_for_detail_fetch(monkeypatch):
     fake = FakeGh(issue=_issue(), pulls={1062: _pull()}, graphql_nodes=[
         {"__typename": "CrossReferencedEvent",

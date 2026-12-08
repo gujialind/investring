@@ -92,6 +92,29 @@ def test_is_doc_call_rejects_out_of_repo_grep_and_glob():
     assert not baseline.is_doc_call("Glob", {"pattern": "**/*.md", "path": "/tmp/other-repo"}, cwd)
 
 
+def test_is_doc_call_counts_docs_scoped_glob_pattern():
+    cwd = Path(CWD)
+    assert baseline.is_doc_call("Glob", {"pattern": "docs/**"}, cwd)
+
+
+def test_result_text_tolerates_non_dict_provider_data():
+    record = {"type": "function_call_result", "providerData": "not-a-dict",
+              "output": {"type": "list"}}
+    assert baseline.result_text(record) == json.dumps(record["output"], ensure_ascii=False)
+
+
+def test_summarize_tolerates_non_string_text_fields(tmp_path):
+    path = _write(tmp_path, [
+        {"type": "message", "role": "user", "cwd": CWD,
+         "content": [{"type": "input_text", "text": {"nested": 1}}]},
+        {"type": "message", "role": "assistant", "cwd": CWD, "status": "completed",
+         "content": [{"type": "output_text", "text": 42}]},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["prompt"] == ""
+    assert report["completed"] is False
+
+
 def test_read_range_defaults_offset_to_one_and_open_end():
     assert baseline.read_range({"offset": 70, "limit": 30})["lines"] == [70, 99]
     assert baseline.read_range({"limit": 25})["lines"] == [1, 25]
