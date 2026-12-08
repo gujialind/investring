@@ -150,10 +150,12 @@ def rollup(checks: list[dict] | None) -> dict | None:
     """
     if checks is None:
         return None
-    summary = {"total": 0, "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "failedNames": []}
+    summary = {"total": 0, "passed": 0, "failed": 0, "pending": 0, "skipped": 0, "unknown": 0,
+               "failedNames": []}
     for check in checks:
         if not isinstance(check, dict):
-            continue  # GraphQL 连接里可能出现 null 节点：跳过而不是让整份报告崩掉
+            summary["unknown"] += 1  # null/畸形节点是读不到的检查：记为未知，不得静默丢弃造成假绿
+            continue
         summary["total"] += 1
         if check.get("__typename") == "StatusContext":
             verdict, done = check.get("state", ""), True
@@ -538,6 +540,8 @@ def format_checks(checks: dict | None) -> str:
         return "checks: none"
     line = (f"checks: {checks['passed']} passed, {checks['failed']} failed, "
             f"{checks['skipped']} skipped, {checks['pending']} pending (total {checks['total']})")
+    if checks.get("unknown"):
+        line += f"\n    unknown (unreadable check nodes): {checks['unknown']}"
     if checks["failedNames"]:
         line += f"\n    failed: {', '.join(scrub(name) for name in checks['failedNames'])}"
     return line

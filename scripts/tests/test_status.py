@@ -659,6 +659,8 @@ def test_rollup_skips_null_check_nodes():
     summary = status.rollup(checks)
     assert summary["total"] == 1  # total 只统计真正处理过的检查，和各桶之和一致
     assert summary["passed"] == 1
+    assert summary["unknown"] == 2  # 读不到的节点记为未知，不得静默丢弃成假绿
+    assert "unknown (unreadable check nodes): 2" in status.format_checks(summary)
 
 
 def test_rollup_counts_cancelled_and_stale_as_failed():

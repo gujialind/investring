@@ -23,7 +23,20 @@ from pathlib import Path
 
 DEFAULT_SESSIONS = Path.home() / ".codebuddy/projects/home-ubuntu-investring"
 PROMPT_LIMIT = 2000
-MARKDOWN = re.compile(r"\.md(?![.\w~-])")
+MARKDOWN = re.compile(r"\.(?:md|markdown)(?![.\w~-])")
+BRACE_MARKDOWN = re.compile(r"\{[^}]*\b(?:md|markdown)\b[^}]*\}")
+EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,10})(?![.\w~-])")
+
+
+def markdown_filter(text: str) -> bool:
+    """模式是否筛到 Markdown（含 `*.{md,txt}` 这类花括号展开）。"""
+    return MARKDOWN.search(text) is not None or BRACE_MARKDOWN.search(text) is not None
+
+
+def filters_non_markdown(pattern: str) -> bool:
+    """模式带明确扩展名过滤且不含 Markdown（例如 `**/*.py`）：返回内容不是文档。"""
+    extensions = {match.group(1).lower() for match in EXTENSION.finditer(pattern)}
+    return bool(extensions) and not markdown_filter(pattern)
 
 
 def safe_text(text: str) -> str:
@@ -116,13 +129,6 @@ def _docs_scoped(target: str) -> bool:
             or "/docs/" in normalized or normalized.endswith("/docs"))
 
 
-def _pattern_in_repo(pattern: str) -> bool:
-    """未给 `path` 时 Glob 相对会话 cwd；绝对或含 `..` 的模式必然越界，一律不计入。"""
-    if pattern.startswith(("/", "~")):
-        return False
-    return ".." not in pattern.split("/")
-
-
 def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
     """给了 `path` 时，模式的前导非通配段解析后仍须落在仓库内（绝对模式直接拒绝）。"""
     if pattern.startswith(("/", "~")):
@@ -169,16 +175,20 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
             return False
         rel = relative_doc(target, cwd)
         if glob:
-            # glob 是文件过滤器（不同于 pattern）：只有筛到 .md 或 docs 目录才算文档返回。
-            return MARKDOWN.search(glob) is not None or _docs_scoped(glob)
+            # glob 是文件过滤器（不同于 pattern）：只有筛到 Markdown 或 docs 目录才算文档返回。
+            return markdown_filter(glob) or _docs_scoped(glob)
         return rel.endswith(".md") or _docs_scoped(rel)
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = (_inside(target, cwd) and _pattern_stays_in_repo(pattern, target, cwd)
-                   if target else _pattern_in_repo(pattern))
+                   if target else _pattern_stays_in_repo(pattern, "", cwd))
         rel = relative_doc(target, cwd) if target else ""
-        return in_repo and (rel.endswith(".md") or MARKDOWN.search(pattern) is not None
-                            or _docs_scoped(rel) or _pattern_docs_scoped(pattern, target, cwd))
+        if not in_repo:
+            return False
+        if filters_non_markdown(pattern):
+            return False  # 明确的非 Markdown 扩展名过滤优先于 docs 作用域（与 Grep 的 glob 一致）
+        return (rel.endswith(".md") or markdown_filter(pattern)
+                or _docs_scoped(rel) or _pattern_docs_scoped(pattern, target, cwd))
     return False
 
 
@@ -388,6 +398,10 @@ def sample_id(path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            # 非 UTF-8 输出流下 argparse 的中文帮助/报错也会抛 UnicodeEncodeError，必须最先固定编码。
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="Aggregate CodeBuddy session logs into the #1061 baseline record.")
     parser.add_argument("--sessions", default=str(DEFAULT_SESSIONS), help="session jsonl 目录")
     parser.add_argument("--model", help="只保留出现过该 requestModelId 的会话")
@@ -396,10 +410,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--show-session-ids", action="store_true", help="输出样本编号到会话文件的映射（仅本机核对用）")
     parser.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     args = parser.parse_args(argv)
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            # 非 UTF-8 输出流下打印中文/孤立代理字符会抛 UnicodeEncodeError，必须最先固定编码。
-            stream.reconfigure(encoding="utf-8", errors="replace")
     directory = Path(args.sessions).expanduser()
     if not directory.is_dir():
         print("session directory not found: " + safe_text(str(directory)), file=sys.stderr)
@@ -429,6 +439,9 @@ def main(argv: list[str] | None = None) -> int:
             continue
         reports.append(report)
     if not reports:
+        if args.json:
+            print(json.dumps({"reports": [], "skippedSessions": skipped_sessions},
+                             ensure_ascii=False, indent=2))
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
     payload = {"reports": reports, "skippedSessions": skipped_sessions}

@@ -71,6 +71,14 @@ def test_is_doc_call_honors_grep_glob_file_filter():
     assert baseline.is_doc_call("Grep", {"path": "backend/app", "glob": "docs/**"}, cwd)
     assert not baseline.is_doc_call("Grep", {"path": "docs", "glob": "*.py"}, cwd)
     assert not baseline.is_doc_call("Grep", {"path": "backend/app", "glob": "*handler*"}, cwd)
+    assert baseline.is_doc_call("Grep", {"path": ".", "glob": "*.{md,txt}"}, cwd)
+
+
+def test_is_doc_call_applies_extension_override_to_glob():
+    cwd = Path(CWD)
+    assert not baseline.is_doc_call("Glob", {"path": "docs", "pattern": "**/*.py"}, cwd)
+    assert baseline.is_doc_call("Glob", {"path": "docs", "pattern": "**/*"}, cwd)
+    assert baseline.is_doc_call("Glob", {"pattern": "**/*.{md,markdown}"}, cwd)
 
 
 def test_is_doc_call_anchors_markdown_suffix():
