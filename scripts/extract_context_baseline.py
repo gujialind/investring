@@ -23,9 +23,10 @@ from pathlib import Path
 
 DEFAULT_SESSIONS = Path.home() / ".codebuddy/projects/home-ubuntu-investring"
 PROMPT_LIMIT = 2000
-MARKDOWN = re.compile(r"\.(?:md|markdown)(?![.\w~-])")
-BRACE_MARKDOWN = re.compile(r"\{[^}]*\b(?:md|markdown)\b[^}]*\}")
+MARKDOWN = re.compile(r"\.(?:md|markdown)(?![.\w~-])", re.IGNORECASE)
+BRACE_MARKDOWN = re.compile(r"\{[^}]*\b(?:md|markdown)\b[^}]*\}", re.IGNORECASE)
 EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,10})(?![.\w~-])")
+MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
 def markdown_filter(text: str) -> bool:
@@ -34,9 +35,13 @@ def markdown_filter(text: str) -> bool:
 
 
 def filters_non_markdown(pattern: str) -> bool:
-    """模式带明确扩展名过滤且不含 Markdown（例如 `**/*.py`）：返回内容不是文档。"""
-    extensions = {match.group(1).lower() for match in EXTENSION.finditer(pattern)}
-    return bool(extensions) and not markdown_filter(pattern)
+    """模式带明确扩展名过滤且不含 Markdown（例如 `**/*.py`）：返回内容不是文档。
+
+    只看最后一段（文件名部分），避免把 `docs/v1.2/**` 的 `.2` 当成扩展名过滤。
+    """
+    tail = pattern.rsplit("/", 1)[-1]
+    extensions = {match.group(1).lower() for match in EXTENSION.finditer(tail)}
+    return bool(extensions) and not markdown_filter(tail)
 
 
 def safe_text(text: str) -> str:
@@ -129,16 +134,22 @@ def _docs_scoped(target: str) -> bool:
             or "/docs/" in normalized or normalized.endswith("/docs"))
 
 
+def _pattern_head(pattern: str) -> list[str]:
+    """模式的前导非通配段（通配之后的段无法静态验证）。"""
+    head: list[str] = []
+    for segment in pattern.split("/"):
+        if any(char in segment for char in "*?["):
+            break
+        head.append(segment)
+    return head
+
+
 def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
     """给了 `path` 时，模式的前导非通配段解析后仍须落在仓库内（绝对模式直接拒绝）。"""
     if pattern.startswith(("/", "~")):
         return False
     segments = pattern.split("/")
-    head: list[str] = []
-    for segment in segments:
-        if any(char in segment for char in "*?["):
-            break
-        head.append(segment)
+    head = _pattern_head(pattern)
     if ".." in segments[len(head):]:
         return False  # 通配之后的 .. 无法静态验证，一律按可能越界处理
     if not head:
@@ -150,11 +161,7 @@ def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
 
 def _pattern_docs_scoped(pattern: str, base: str, cwd: Path | None) -> bool:
     """模式的前导非通配段解析后落在 docs 目录才算文档作用域（避免 docs/../src 这类字面误判）。"""
-    head: list[str] = []
-    for segment in pattern.split("/"):
-        if any(char in segment for char in "*?["):
-            break
-        head.append(segment)
+    head = _pattern_head(pattern)
     if not head:
         return False
     joined = "/".join(head)
@@ -168,7 +175,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         return False
     target = str(arguments.get("file_path") or arguments.get("path") or "")
     if name == "Read":
-        return target.endswith(".md") and _inside(target, cwd)
+        return target.endswith(MARKDOWN_SUFFIXES) and _inside(target, cwd)
     if name == "Grep":
         glob = str(arguments.get("glob") or "")
         if not target or not _inside(target, cwd):
@@ -177,7 +184,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
         if glob:
             # glob 是文件过滤器（不同于 pattern）：只有筛到 Markdown 或 docs 目录才算文档返回。
             return markdown_filter(glob) or _docs_scoped(glob)
-        return rel.endswith(".md") or _docs_scoped(rel)
+        return rel.endswith(MARKDOWN_SUFFIXES) or _docs_scoped(rel)
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
         in_repo = (_inside(target, cwd) and _pattern_stays_in_repo(pattern, target, cwd)
@@ -187,8 +194,10 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
             return False
         if filters_non_markdown(pattern):
             return False  # 明确的非 Markdown 扩展名过滤优先于 docs 作用域（与 Grep 的 glob 一致）
-        return (rel.endswith(".md") or markdown_filter(pattern)
-                or _docs_scoped(rel) or _pattern_docs_scoped(pattern, target, cwd))
+        # 模式有字面前导段时，docs 作用域以模式解析后的位置为准（避免 path=docs + ../src/** 误计）。
+        docs_scope = (_pattern_docs_scoped(pattern, target, cwd) if _pattern_head(pattern)
+                      else _docs_scoped(rel))
+        return rel.endswith(MARKDOWN_SUFFIXES) or markdown_filter(pattern) or docs_scope
     return False
 
 
@@ -342,19 +351,23 @@ def summarize(path: Path, sample: str) -> dict:
                 name, arguments = call["name"], call["arguments"]
                 call_cwd = call.get("cwd") or cwd  # 用调用发生时的 cwd 判定与导出
                 status = record.get("status")
+                errored = False
                 if is_permission_denial(text):
                     denied += 1  # 拒绝可能以任意 status 返回，不能只在非 completed 时才判定
+                    errored = True
                 elif status is not None and status != "completed":
                     failed += 1  # status 缺失属于形状未知，不计入失败
+                    errored = True
                 target = str(arguments.get("file_path") or arguments.get("path") or "")
                 if not target and name == "Glob":
                     target = str(arguments.get("glob") or arguments.get("pattern") or "")
                 doc = is_doc_call(name, arguments, call_cwd)
                 entry = {"tool": name, "doc": doc, "target": export_target(target, call_cwd),
-                         "chars": len(text), "status": status}
+                         "chars": len(text), "status": status, "errored": errored}
                 entry.update(read_range(arguments) if name == "Read" else {"offset": None, "limit": None, "lines": None})
                 calls.append(entry)
-                if doc:
+                if doc and not errored:
+                    # 错误/拒绝返回不是文档内容：不得计入文档字符与 docReads（否则基线会把报错当文档读）。
                     doc_chars += len(text)
                     doc_reads.setdefault(entry["target"], []).append(entry)
     return {
