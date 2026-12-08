@@ -334,6 +334,26 @@ def test_verify_closing_reference_returns_none_when_references_are_truncated(mon
     assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
 
 
+def test_verify_closing_reference_returns_none_for_null_nodes(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
+        "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
+            "nodes": None, "pageInfo": {"hasNextPage": False}}}}}})
+    assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
+
+
+def test_render_scrubs_remote_controlled_strings(monkeypatch):
+    pull = _pull(number=1062)
+    pull["title"] = "evil\x1b[31m\nfake: 0 failed"
+    pull["headRefName"] = "branch\x1b[0m\nfake"
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: pull}, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ]))
+    text = status.render(status.build_report("issue", 1061, "gujialind/investring"))
+    assert "\x1b" not in text
+    assert "evil" in text and "fake: 0 failed" in text
+    assert all("fake" not in line or line.startswith(("  #", "    repo=", "title:")) for line in text.splitlines())
+
+
 def test_verify_closing_reference_confirms_hit_even_when_truncated(monkeypatch):
     monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
         "data": {"repository": {"pullRequest": {"closingIssuesReferences": {

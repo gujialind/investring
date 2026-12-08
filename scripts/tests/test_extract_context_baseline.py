@@ -239,6 +239,7 @@ def test_summarize_does_not_classify_docs_without_known_cwd(tmp_path):
     assert report["docReturnChars"] == 0
     assert report["toolReturnChars"] == 4000
     assert report["cwdKnown"] is False  # 文档口径不可解析，消费方应据此丢弃该样本
+    assert report["docShareOfToolReturn"] is None  # 未知不得报成确认的 0
 
 
 def test_summarize_marks_known_cwd(tmp_path):

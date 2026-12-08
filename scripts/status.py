@@ -297,7 +297,9 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
         print(f"warning: closing-reference verification failed for {repo}#{pr_number}: {exc}",
               file=sys.stderr)
         return None
-    for node in nodes if isinstance(nodes, list) else []:
+    if not isinstance(nodes, list):
+        return None  # 列表缺失属于无法判定，不得断言"未关闭"
+    for node in nodes:
         if not isinstance(node, dict) or node.get("number") != issue_number:
             continue
         reference_repo = (node.get("repository") or {}).get("nameWithOwner")
@@ -432,23 +434,28 @@ def build_report(kind: str, number: int, repo: str) -> dict:
     }
 
 
+def scrub(text) -> str:
+    """远端可控字符串（标题/分支/标签/检查名）一律去控制字符与换行，避免 ANSI 注入伪造报告行。"""
+    return CONTROL.sub("", str(text if text is not None else "")).replace("\n", " ")
+
+
 def format_checks(checks: dict | None) -> str:
     if not checks:
         return "checks: none"
     line = (f"checks: {checks['passed']} passed, {checks['failed']} failed, "
             f"{checks['skipped']} skipped, {checks['pending']} pending (total {checks['total']})")
     if checks["failedNames"]:
-        line += f"\n    failed: {', '.join(checks['failedNames'])}"
+        line += f"\n    failed: {', '.join(scrub(name) for name in checks['failedNames'])}"
     return line
 
 
 def render(report: dict) -> str:
     lines = [f"{report['kind']} #{report['number']} [{report['state']}] {report['repo']}",
-             f"title: {report['title']}",
+             f"title: {scrub(report['title'])}",
              f"url: {report['url']}"]
     if report["kind"] == "issue":
         lines.append(f"closedAt: {report['closedAt'] or '-'}")
-        lines.append(f"labels: {', '.join(report['labels']) or '-'}")
+        lines.append(f"labels: {', '.join(scrub(label) for label in report['labels']) or '-'}")
     else:
         lines.append(f"mergedAt: {report['mergedAt'] or '-'}")
         refs = report.get("closingIssues") or []
@@ -472,8 +479,8 @@ def render(report: dict) -> str:
                 flags.append("detail-query-failed")
             if entry["detailSkipped"]:
                 flags.append("detail-skipped")
-            lines.append(f"  #{entry['number']} [{entry['state']}] {entry['title']}  ({', '.join(flags)})")
-            lines.append(f"    repo={entry['repository']} branch={entry['headRefName']} "
+            lines.append(f"  #{entry['number']} [{entry['state']}] {scrub(entry['title'])}  ({', '.join(flags)})")
+            lines.append(f"    repo={entry['repository']} branch={scrub(entry['headRefName'])} "
                          f"mergedAt={entry['mergedAt'] or '-'} mergeCommit={entry['mergeCommit'] or '-'}")
             lines.append(f"    {format_checks(entry['checks']) if not entry.get('checksNotQueried') else 'checks: not queried'}")
     if report.get("timelineQueryFailed"):

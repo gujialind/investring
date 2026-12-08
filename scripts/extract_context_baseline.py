@@ -259,7 +259,8 @@ def summarize(path: Path, sample: str) -> dict:
         "toolReturnChars": tool_return_chars,
         "docReturnChars": doc_chars,
         "cwdKnown": cwd is not None,
-        "docShareOfToolReturn": round(doc_chars / tool_return_chars, 4) if tool_return_chars else None,
+        "docShareOfToolReturn": (round(doc_chars / tool_return_chars, 4)
+                                 if cwd is not None and tool_return_chars else None),
         "modelReportedInput": {
             "cumulativeInputTokens": sum(inputs),
             "peakInputTokens": max(inputs) if inputs else None,
