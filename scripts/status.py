@@ -364,7 +364,10 @@ def verify_closing_reference(repo: str, pr_number: int, issue_number: int) -> bo
         if node.get("number") != issue_number:
             continue
         reference_repo = (node.get("repository") or {}).get("nameWithOwner")
-        if isinstance(reference_repo, str) and reference_repo.lower() == repo.lower():
+        if not isinstance(reference_repo, str) or not reference_repo:
+            unknown = True  # 编号命中但仓库未知：无法判定，不得断言「未关闭」
+            continue
+        if reference_repo.lower() == repo.lower():
             return True
     return None if truncated or unknown else False
 

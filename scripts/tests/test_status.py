@@ -337,6 +337,14 @@ def test_verify_closing_reference_returns_none_when_references_are_truncated(mon
     assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
 
 
+def test_verify_closing_reference_returns_none_when_repository_is_unknown(monkeypatch):
+    monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
+        "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
+            "nodes": [{"number": 1061, "repository": {}}],
+            "pageInfo": {"hasNextPage": False}}}}}})
+    assert status.verify_closing_reference("gujialind/investring", 1062, 1061) is None
+
+
 def test_verify_closing_reference_returns_none_for_null_nodes(monkeypatch):
     monkeypatch.setattr(status, "load_gh", lambda args, repo=None: {
         "data": {"repository": {"pullRequest": {"closingIssuesReferences": {
