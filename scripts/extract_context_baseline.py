@@ -389,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.sample and sample != args.sample:
                 continue
             report = summarize(path, sample)
+            if args.show_session_ids:
+                report["sessionFile"] = path.name
+            report = sanitize(report)  # 深度嵌套的原始字段可能在这里触发 RecursionError
         except (OSError, RecursionError) as exc:
             print(f"warning: skipped unreadable session file {path.name}: {exc}", file=sys.stderr)
             skipped_sessions.append(sample)  # 只导出匿名编号，真实文件名仅留在本机 stderr
@@ -397,13 +400,11 @@ def main(argv: list[str] | None = None) -> int:
             continue
         if report["toolReturnChars"] < args.min_chars:
             continue
-        if args.show_session_ids:
-            report["sessionFile"] = path.name
         reports.append(report)
     if not reports:
         print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
         return 2
-    payload = sanitize({"reports": reports, "skippedSessions": skipped_sessions})
+    payload = {"reports": reports, "skippedSessions": skipped_sessions}
     if hasattr(sys.stdout, "reconfigure"):
         # stdout 非 UTF-8（PYTHONIOENCODING=ascii 等）时输出中文会抛 UnicodeEncodeError，必须先固定编码。
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")

@@ -265,8 +265,9 @@ def pull_request_entry(raw: dict, repo: str | None, source: str, issue_number: i
     elif detail.get("mergeCommit"):
         entry["mergeCommit"] = detail["mergeCommit"]
     same_repo = bool(repo) and bool(detail_repo) and detail_repo.lower() == repo.lower()
-    entry["closesIssue"] = same_repo and any(_closing_reference_matches(ref, repo, issue_number)
-                                            for ref in detail.get("closingIssuesReferences") or [])
+    entry["closesIssue"] = same_repo and any(
+        _closing_reference_matches(ref, repo, issue_number)
+        for ref in detail.get("closingIssuesReferences") or [] if isinstance(ref, dict))
     return entry
 
 

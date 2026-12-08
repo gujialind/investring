@@ -670,6 +670,17 @@ def test_main_rejects_malformed_repo(capsys):
     assert "expected owner/name" in capsys.readouterr().err
 
 
+def test_null_closing_reference_nodes_do_not_abort_report(monkeypatch):
+    pull = _pull(number=1062)
+    pull["closingIssuesReferences"] = [None, "not-a-dict", {"number": 1061}]
+    monkeypatch.setattr(status, "load_gh", FakeGh(issue=_issue(), pulls={1062: pull}, graphql_nodes=[
+        {"__typename": "ConnectedEvent", "subject": {"number": 1062}},
+    ]))
+    report = status.build_report("issue", 1061, "gujialind/investring")
+    assert report["linkedPullRequests"][0]["closesIssue"] is True
+    assert report["mergeCommit"] == "a" * 40
+
+
 def test_main_json_output_scrubs_control_characters(monkeypatch, capsys):
     issue = _issue()
     issue["title"] = "标题\x9b31m伪造"
