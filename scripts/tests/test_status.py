@@ -61,7 +61,7 @@ def _issue(number=1061, comments=None):
     }
 
 
-def _pull(number=1062, state="MERGED", checks=None, merged_at="2026-12-09T00:00:00Z"):
+def _pull(number=1062, state="MERGED", checks=None, merged_at="2026-12-09T00:00:00Z", closes=(1061,)):
     return {
         "number": number,
         "title": "chore(scripts): status 查询 (#1061)",
@@ -71,7 +71,7 @@ def _pull(number=1062, state="MERGED", checks=None, merged_at="2026-12-09T00:00:
         "headRefName": "chore/1061-phase0",
         "statusCheckRollup": checks if checks is not None else CHECKS,
         "url": f"https://github.com/gujialind/investring/pull/{number}",
-        "closingIssuesReferences": [],
+        "closingIssuesReferences": [{"number": issue} for issue in closes],
         "comments": [],
     }
 

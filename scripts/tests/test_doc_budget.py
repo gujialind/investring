@@ -12,6 +12,7 @@ budget = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(budget)
 
 ROOT = Path(__file__).resolve().parents[2]
+CHECKER = budget.load_checker()
 
 
 @pytest.fixture
@@ -32,33 +33,32 @@ def test_non_whitespace_ignores_all_whitespace():
 
 def test_section_text_stops_at_next_same_level_heading():
     text = "# t\n\n## 1. 架构\n\n### 1.3 核心服务\n\n乙\n\n### 1.4 其他\n\n丙\n\n## 2. 跑测试\n\n丁\n"
-    assert budget.section_text(text, "1.3").strip().endswith("乙")
-    assert "丙" not in budget.section_text(text, "1.3")
-    assert "丁" in budget.section_text(text, "2")
-    assert "戊" not in budget.section_text(text, "2")
+    assert budget.section_text(text, "1.3", CHECKER).strip().endswith("乙")
+    assert "丙" not in budget.section_text(text, "1.3", CHECKER)
+    assert "丁" in budget.section_text(text, "2", CHECKER)
+    assert "戊" not in budget.section_text(text, "2", CHECKER)
 
 
 def test_section_text_stops_at_unnumbered_heading_of_same_level():
     text = "## 1. 架构\n\n甲\n\n## 附录\n\n乙\n\n## 2. 跑测试\n\n丙\n"
-    section = budget.section_text(text, "1")
+    section = budget.section_text(text, "1", CHECKER)
     assert "甲" in section
     assert "乙" not in section
 
 
 def test_section_text_ignores_numbered_lines_inside_fences():
     text = "## 1. 架构\n\n甲\n\n```bash\n# 2. 这不是标题\n```\n\n## 2. 跑测试\n\n乙\n"
-    checker = budget.load_checker()
-    section = budget.section_text(text, "1", checker)
+    section = budget.section_text(text, "1", CHECKER)
     assert "这不是标题" not in section
     assert "乙" not in section
 
 
 def test_section_text_returns_empty_for_unknown_number():
-    assert budget.section_text("# t\n\n## 1. 架构\n", "9.9") == ""
+    assert budget.section_text("# t\n\n## 1. 架构\n", "9.9", CHECKER) == ""
 
 
 def test_measure_reports_actual_limit_and_headroom(tree):
-    rows = budget.measure(tree, ("AGENTS.md",), {"AGENTS.md": 4})
+    rows = budget.measure(tree, ("AGENTS.md",), {"AGENTS.md": 4}, CHECKER)
     assert rows[0]["actual"] == 7  # "# 指南" + "正文内容"
     assert rows[0]["limit"] == 4
     assert rows[0]["headroom"] == -3
@@ -66,21 +66,21 @@ def test_measure_reports_actual_limit_and_headroom(tree):
 
 
 def test_measure_without_limit_leaves_headroom_none(tree):
-    rows = budget.measure(tree, ("AGENTS.md",), {})
+    rows = budget.measure(tree, ("AGENTS.md",), {}, CHECKER)
     assert rows[0]["limit"] is None
     assert rows[0]["headroom"] is None
     assert rows[0]["over"] is None
 
 
 def test_measure_marks_missing_document(tree):
-    rows = budget.measure(tree, ("absent.md",), {"absent.md": 10})
+    rows = budget.measure(tree, ("absent.md",), {"absent.md": 10}, CHECKER)
     assert rows[0]["missing"] is True
     assert rows[0]["actual"] is None
 
 
 def test_measure_marks_missing_section_instead_of_zero(tree, monkeypatch):
     monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("9.9",),))
-    rows = budget.measure(tree, ("backend/AGENTS.md",), {})
+    rows = budget.measure(tree, ("backend/AGENTS.md",), {}, CHECKER)
     section = next(row for row in rows if row["scope"] == "§9.9")
     assert section["missing"] is True
     assert section["actual"] is None
@@ -88,9 +88,9 @@ def test_measure_marks_missing_section_instead_of_zero(tree, monkeypatch):
 
 def test_measure_adds_declared_section_rows(tree, monkeypatch):
     monkeypatch.setitem(budget.SECTIONS, "backend/AGENTS.md", (("1.3", "2"),))
-    rows = budget.measure(tree, ("backend/AGENTS.md",), {})
+    rows = budget.measure(tree, ("backend/AGENTS.md",), {}, CHECKER)
     section = next(row for row in rows if row["scope"] == "§1.3+§2")
-    # 章节口径含标题本身（与 #1061 基线 24,275 同口径）：§1.3 = 12，§2 = 10。
+    # 章节口径含标题本身（与 #1061 基线同口径）：§1.3 = 12，§2 = 10。
     assert section["actual"] == 22
     assert section["limit"] is None
 
@@ -103,10 +103,12 @@ def test_parse_limits_overrides_and_validates():
         budget.parse_limits(["docs/a.md"], docs)
     with pytest.raises(ValueError):
         budget.parse_limits(["AGNETS.md=6000"], docs)
+    with pytest.raises(ValueError):
+        budget.parse_limits(["AGENTS.md=٦٠٠٠"], docs)
 
 
 def test_render_uses_dash_for_missing_actual(tree):
-    rows = budget.measure(tree, ("absent.md",), {})
+    rows = budget.measure(tree, ("absent.md",), {}, CHECKER)
     assert "absent.md" in budget.render(rows)
     assert "None" not in budget.render(rows)
 
@@ -117,6 +119,13 @@ def test_repository_report_is_report_only():
     assert proc.returncode == 0
     assert "AGENTS.md" in proc.stdout
     assert "headroom" in proc.stdout
+
+
+def test_repository_summary_counts_only_file_rows():
+    proc = subprocess.run([sys.executable, str(SCRIPT)], cwd=ROOT,
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 0
+    assert "16 measured" in proc.stdout
 
 
 def test_repository_json_marks_report_only():

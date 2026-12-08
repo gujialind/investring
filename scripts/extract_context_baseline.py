@@ -156,8 +156,9 @@ def summarize(path: Path, sample: str) -> dict:
                         break
             provider = record.get("providerData")
             provider = provider if isinstance(provider, dict) else {}
-            if provider.get("requestModelId") or provider.get("model"):
-                models.add(provider.get("requestModelId") or provider["model"])
+            model_id = provider.get("requestModelId") or provider.get("model")
+            if isinstance(model_id, str) and model_id:
+                models.add(model_id)
             message = record.get("message")
             usage = message.get("usage") if isinstance(message, dict) else None
             if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
@@ -184,9 +185,9 @@ def summarize(path: Path, sample: str) -> dict:
                         denied += 1
                     else:
                         failed += 1
-                target = arguments.get("file_path") or arguments.get("path") or ""
+                target = str(arguments.get("file_path") or arguments.get("path") or "")
                 if not target and name == "Glob":
-                    target = arguments.get("glob") or arguments.get("pattern") or ""
+                    target = str(arguments.get("glob") or arguments.get("pattern") or "")
                 doc = is_doc_call(name, arguments, cwd)
                 entry = {"tool": name, "doc": doc, "target": relative_doc(target, cwd) if target else "",
                          "chars": len(text), "status": status}
@@ -261,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.show_session_ids:
             report["sessionFile"] = path.name
         reports.append(report)
+    if not reports:
+        print("no matching sessions (check --sessions/--sample/--model/--min-chars)", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(reports, ensure_ascii=False, indent=2))
         return 0

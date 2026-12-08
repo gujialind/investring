@@ -37,10 +37,13 @@ def non_whitespace(text: str) -> int:
     return len(re.sub(r"\s+", "", text))
 
 
-def section_text(text: str, number: str, checker=None) -> str:
-    """取编号章节正文：从该编号标题到下一个同级或更高级标题之前（不论其是否编号）。"""
-    if checker is not None:
-        text = checker.without_fences(text)
+def section_text(text: str, number: str, checker) -> str:
+    """取编号章节正文：从该编号标题到下一个同级或更高级标题之前（不论其是否编号）。
+
+    checker 必传：章节口径必须与 `check_context_docs.without_fences()` 一致，
+    省略会让复测得到看似合理但不同的数字。
+    """
+    text = checker.without_fences(text)
     headings = list(ATX.finditer(text))
     for index, heading in enumerate(headings):
         numbered = NUMBERED.match(heading[2].strip())
@@ -68,7 +71,7 @@ def parse_limits(values: list[str], docs: tuple[str, ...]) -> dict[str, int]:
     return limits
 
 
-def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker=None) -> list[dict]:
+def measure(root: Path, docs: tuple[str, ...], limits: dict[str, int], checker) -> list[dict]:
     rows = []
     for name in docs:
         path = root / name
