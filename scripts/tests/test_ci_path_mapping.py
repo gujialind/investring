@@ -33,6 +33,10 @@ PROBES = [
     # D2：documentation.md 原断言 backend 是钉宽 prefix 当前映射的行为探针（全仓无可执行
     # 测试消费者），非专门设计意图；收窄后同步更新为空 scope。
     ("docs/reference/documentation.md", ""),
+    # #1061 Phase 1 / #1041：两份手工清单的守门输入。只改这两份文档时必须点亮 scripts，
+    # 否则 scripts/tests/test_doc_lists.py 不会跑——CI 全绿但保护范围静默缩小（迁移保护）。
+    ("docs/runbooks/deploy-rollback.md", "scripts"),
+    ("docs/reference/versioning.md", "scripts"),
     # 硬约束：docs/ prefix→[] 必须保留——docs/ 下的非 .md 数据文件（如复盘明细 jsonl）删掉该
     # 规则会使其 unmapped→保守点亮四栈（回归）；路径为合成探针，仓库现已不建批次存档目录
     # （见 docs/reference/documentation.md 正文归属条），探针只钉住前缀映射本身。

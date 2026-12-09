@@ -11,6 +11,8 @@ SPEC = importlib.util.spec_from_file_location("check_context_docs", SCRIPT)
 docs = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(docs)
 
+RULE_IDS = ("rule-alpha", "rule-beta")
+
 
 @pytest.fixture
 def doc_tree(tmp_path):
@@ -28,6 +30,12 @@ def doc_tree(tmp_path):
                 contents[name] += f"@{relative}\n"
             else:
                 contents[name] += f"[reference]({relative}{'#' + anchor if anchor else ''})\n"
+    # 规则可达性（#1061 Phase 1）：显式 rule ID 由 business-constraints.md 持有，链接分摊到各入口指南，
+    # 根指南只链文档本身——刻意不逐条枚举，钉住「不要求根指南枚举每条规则」的口径。
+    contents[docs.BUSINESS_DOC] += "".join(f'<a id="{rule}"></a>\n' for rule in RULE_IDS)
+    contents["AGENTS.md"] += f"[rules]({docs.BUSINESS_DOC})\n"
+    contents["backend/AGENTS.md"] += f"[alpha](../{docs.BUSINESS_DOC}#rule-alpha)\n"
+    contents["ir-cli/AGENTS.md"] += f"[beta](../{docs.BUSINESS_DOC}#rule-beta)\n"
     for name, text in contents.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +45,11 @@ def doc_tree(tmp_path):
 
 def _append(path, text):
     path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+def _drop_lines(path, needle):
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text("".join(line for line in lines if needle not in line), encoding="utf-8")
 
 
 def test_valid_managed_tree(doc_tree):
@@ -60,21 +73,51 @@ def test_missing_link_target_reports_source_line(doc_tree):
 
 def test_missing_rule_anchor(doc_tree):
     path = doc_tree / docs.BUSINESS_DOC
-    path.write_text(path.read_text().replace('<a id="rule-cash"></a>', ""), encoding="utf-8")
-    assert any("missing anchor:" in e and "#rule-cash" in e for e in docs.check(doc_tree))
+    path.write_text(path.read_text(encoding="utf-8").replace('<a id="rule-alpha"></a>', ""), encoding="utf-8")
+    errors = docs.check(doc_tree)
+    assert any("missing anchor:" in e and "#rule-alpha" in e for e in errors)
+    # ID 已被删掉时无可扫描对象：可达性只对仍存在的 rule ID 生效，不重复报第二条。
+    assert not any("unreachable rule ID" in e for e in errors)
 
 
 def test_heading_does_not_replace_explicit_rule_id(doc_tree):
     path = doc_tree / docs.BUSINESS_DOC
-    path.write_text(path.read_text().replace('<a id="rule-cash"></a>', '## rule-cash'), encoding="utf-8")
-    assert any("missing explicit rule ID:" in e and "#rule-cash" in e for e in docs.check(doc_tree))
+    path.write_text(path.read_text(encoding="utf-8").replace('<a id="rule-alpha"></a>', '## rule-alpha'), encoding="utf-8")
+    assert any("missing explicit rule ID:" in e and "#rule-alpha" in e for e in docs.check(doc_tree))
 
 
 @pytest.mark.parametrize("name", [docs.BUSINESS_DOC, "docs/reference/logging.md"])
 def test_duplicate_rule_id_in_one_or_two_documents(doc_tree, name):
-    path = doc_tree / name
-    path.write_text(path.read_text() + '<a id="rule-cash"></a>\n', encoding="utf-8")
-    assert any("duplicate ID rule-cash" in e for e in docs.check(doc_tree))
+    _append(doc_tree / name, '<a id="rule-alpha"></a>\n')
+    assert any("duplicate ID rule-alpha" in e for e in docs.check(doc_tree))
+
+
+def test_new_rule_id_without_entry_link_is_unreachable(doc_tree):
+    _append(doc_tree / docs.BUSINESS_DOC, '<a id="rule-gamma"></a>\n')
+    errors = docs.check(doc_tree)
+    assert any(
+        e.startswith(f"{docs.BUSINESS_DOC}:") and "unreachable rule ID: rule-gamma" in e for e in errors
+    )
+
+
+def test_root_guide_need_not_enumerate_every_rule(doc_tree):
+    assert docs.check(doc_tree) == []
+
+
+def test_rule_may_be_reached_from_any_entry_guide(doc_tree):
+    _drop_lines(doc_tree / "ir-cli/AGENTS.md", "#rule-beta")
+    _append(doc_tree / "frontend/AGENTS.md", f"[beta](../{docs.BUSINESS_DOC}#rule-beta)\n")
+    assert docs.check(doc_tree) == []
+
+
+def test_root_guide_must_link_the_business_document(doc_tree):
+    _drop_lines(doc_tree / "AGENTS.md", docs.BUSINESS_DOC)
+    assert f"AGENTS.md:1: missing required reference: {docs.BUSINESS_DOC}" in docs.check(doc_tree)
+
+
+def test_plain_heading_is_not_a_scanned_rule(doc_tree):
+    _append(doc_tree / docs.BUSINESS_DOC, "## rule-delta\n")
+    assert docs.check(doc_tree) == []
 
 
 def test_missing_required_navigation_reference(doc_tree):
