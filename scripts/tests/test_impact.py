@@ -54,9 +54,12 @@ def test_unknown_path_is_reported_not_silently_dropped():
 
 def test_frontend_path_lists_frontend_and_e2e_guides():
     report = impact.impact(ROOT, ["frontend/src/lib/tradePairs.ts"])
-    # 路由表「前端交互」行的默认加载写着「改 E2E 或纯测试重构加读 E2E 指南」——机器无法区分条件，
-    # 因此按防漏读优先把 E2E 指南一并列出（宁可多列，不漏读）；取舍写在 limitations。
+    # 条件性加读已移到「验证入口」格（#1071 前端侧收窄）：默认加载只留跨任务通用约束与门禁，
+    # 运行 E2E / 目检才适用的 E2E 指南不再进 read 列表；但 entry_guides 两格都取，故规则扫描口径不变。
     assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md", "frontend/e2e/AGENTS.md"]
+    routing = {entry["task"]: entry for entry in report["must_read"]["routing"]}
+    assert "frontend/e2e/AGENTS.md" not in routing["前端交互"]["documents"]
+    assert "frontend/e2e/AGENTS.md" in routing["前端交互"]["verification"]
     assert any(entry["path"] == "frontend/src/lib/tradePairs.test.ts" for entry in report["local_test_candidates"])
 
 
