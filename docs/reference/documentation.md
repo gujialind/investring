@@ -78,7 +78,7 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 
 1. **核对保留项**：按[审查规范](code-review.md#review-inputs)读完整 diff 与编辑边界，确认规则、理由、例外及授权保护未丢失，生成产物未手改；从受影响任务入口确认必要规则仍可达。
 2. **回放任务**：调整文档职责、章节组织或读取入口时，从本次改动涉及的真实任务中选取代表性样本，前后使用相同样本对照阅读范围、定位步骤、漏读约束或矛盾。纳入不能因精简而删去的有效例外、不能随意拆分的机器接口等保留项，说明原因。样本、所比版本与结果写入本次任务已有 issue/PR，不要求跨任务固定样本库，也不建立固定指标系统；结构改善或机械统计不能当作已测得的 agent 效率提升。
-3. **执行检查**：从仓库运行 `python scripts/check_context_docs.py`，并运行 `python -m pytest scripts/tests/test_context_docs.py scripts/tests/test_ci_path_mapping.py -q`；再执行本次影响面的契约检查及相关测试。可机械判定的稳定承诺优先复用已有测试，新增检查先按[按需保护](code-review.md#review-guard-cost)评估，不为每张表或一次漂移增加 CI。
+3. **执行检查**：从仓库运行 `python scripts/check_context_docs.py`，并运行 `python -m pytest scripts/tests/test_context_docs.py scripts/tests/test_doc_lists.py scripts/tests/test_ci_path_mapping.py -q`；再执行本次影响面的契约检查及相关测试。可机械判定的稳定承诺优先复用已有测试，新增检查先按[按需保护](code-review.md#review-guard-cost)评估，不为每张表或一次漂移增加 CI。
 4. **交付证据**：分别报告通过、失败、未运行和无法验证，绑定实际提交或工作区差异，说明检查范围及局限；不能将计划执行写成完成，也不能用 AI 自评代替证据。
 
 检查通过不能代替对实现、测试及外部来源的人工核对，也不证明全仓引用均正确；工具覆盖范围与已知缺口见[检查边界](#doc-checker)。
@@ -104,6 +104,8 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 - **受管集合扩表评估（#862）**：长期文档承载跨文件 `§N.M` 引用或被入口按路径引用时，在新增受管内容登记时同批评估是否纳入 `MANAGED_DOCS`；评审复盘不在仓库建批次存档目录（见[正文归属](#doc-ownership)），因此不产生受管对象，也不设独立定期巡检。
 - 章节检查用编号之前的路径提示确定仓内目标，提示须能解析到 Markdown 文件（带 `/` 或 `.md`）；只写文档名、或编号前最后一个 `a/b` 词组解析不到文件时，会回落到当前文件——编号恰好存在即判绿，而显式写成 `.md` 却解析不到时直接报 `missing section target`、不回落。故跨文件引用须让目标路径成为编号前最后一个提示。编号不存在时仍会使检查失败、门禁判红，但不能证明目标与语义正确，也不核验外部内容。
 - 章节检查只豁免紧跟编号的显式标记 `（已过时）`，且只作用于被标注的那个引用；issue 号、色值与「曾 / 原有」这类词不再整句豁免（#1037）。精确分句、标记匹配和目标解析以[脚本](../../scripts/check_context_docs.py)的 `SECTION_CLAUSE`、`HISTORICAL_MARKER`、`check` / `section_target` 为准，不在本文复制实现规则；工具不判断语义，目标及有效性仍须人工核实。
+- **规则可达性（#1061 Phase 1 / #1039）**：检查器扫描 [business-constraints.md](business-constraints.md) 的**全部显式 `rule-*` ID**（普通标题不算规则），要求每条至少被一份入口指南（根、`backend/`、`frontend/`、`ir-cli/` 的 AGENTS.md）以 `business-constraints.md#rule-x` 链接到；根指南只要求链接到该文档本身，**不要求逐条枚举每条规则**。新增规则 ID 而无入口链接即判红并点名 ID 与所在行；`REQUIRED_REFERENCES` 不再硬编码规则清单。
+- **手工清单的三选一结论（#1041 / #1061 Phase 1）**：迁移可逆性速查表（`docs/runbooks/deploy-rollback.md` §4.3）与版本同步矩阵（[versioning.md](versioning.md)）选择「加测试守门」——`scripts/tests/test_doc_lists.py` 双向对账 revision 集合与发布脚本写入的文件集合，只判集合一致性、不判语义；覆盖率分母高水位与组件复用台账计数选择「删副本只留引用」——数值只留在 `ci.yml`、`scripts/tests/test_ci_frontend_coverage.py` 与 issue #683 正文，文档不复制易变数值，只保留作用域与理由。清单或受管集合的评估结论记在本节，不另建台账。
 
 <a id="doc-issue-spec"></a>
 ### 方案承载与开工复核（#929）

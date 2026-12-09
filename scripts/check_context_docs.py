@@ -37,16 +37,18 @@ SOURCE_REFERENCES = (
     "frontend/e2e/datepicker-in-dialog.spec.ts",
 )
 BUSINESS_DOC = "docs/reference/business-constraints.md"
+# 规则可达性的扫描对象是 business-constraints.md 里的**显式 rule-* ID**（<a id="rule-x"></a>），
+# 不是普通标题：标题会被重命名，ID 才是稳定机器接口（#1061 Phase 1 / #1039 第三项）。
+RULE_PREFIX = "rule-"
+# 入口指南：可达性只看这些文档发出的链接。根指南不要求逐条枚举每条规则，只要求链接到
+# business-constraints.md 本身；每条 rule-* 至少要有一份入口指南链接到它。
+ENTRY_GUIDES = ("AGENTS.md", "backend/AGENTS.md", "frontend/AGENTS.md", "ir-cli/AGENTS.md")
 REQUIRED_REFERENCES = {
     "AGENTS.md": {
         "backend/AGENTS.md", "frontend/AGENTS.md", "ir-cli/AGENTS.md",
         "ir-cli/CLI_MANUAL.md", "docs/reference/documentation.md",
         "docs/reference/logging.md", "docs/reference/code-review.md",
         "docs/reference/versioning.md", "docs/design/visual-spec.md",
-        *(f"{BUSINESS_DOC}#rule-{topic}" for topic in (
-            "ledger", "portfolio", "investor", "product", "cash", "snapshot",
-            "lifecycle", "subscription", "trade", "event", "precision", "trading-day",
-        )),
     },
     "CLAUDE.md": {"AGENTS.md"},
     "backend/AGENTS.md": {BUSINESS_DOC, "docs/reference/documentation.md",
@@ -133,6 +135,7 @@ def check(root: Path = REPO_ROOT) -> list[str]:
     target_anchors = {}
     target_explicit_ids = {}
     section_index = {}
+    links = {}
     for name in (*MANAGED_DOCS, *SOURCE_REFERENCES):
         path = root / name
         if not path.is_file():
@@ -216,8 +219,45 @@ def check(root: Path = REPO_ROOT) -> list[str]:
                         report(match.start(), f"missing anchor: {raw}")
                     elif fragment.startswith("rule-") and fragment not in target_explicit_ids[target]:
                         report(match.start(), f"missing explicit rule ID: {raw}")
+        links[name] = found
         for required in sorted(REQUIRED_REFERENCES.get(name, set()) - found):
             errors.append(f"{name}:1: missing required reference: {required}")
+    errors.extend(unreachable_rules(root, texts, links))
+    return errors
+
+
+def unreachable_rules(root: Path, texts: dict, links: dict) -> list[str]:
+    """扫描 business-constraints.md 的全部显式 rule-* ID，要求每条至少被一份入口指南链接到。
+
+    口径（#1061 Phase 1）：扫描对象是显式 rule ID，不是普通标题；根指南不要求逐条枚举，
+    只要求它链接到 business-constraints.md 本身，其余规则由任一入口指南链接即可。
+    """
+    business = texts.get(BUSINESS_DOC)
+    if business is None:
+        return []
+    errors = []
+    linked = set()
+    root_links_business = False
+    for guide in ENTRY_GUIDES:
+        for reference in links.get(guide, ()):
+            path, _, fragment = reference.partition("#")
+            if path != BUSINESS_DOC:
+                continue
+            if guide == "AGENTS.md":
+                root_links_business = True
+            if fragment.startswith(RULE_PREFIX):
+                linked.add(fragment)
+    for match in EXPLICIT_ID.finditer(business):
+        anchor = match[1]
+        if not anchor.startswith(RULE_PREFIX) or anchor in linked:
+            continue
+        line = business.count("\n", 0, match.start()) + 1
+        errors.append(
+            f"{BUSINESS_DOC}:{line}: unreachable rule ID: {anchor} "
+            f"(no entry guide links {BUSINESS_DOC}#{anchor})"
+        )
+    if "AGENTS.md" in texts and not root_links_business:
+        errors.append(f"AGENTS.md:1: missing required reference: {BUSINESS_DOC}")
     return errors
 
 
