@@ -29,6 +29,7 @@ MANAGED_DOCS = (
     "docs/design/visual-spec.md",
     "docs/reference/frontend-component-contracts.md",
     "docs/runbooks/deploy-rollback.md",
+    "docs/rules/rule-snapshot.md",
 )
 SOURCE_REFERENCES = (
     "backend/app/services/snapshot_service.py",
@@ -82,6 +83,12 @@ TIER2_UPGRADE = (
     "观察期每条 Tier2 warning 复核为「真漂移 / 假红」；假红为 0 时同批升级为判红；"
     "有假红则先修归一化规则，禁止靠扩大豁免清单变绿。"
 )
+
+# ── 规则单元切片（#1061 Phase 2 试点）───────────────────────────────────────
+RULE_DIR = "docs/rules/"
+RULE_FIELDS = ("rule_id", "authority", "load_when", "invariants_test")
+RULE_FORBIDDEN = ("last_verified",)
+FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 REQUIRED_REFERENCES = {
     "AGENTS.md": {
         "backend/AGENTS.md", "frontend/AGENTS.md", "ir-cli/AGENTS.md",
@@ -384,6 +391,87 @@ def stale_warnings(entries: dict, lock) -> list[str]:
     return warnings
 
 
+def parse_frontmatter(text: str):
+    """解析 `---` 包裹的 `key: value` frontmatter（stdlib-only，不引入 YAML 依赖）。"""
+    match = FRONTMATTER.match(text)
+    if match is None:
+        return None
+    fields = {}
+    for line in match.group(1).splitlines():
+        if not line.strip():
+            continue
+        key, separator, value = line.partition(":")
+        if not separator:
+            return None
+        fields[key.strip()] = value.strip()
+    return fields
+
+
+def split_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def check_rule_slices(root: Path, texts: dict, links: dict) -> list[str]:
+    """校验 `docs/rules/*.md` 的机器字段：格式、引用有效性与入口可达（#1061 Phase 2）。
+
+    语义覆盖是否正确仍需审查；本函数只判机器可判定的部分，且不含 `last_verified`（刻意不加元数据体系）。
+    """
+    errors = []
+    rule_ids = {match[1] for match in EXPLICIT_ID.finditer(texts.get(BUSINESS_DOC, ""))}
+    for name in MANAGED_DOCS:
+        if not name.startswith(RULE_DIR):
+            continue
+        text = texts.get(name)
+        if text is None:
+            continue
+        where = f"{name}:1"
+        fields = parse_frontmatter(text)
+        if fields is None:
+            errors.append(f"{where}: missing or malformed rule frontmatter (--- {' / '.join(RULE_FIELDS)} ---)")
+            continue
+        for forbidden in RULE_FORBIDDEN:
+            if forbidden in fields:
+                errors.append(f"{where}: forbidden rule field: {forbidden}（规则单元刻意不带验证时间元数据）")
+        missing = [field for field in RULE_FIELDS if not fields.get(field)]
+        if missing:
+            errors.append(f"{where}: missing rule field(s): {', '.join(missing)}")
+            continue
+        rule_id = fields["rule_id"]
+        if rule_id != Path(name).stem:
+            errors.append(f"{where}: rule_id {rule_id} 与文件名 {Path(name).stem} 不一致")
+        if rule_id not in rule_ids:
+            errors.append(f"{where}: rule_id {rule_id} 在 {BUSINESS_DOC} 里没有对应的显式 ID")
+        authority_path, _, authority_fragment = fields["authority"].partition("#")
+        authority_target = (root / authority_path).resolve()
+        if not authority_target.is_relative_to(root) or not authority_target.is_file():
+            errors.append(f"{where}: authority target not found: {authority_path}")
+        else:
+            relative = authority_target.relative_to(root).as_posix()
+            if authority_fragment and authority_fragment not in anchors(authority_target.read_text(encoding="utf-8")):
+                errors.append(f"{where}: authority anchor not found: {authority_path}#{authority_fragment}")
+            if not any(entry.partition("#")[0] == name for entry in links.get(relative, ())):
+                errors.append(f"{where}: authority document {relative} does not link back to this rule slice")
+        for entry in split_list(fields["load_when"]):
+            candidate = root / entry
+            if not candidate.exists():
+                errors.append(f"{where}: load_when target not found: {entry}")
+        for entry in split_list(fields["invariants_test"]):
+            path, _, symbol = entry.partition("::")
+            target = root / path
+            if not target.is_file():
+                errors.append(f"{where}: invariants_test target not found: {entry}")
+                continue
+            if not symbol:
+                continue
+            if target.suffix != ".py":
+                errors.append(f"{where}: invariants_test symbol only supported for Python: {entry}")
+                continue
+            tree = parse_python(target)
+            if tree is None or find_symbol(tree, symbol) is None:
+                errors.append(f"{where}: invariants_test symbol not found: {entry}")
+    return errors
+
+
 def check(root: Path = REPO_ROOT) -> list[str]:
     return report(root)[0]
 
@@ -484,6 +572,7 @@ def report(root: Path = REPO_ROOT) -> tuple[list[str], list[str], dict]:
         for required in sorted(REQUIRED_REFERENCES.get(name, set()) - found):
             errors.append(f"{name}:1: missing required reference: {required}")
     errors.extend(unreachable_rules(root, texts, links))
+    errors.extend(check_rule_slices(root, texts, links))
     anchor_errors, entries = check_anchors(root, texts)
     errors.extend(anchor_errors)
     return errors, stale_warnings(entries, load_lock(root)), entries

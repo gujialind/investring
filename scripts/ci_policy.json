@@ -4,6 +4,7 @@
     {"kind": "prefix", "paths": ["backend/"], "scopes": ["backend"], "reason": "backend"},
     {"kind": "exact", "paths": ["docs/reference/business-constraints.md"], "scopes": ["backend"], "reason": "error-code doc-sync assertion input (test_error_codes_doc_sync.py)"},
     {"kind": "exact", "paths": ["docs/runbooks/deploy-rollback.md", "docs/reference/versioning.md"], "scopes": ["scripts"], "reason": "hand-maintained list guard inputs (scripts/tests/test_doc_lists.py)"},
+    {"kind": "prefix", "paths": ["docs/rules/"], "scopes": ["backend"], "reason": "rule slices hold business-rule text moved out of docs/reference/business-constraints.md; keep backend + doc-sync protection from shrinking (#1061 Phase 2)"},
     {"kind": "prefix", "paths": ["docs/"], "scopes": [], "reason": "docs outside affected stacks (keep mapped; unmapped falls back to full)"},
     {"kind": "prefix", "paths": ["frontend/"], "scopes": ["frontend"], "reason": "frontend"},
     {"kind": "prefix", "paths": ["ir-cli/"], "scopes": ["cli"], "reason": "CLI"},

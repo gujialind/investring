@@ -37,6 +37,9 @@ PROBES = [
     # 否则 scripts/tests/test_doc_lists.py 不会跑——CI 全绿但保护范围静默缩小（迁移保护）。
     ("docs/runbooks/deploy-rollback.md", "scripts"),
     ("docs/reference/versioning.md", "scripts"),
+    # #1061 Phase 2 迁移保护：规则正文从 business-constraints.md 切到 docs/rules/ 后，单独改切片
+    # 必须仍点亮 backend（否则 backend-test / cli-contract-check 静默消失而 CI 全绿）。
+    ("docs/rules/rule-snapshot.md", "backend"),
     # 硬约束：docs/ prefix→[] 必须保留——docs/ 下的非 .md 数据文件（如复盘明细 jsonl）删掉该
     # 规则会使其 unmapped→保守点亮四栈（回归）；路径为合成探针，仓库现已不建批次存档目录
     # （见 docs/reference/documentation.md 正文归属条），探针只钉住前缀映射本身。

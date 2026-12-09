@@ -13,6 +13,15 @@ docs = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(docs)
 
 RULE_IDS = ("rule-alpha", "rule-beta")
+SLICE = "docs/rules/rule-snapshot.md"
+SLICE_FRONTMATTER = (
+    "---\n"
+    "rule_id: rule-snapshot\n"
+    f"authority: {docs.BUSINESS_DOC}#rule-snapshot\n"
+    "load_when: backend/app/services/snapshot_service.py\n"
+    "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+    "---\n\n"
+)
 
 
 @pytest.fixture
@@ -37,10 +46,18 @@ def doc_tree(tmp_path):
     contents["AGENTS.md"] += f"[rules]({docs.BUSINESS_DOC})\n"
     contents["backend/AGENTS.md"] += f"[alpha](../{docs.BUSINESS_DOC}#rule-alpha)\n"
     contents["ir-cli/AGENTS.md"] += f"[beta](../{docs.BUSINESS_DOC}#rule-beta)\n"
+    # 规则单元切片（#1061 Phase 2 试点）：入口锚点仍在 business-constraints.md，切片带机器字段并被入口链回。
+    contents[docs.BUSINESS_DOC] += '<a id="rule-snapshot"></a>\n'
+    contents[docs.BUSINESS_DOC] += "[rule slice](../rules/rule-snapshot.md)\n"
+    contents["backend/AGENTS.md"] += f"[snapshot](../{docs.BUSINESS_DOC}#rule-snapshot)\n"
+    contents[SLICE] = SLICE_FRONTMATTER + "# Guide\n"
     for name, text in contents.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    test_file = tmp_path / "backend/tests/unit/test_snapshot_service.py"
+    test_file.parent.mkdir(parents=True, exist_ok=True)
+    test_file.write_text("class TestValueSnapshotFourDecimalRounding:\n    pass\n", encoding="utf-8")
     return tmp_path
 
 
@@ -421,3 +438,62 @@ def test_non_python_anchor_only_checks_the_file(doc_tree):
     errors, _, entries = docs.report(doc_tree)
     assert errors == []
     assert entries == {}
+
+
+# ── 规则单元切片（#1061 Phase 2 试点）────────────────────────────────────────
+
+SLICE_FIELDS = {
+    "rule_id": "rule-snapshot",
+    "authority": f"{docs.BUSINESS_DOC}#rule-snapshot",
+    "load_when": "backend/app/services/snapshot_service.py",
+    "invariants_test": "backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding",
+}
+
+
+def _slice(doc_tree, drop=(), **overrides):
+    fields = dict(SLICE_FIELDS)
+    fields.update(overrides)
+    lines = ["---"]
+    lines += [f"{key}: {value}" for key, value in fields.items() if key not in drop]
+    lines += ["---", "", "# Guide"]
+    (doc_tree / SLICE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_rule_slice_without_frontmatter_is_red(doc_tree):
+    (doc_tree / SLICE).write_text("# Guide\n", encoding="utf-8")
+    assert any("missing or malformed rule frontmatter" in e for e in docs.check(doc_tree))
+
+
+def test_rule_slice_forbids_last_verified(doc_tree):
+    _slice(doc_tree, last_verified="2026-12-09")
+    assert any("forbidden rule field: last_verified" in e for e in docs.check(doc_tree))
+
+
+def test_rule_slice_missing_field_is_red(doc_tree):
+    _slice(doc_tree, drop=("load_when",))
+    assert any("missing rule field(s): load_when" in e for e in docs.check(doc_tree))
+
+
+def test_rule_slice_id_must_match_filename_and_business_doc(doc_tree):
+    _slice(doc_tree, rule_id="rule-alpha")
+    errors = docs.check(doc_tree)
+    assert any("与文件名" in e for e in errors)
+    _slice(doc_tree, rule_id="rule-unknown")
+    assert any("没有对应的显式 ID" in e for e in docs.check(doc_tree))
+
+
+def test_rule_slice_authority_must_exist_and_link_back(doc_tree):
+    _slice(doc_tree, authority="docs/reference/absent.md#rule-snapshot")
+    assert any("authority target not found" in e for e in docs.check(doc_tree))
+    _slice(doc_tree)
+    _drop_lines(doc_tree / docs.BUSINESS_DOC, "../rules/rule-snapshot.md")
+    assert any("does not link back" in e for e in docs.check(doc_tree))
+
+
+def test_rule_slice_machine_fields_must_resolve(doc_tree):
+    _slice(doc_tree, load_when="backend/app/services/absent.py")
+    assert any("load_when target not found" in e for e in docs.check(doc_tree))
+    _slice(doc_tree, invariants_test="backend/tests/unit/absent.py::Whatever")
+    assert any("invariants_test target not found" in e for e in docs.check(doc_tree))
+    _slice(doc_tree, invariants_test="backend/tests/unit/test_snapshot_service.py::Absent")
+    assert any("invariants_test symbol not found" in e for e in docs.check(doc_tree))
