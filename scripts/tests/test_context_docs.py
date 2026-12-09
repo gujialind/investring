@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import os
 import subprocess
@@ -358,9 +359,27 @@ def test_hand_edited_lockfile_is_rejected(doc_tree):
     _, _, entries = docs.report(doc_tree)
     docs.write_lock(doc_tree, entries)
     lock = doc_tree / docs.LOCKFILE
-    lock.write_text(lock.read_text(encoding="utf-8").replace("present", "present ").replace('": "', '": "'), encoding="utf-8")
+    lock.write_text(lock.read_text(encoding="utf-8").replace("present", "present "), encoding="utf-8")
     _, warnings, _ = docs.report(doc_tree)
     assert any("被手工编辑" in w for w in warnings)
+
+
+def test_empty_type_params_does_not_change_the_fingerprint():
+    """3.12 起 FunctionDef 多出 `type_params=[]`，指纹必须与不含该字段的节点一致。
+
+    不做归一化时，3.11 生成的基线在 3.12 上会整批假 warning（Tier2 信号被噪声淹没）。
+    """
+    node = docs.find_symbol(ast.parse(SOURCE), "present")
+    with_field = docs.fingerprint(node)
+    if hasattr(node, "type_params"):
+        del node.type_params
+    assert docs.fingerprint(node) == with_field
+
+
+def test_non_empty_type_params_still_takes_part_in_the_fingerprint():
+    """归一化只剔除**空** type_params：真泛型参数仍参与哈希，不掩盖真实漂移。"""
+    dumped = "FunctionDef(name='f', type_params=[TypeVar(name='T')])"
+    assert docs._EMPTY_TYPE_PARAMS.sub("", dumped) == dumped
 
 
 def test_new_anchor_without_baseline_warns(doc_tree):

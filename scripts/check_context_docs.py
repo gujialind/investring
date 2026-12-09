@@ -253,9 +253,18 @@ def parse_python(path: Path):
         return None
 
 
+# ast.dump 的字段集随解释器版本变化：3.12（PEP 695）给 FunctionDef/AsyncFunctionDef/ClassDef
+# 新增 `type_params=[]`，同一份源码在 3.11 与 3.12 下哈希输入不同，基线无法跨版本复现
+# （Tier2 会在目标环境打出大量假 warning）。只剔除**空**的 type_params：非空（真泛型）
+# 仍参与哈希，给符号加/改泛型参数仍会被判为漂移，不会被这条归一化掩盖。
+_EMPTY_TYPE_PARAMS = re.compile(r"(?:,\s*type_params=\[\])|(?:type_params=\[\],\s*)")
+
+
 def fingerprint(node) -> str:
-    """归一化指纹：ast.dump 丢弃行号、列号、注释与空白，纯格式化与挪位置不触发。"""
-    return hashlib.sha256(ast.dump(node, include_attributes=False).encode("utf-8")).hexdigest()[:16]
+    """归一化指纹：ast.dump 丢弃行号、列号、注释与空白，纯格式化与挪位置不触发；
+    空 type_params 一并剔除，保证指纹跨 Python 版本可复现。"""
+    dumped = _EMPTY_TYPE_PARAMS.sub("", ast.dump(node, include_attributes=False))
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
 
 
 def anchor_records(root: Path, texts: dict) -> list[dict]:

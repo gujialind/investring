@@ -69,10 +69,11 @@ def normalize(root: Path, raw: str) -> str:
 def entry_guides(paths):
     guides = {ROOT_GUIDE}
     for path in paths:
+        # 不 break：前缀可能层层包含（frontend/e2e/ 同时命中 frontend/），只取首个命中会漏掉
+        # 前端指南；根 AGENTS.md §2 要求改 E2E 时前端指南与 E2E 指南两份都读。
         for prefix, guide in GUIDE_BY_PREFIX:
             if path.startswith(prefix):
                 guides.add(guide)
-                break
     return sorted(guides)
 
 

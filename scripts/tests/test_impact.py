@@ -60,7 +60,8 @@ def test_frontend_path_uses_the_frontend_guide_only():
 
 def test_e2e_path_adds_the_e2e_guide():
     report = impact.impact(ROOT, ["frontend/e2e/datepicker-in-dialog.spec.ts"])
-    assert "frontend/e2e/AGENTS.md" in report["must_read"]["entry_guides"]
+    # 前缀层层包含：E2E 路径必须同时给出前端指南与 E2E 指南（根 AGENTS.md §2）。
+    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md", "frontend/e2e/AGENTS.md"]
 
 
 @pytest.mark.parametrize("raw", ["../outside.py", "/etc/passwd", "   "])
