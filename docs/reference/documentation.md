@@ -29,6 +29,7 @@
 | 根 [AGENTS.md](../../AGENTS.md) | 项目地图、任务路由、跨域不变量摘要、动作边界 | 完整领域规则、长操作手册 |
 | 各模块 AGENTS.md | 局部架构约束、验证入口、必要例外 | 已由专题持有的完整说明 |
 | `docs/reference/` | 业务意图、规范正文、边界与设计理由 | 会话过程、临时实施计划 |
+| `docs/rules/` | 规则单元切片：完整规则正文 + 机器字段（`load_when` / `authority` / `invariants_test`） | 入口锚点与跨域导航（仍在 business-constraints.md）、验证时间元数据 |
 | `docs/design/` | 视觉/交互口径与验收判据（[visual-spec](../design/visual-spec.md) 持有） | 组件实现细节、临时设计稿、与 visual-spec 重复的业务规则 |
 | `docs/runbooks/` | 操作前提、步骤、成功判据、失败恢复；一次性 how-to、排障流程（现象 → 诊断 → 恢复） | 与参考规范重复的业务公式 |
 | [CLI_MANUAL.md](../../ir-cli/CLI_MANUAL.md) | CLI 的用户操作、参数与示例 | 另一份后端业务规则 |
@@ -132,5 +133,6 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 ### 目录与执行记录（#862）
 
 - **目录登记**：在 `docs/` 下新增子目录须同批登记——受管内容在职责表补行并挂入口；仅本地使用的临时区在 `.gitignore` 登记（先例：`previews/`、`plans/`、`handoffs/`、`evaluations/`）。不留未跟踪也未忽略的中间态。临时稿定稿后，长期规则结论进规范正文，issue 持决策过程；只同步本次触及且已定稿的规则，不将历史建议一并升为约束。
+- **规则单元切片（#1061 Phase 2 试点）**：`docs/rules/<rule-id>.md` 持有该规则的完整正文，frontmatter 的 `rule_id` / `authority` / `load_when` / `invariants_test` 是机器字段，由检查器校验格式与引用有效性（`rule_id` 须与文件名一致且是 [business-constraints.md](business-constraints.md) 里的显式 ID；`authority` 须可解析且**链回本切片**；`load_when` 条目须指向存在的路径；`invariants_test` 的 `路径::符号` 须真实存在）；**刻意不含 `last_verified`**（不引入 owner / last-verified 元数据体系）。入口锚点留在 business-constraints.md，既有链接不改写；切片只承载正文与机器字段。语义覆盖是否正确仍需审查。
 - **生成产物登记**：仓库根 `context-anchors.lock.json` 是源码锚点指纹基线，由 `python scripts/check_context_docs.py --refresh-anchors` 生成，**不手改**（手改会被 `selfCheck` 检出并提示重跑）；指纹变化与对应文档改动须落在同一次提交。
 - **runbooks 命名与生命周期**：issue 号前缀 = 一次性 issue 驱动操作记录（如 `493-`）；带执行留痕的 runbook 头部须标生命周期状态（已执行 / 部分完成+豁免清单 / 长期有效），只陈述现状、不代维护者打勾。

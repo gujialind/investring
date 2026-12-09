@@ -148,7 +148,9 @@ def test_repository_summary_counts_only_file_rows():
     proc = subprocess.run([sys.executable, str(SCRIPT)], cwd=ROOT,
                           capture_output=True, text=True, check=False)
     assert proc.returncode == 0
-    assert "16 measured" in proc.stdout
+    # 不写死受管文档份数：它随受管集合扩表变化（#1061 Phase 1 口径：易变计数不复制进测试）。
+    measured = len([name for name in CHECKER.MANAGED_DOCS if (ROOT / name).is_file()])
+    assert f"{measured} measured" in proc.stdout
 
 
 def test_repository_json_marks_report_only():
