@@ -483,7 +483,8 @@ def build_report(kind: str, number: int, repo: str) -> dict:
             "closingReferenceUnverified": latest is None and (verification_uncertain or discovery_degraded),
             # 存在更新的、未能核实的关闭候选：已给出的 mergeCommit/checks 可能不是最新的。
             "newerCandidateUnverified": latest is not None and verification_uncertain,
-            "verificationTruncated": verification_truncated,
+            # 候选按最新在前排序、命中即停：已核实到结果时，超出预算的候选只会更旧，不影响结论。
+            "verificationTruncated": verification_truncated and latest is None,
             "lastComment": last_comment(comments),
             "commentsTruncated": len(comments or []) >= COMMENTS_LIMIT,
             **flags,

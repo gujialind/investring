@@ -84,6 +84,14 @@ def test_is_doc_call_applies_extension_override_to_glob():
     assert baseline.is_doc_call("Read", {"file_path": f"{CWD}/README.MD"}, cwd)
 
 
+def test_is_doc_call_handles_brace_expansion_and_docs_scope():
+    cwd = Path(CWD)
+    assert baseline.is_doc_call("Grep", {"path": "docs", "glob": "*documentation*"}, cwd)
+    assert not baseline.is_doc_call("Glob", {"pattern": "{..,docs}/**/*.md"}, cwd)
+    # 花括号前导段无法静态解析：按保守口径不计入（宁可少计，不能把越界内容计成文档）
+    assert not baseline.is_doc_call("Glob", {"pattern": "{docs,src}/**"}, cwd)
+
+
 def test_summarize_counts_recovered_results(tmp_path):
     path = _write(tmp_path, [
         {"type": "message", "role": "user", "cwd": CWD, "content": []},

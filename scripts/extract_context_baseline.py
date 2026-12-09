@@ -27,6 +27,7 @@ MARKDOWN = re.compile(r"\.(?:md|markdown)(?![.\w~-])", re.IGNORECASE)
 BRACE_MARKDOWN = re.compile(r"\{[^}]*\b(?:md|markdown)\b[^}]*\}", re.IGNORECASE)
 EXTENSION = re.compile(r"\.([A-Za-z0-9]{1,10})(?![.\w~-])")
 BRACE_EXTENSION = re.compile(r"\.\{([^}]*)\}")
+BRACE_ESCAPE = re.compile(r"\{[^}]*\.\.[^}]*\}")
 MARKDOWN_SUFFIXES = (".md", ".markdown")
 
 
@@ -138,10 +139,10 @@ def _docs_scoped(target: str) -> bool:
 
 
 def _pattern_head(pattern: str) -> list[str]:
-    """模式的前导非通配段（通配之后的段无法静态验证）。"""
+    """模式的前导非通配段（通配之后的段无法静态验证；花括号展开同样视为通配）。"""
     head: list[str] = []
     for segment in pattern.split("/"):
-        if any(char in segment for char in "*?["):
+        if any(char in segment for char in "*?[{}"):
             break
         head.append(segment)
     return head
@@ -151,6 +152,8 @@ def _pattern_stays_in_repo(pattern: str, base: str, cwd: Path | None) -> bool:
     """给了 `path` 时，模式的前导非通配段解析后仍须落在仓库内（绝对模式直接拒绝）。"""
     if pattern.startswith(("/", "~")):
         return False
+    if BRACE_ESCAPE.search(pattern):
+        return False  # 花括号展开里含 ..：无法静态验证，一律按可能越界处理
     segments = pattern.split("/")
     head = _pattern_head(pattern)
     if ".." in segments[len(head):]:
@@ -188,7 +191,7 @@ def is_doc_call(name: str, arguments: dict, cwd: Path | None) -> bool:
             # glob 是文件过滤器（不同于 pattern）：只有筛到 Markdown 或 docs 目录才算文档返回。
             if filters_non_markdown(glob):
                 return False  # 明确的非 Markdown 扩展名过滤优先于 docs 作用域（与 Glob 一致）
-            return markdown_filter(glob) or _docs_scoped(glob)
+            return markdown_filter(glob) or _docs_scoped(glob) or _docs_scoped(rel)
         return rel.lower().endswith(MARKDOWN_SUFFIXES) or _docs_scoped(rel)
     if name == "Glob":
         pattern = str(arguments.get("glob") or arguments.get("pattern") or "")
@@ -486,6 +489,7 @@ def main(argv: list[str] | None = None) -> int:
               f"skippedLines={report['skippedLines']}  "
               f"malformedArgs={report['malformedArguments']}  "
               f"unmatchedResults={report['unmatchedResults']}  "
+              f"recoveredResults={report['recoveredResults']}  "
               f"unmatchedCalls={report['unmatchedCalls']}  completed={report['completed']}")
         print(f"  prompt: {report['prompt'][:120]}")
         if args.show_session_ids:
