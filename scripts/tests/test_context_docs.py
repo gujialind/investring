@@ -50,6 +50,8 @@ def doc_tree(tmp_path):
     contents[docs.BUSINESS_DOC] += '<a id="rule-snapshot"></a>\n'
     contents[docs.BUSINESS_DOC] += "[rule slice](../rules/rule-snapshot.md)\n"
     contents["backend/AGENTS.md"] += f"[snapshot](../{docs.BUSINESS_DOC}#rule-snapshot)\n"
+    # 服务切片（#1061 Phase 2 第 4 条试点）：必须被 backend/AGENTS.md 链到，否则判孤岛。
+    contents["backend/AGENTS.md"] += "[service slice](agents/snapshot_service.md)\n"
     contents[SLICE] = SLICE_FRONTMATTER + "# Guide\n"
     for name, text in contents.items():
         path = tmp_path / name
@@ -497,3 +499,9 @@ def test_rule_slice_machine_fields_must_resolve(doc_tree):
     assert any("invariants_test target not found" in e for e in docs.check(doc_tree))
     _slice(doc_tree, invariants_test="backend/tests/unit/test_snapshot_service.py::Absent")
     assert any("invariants_test symbol not found" in e for e in docs.check(doc_tree))
+
+
+def test_service_slice_must_be_linked_from_the_backend_guide(doc_tree):
+    assert docs.check(doc_tree) == []
+    _drop_lines(doc_tree / "backend/AGENTS.md", "agents/snapshot_service.md")
+    assert any("service slice is not linked from backend/AGENTS.md" in e for e in docs.check(doc_tree))
