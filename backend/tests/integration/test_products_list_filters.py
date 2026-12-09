@@ -8,10 +8,150 @@
 #   - TestProductListOrder（#165）：created_at DESC + code ASC 确定性排序
 
 import time
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from unittest.mock import patch
 
-from sqlalchemy import text
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import event, text
 
-from tests.factories import create_product
+from app.models.price_record import PriceRecord
+from tests.factories import create_product, create_price_record
+
+
+class TestProductMarketSummaryList:
+    @pytest.fixture
+    def ranked_products(self, test_db):
+        for index, (code, latest, quarter) in enumerate([
+            ("R942A", 1.1, 0.8), ("R942B", 1.2, 1.3),
+            ("R942C", 1.0, 1.0), ("R942D", 0.9, 1.0), ("R942Z", None, None),
+        ]):
+            product = create_product(test_db, code=code)
+            product.created_at = datetime(2026, 12, index + 1)
+            if latest is not None:
+                create_price_record(test_db, code, "CN_OTC", date(2025, 12, 1), 1)
+                create_price_record(test_db, code, "CN_OTC", date(2026, 9, 2), quarter)
+                create_price_record(test_db, code, "CN_OTC", date(2026, 12, 1), latest)
+        test_db.commit()
+
+    def get(self, client, headers, **params):
+        return client.get("/api/products", headers=headers,
+                          params={"keyword": "R942", "include_metrics": True, **params})
+
+    def test_default_path_does_not_read_prices(self, client, admin_headers, ranked_products):
+        with patch("app.services.market_data_service.get_product_market_summaries",
+                   side_effect=AssertionError("default selector must not calculate returns")):
+            response = self.get(client, admin_headers, include_metrics=False)
+        assert response.status_code == 200
+        items = response.json()["items"]
+        assert [p["code"] for p in items] == ["R942Z", "R942D", "R942C", "R942B", "R942A"]
+        assert all(p["market_summary"] is None for p in items)
+
+    @pytest.mark.parametrize("sort,expected", [
+        ("return_desc", ["R942B", "R942A", "R942C", "R942D", "R942Z"]),
+        ("return_asc", ["R942D", "R942C", "R942A", "R942B", "R942Z"]),
+    ])
+    def test_global_sort_then_paginate(self, client, admin_headers, ranked_products, sort, expected):
+        results = []
+        for page in range(1, 4):
+            response = self.get(client, admin_headers, sort=sort, return_period="y1", page=page, page_size=2)
+            assert response.status_code == 200
+            body = response.json()
+            assert body["total"] == 5
+            assert body["page"] == page and body["page_size"] == 2
+            results.extend(p["code"] for p in body["items"])
+        assert results == expected
+
+    def test_period_changes_rank_not_direction(self, client, admin_headers, ranked_products):
+        response = self.get(client, admin_headers, sort="return_desc", return_period="m3", page_size=2)
+        assert [p["code"] for p in response.json()["items"]] == ["R942A", "R942C"]
+        response = self.get(client, admin_headers, sort="return_desc", return_period="y3")
+        assert [p["code"] for p in response.json()["items"]] == ["R942A", "R942B", "R942C", "R942D", "R942Z"]
+        assert all(p["market_summary"]["interval_returns"]["y3"] is None for p in response.json()["items"])
+
+    def test_filter_is_applied_before_ranking(self, client, admin_headers, test_db, ranked_products):
+        create_product(test_db, code="R942X", market="CN_EXCHANGE", product_type="ETF")
+        create_price_record(test_db, "R942X", "CN_EXCHANGE", date(2025, 12, 1), 1)
+        create_price_record(test_db, "R942X", "CN_EXCHANGE", date(2026, 12, 1), 10)
+        response = self.get(client, admin_headers, market="CN_OTC", sort="return_desc", page_size=1)
+        assert response.json()["total"] == 5
+        assert response.json()["items"][0]["code"] == "R942B"
+
+    def test_same_code_ties_sort_by_market(self, client, admin_headers, test_db):
+        for market in ["CN_OTC", "CN_EXCHANGE"]:
+            create_product(test_db, code="R942T", market=market)
+            create_price_record(test_db, "R942T", market, date(2025, 12, 1), 1)
+            create_price_record(test_db, "R942T", market, date(2026, 12, 1), 2)
+        for sort in ["return_desc", "return_asc"]:
+            response = self.get(client, admin_headers, sort=sort, page_size=1)
+            assert response.json()["items"][0]["market"] == "CN_EXCHANGE"
+
+    def test_summary_dates_basis_and_missing_reasons(self, client, admin_headers, ranked_products):
+        response = self.get(client, admin_headers)
+        by_code = {p["code"]: p["market_summary"] for p in response.json()["items"]}
+        assert by_code["R942A"]["latest_value"] == 1.1
+        assert by_code["R942A"]["latest_value_date"] == "2026-12-01"
+        assert by_code["R942A"]["return_as_of"] == "2026-12-01"
+        assert by_code["R942A"]["return_basis"] == "unit"
+        assert by_code["R942A"]["interval_returns"]["y1"] == 10
+        assert by_code["R942A"]["return_reasons"]["y3"] == "history_insufficient"
+        assert by_code["R942Z"]["return_reasons"]["y1"] == "missing"
+        assert by_code["R942Z"]["latest_value_date"] is None
+
+    def test_sort_without_payload_opt_in(self, client, admin_headers, ranked_products):
+        response = self.get(client, admin_headers, include_metrics=False, sort="return_desc")
+        assert response.status_code == 200
+        assert response.json()["items"][0]["code"] == "R942B"
+        assert all(p["market_summary"] is None for p in response.json()["items"])
+
+    @pytest.mark.parametrize("params", [{"sort": "price"}, {"return_period": "all"}])
+    def test_invalid_options_rejected(self, client, admin_headers, params):
+        assert self.get(client, admin_headers, **params).status_code == 422
+
+    def test_read_failure_not_disguised_as_missing(self, client, admin_headers, ranked_products):
+        with (
+            TestClient(client.app, raise_server_exceptions=False) as http_client,
+            patch("app.services.market_data_service.get_product_market_summaries",
+                  side_effect=RuntimeError("summary read failed")),
+            patch("app.main.record_system_error"),
+        ):
+            response = self.get(http_client, admin_headers)
+        assert response.status_code == 500
+        assert response.json() == {"detail": "服务器内部错误，请稍后重试"}
+
+    def test_fifty_products_query_count_and_payload(self, client, admin_headers, test_db):
+        rows = []
+        for index in range(50):
+            code = f"R942LOAD{index:02d}"
+            create_product(test_db, code=code)
+            rows.extend({"product_code": code, "market": "CN_OTC",
+                         "price_date": date(2023, 1, 1) + timedelta(days=day),
+                         "unit_price": Decimal("1") + Decimal(day) / 10000}
+                        for day in range(1100))
+        test_db.bulk_insert_mappings(PriceRecord, rows)
+        test_db.commit()
+        queries = []
+
+        def record_query(conn, cursor, statement, parameters, context, executemany):
+            if "price_record" in statement.lower() and statement.lstrip().upper().startswith("SELECT"):
+                queries.append(statement)
+
+        engine = test_db.get_bind()
+        event.listen(engine, "before_cursor_execute", record_query)
+        started = time.monotonic()
+        try:
+            response = self.get(client, admin_headers, keyword="R942LOAD", page_size=50,
+                                sort="return_desc", return_period="y3")
+        finally:
+            event.remove(engine, "before_cursor_execute", record_query)
+        elapsed = time.monotonic() - started
+        assert response.status_code == 200
+        assert len(response.json()["items"]) == 50
+        assert 1 <= len(queries) <= 2
+        assert len(response.content) < 100_000
+        assert "curve" not in response.text
+        print(f"50 products / 55000 prices: {elapsed:.3f}s, {len(queries)} price queries, {len(response.content)} bytes")
 
 
 class TestProductKeywordFilter:

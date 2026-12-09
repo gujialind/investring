@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
-from typing import Optional
+from typing import Literal, Optional
 from app.database import get_db
 from app.models.product import Product
 from app.schemas.product import (
@@ -11,6 +11,9 @@ from app.schemas.product import (
     PaginatedProductResponse,
     BatchDataSourceRequest,
     BatchDataSourceAccepted,
+    BatchProductTagsRequest,
+    BatchProductTagsResponse,
+    ProductMarketSummary,
 )
 from app.dependencies import get_current_user, get_current_admin
 from app.services import product_service
@@ -44,6 +47,9 @@ def get_products(
     # 产品管理页等需查看全部的场景显式传 include_virtual=true；
     # 与其余过滤为 AND 关系（如 product_type=CASH 且默认排除时结果为空）
     include_virtual: bool = False,
+    include_metrics: bool = False,
+    return_period: Literal["m3", "y1", "y3"] = "y1",
+    sort: Literal["created", "return_desc", "return_asc"] = "created",
     page: Optional[int] = 1,
     page_size: Optional[int] = 20,
     db: Session = Depends(get_db),
@@ -88,16 +94,20 @@ def get_products(
     if segment_code:
         query = query.filter(Product.segment_code == segment_code)
     total = query.count()
-    # 确定性排序（#165）：新建优先保证下拉首页（page_size=50）可见新产品；
-    # code 次级键保证同秒批量创建时顺序确定（Product 无自增 id）
-    items = (
-        query.order_by(Product.created_at.desc(), Product.code.asc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
+    items, summaries = product_service.get_product_page(
+        db, query, page=page, page_size=page_size, include_metrics=include_metrics,
+        sort=sort, return_period=return_period,
     )
+    responses = []
+    for product in items:
+        response = ProductResponse.model_validate(product)
+        if include_metrics:
+            response.market_summary = ProductMarketSummary.model_validate(
+                summaries[(product.code, product.market)]
+            )
+        responses.append(response)
     return PaginatedProductResponse(
-        items=[ProductResponse.model_validate(p) for p in items],
+        items=responses,
         total=total,
         page=page,
         page_size=page_size,
@@ -151,6 +161,21 @@ def batch_set_data_source(
     except ConflictError:
         raise HTTPException(status_code=409, detail="已有批量切换任务在运行中")
     return {"job_id": job_id, "status": "pending", "message": "任务已提交"}
+
+
+@router.post("/batch-tags", response_model=BatchProductTagsResponse)
+def batch_set_product_tags(
+    payload: BatchProductTagsRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_admin),
+):
+    result = product_service.batch_update_product_tags(
+        db,
+        products=[(entry.code, entry.market) for entry in (payload.products or [])],
+        tags=payload.tags.model_dump(exclude_unset=True) if payload.tags is not None else {},
+    )
+    db.commit()
+    return result
 
 
 @router.get("/{code}/{market}", response_model=ProductResponse)

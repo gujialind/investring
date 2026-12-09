@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, model_validator
-from typing import List, Optional
-from datetime import datetime
+from typing import List, Literal, Optional
+from datetime import date, datetime
 
 from app.utils.product_code import display_code as _display_code
 
@@ -97,7 +97,56 @@ class BatchDataSourceAccepted(BaseModel):
     message: str
 
 
+class ProductTagPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    asset_class_code: Optional[str] = None
+    region_code: Optional[str] = None
+    style_code: Optional[str] = None
+    size_code: Optional[str] = None
+    segment_code: Optional[str] = None
+
+
+class BatchProductTagsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    products: Optional[List[BatchProductEntry]] = None
+    tags: Optional[ProductTagPatch] = None
+
+
+class BatchProductTagsResponse(BaseModel):
+    updated_count: int
+    unchanged_count: int
+    message: str
+
+
+class ProductSummaryReturns(BaseModel):
+    m3: Optional[float]
+    y1: Optional[float]
+    y3: Optional[float]
+
+
+ReturnMissingReason = Literal["missing", "history_insufficient", "not_applicable", "invalid_base"]
+
+
+class ProductSummaryReturnReasons(BaseModel):
+    m3: Optional[ReturnMissingReason]
+    y1: Optional[ReturnMissingReason]
+    y3: Optional[ReturnMissingReason]
+
+
+class ProductMarketSummary(BaseModel):
+    latest_value: Optional[float]
+    latest_value_date: Optional[date]
+    value_basis: Optional[Literal["unit", "price"]]
+    interval_returns: ProductSummaryReturns
+    return_reasons: ProductSummaryReturnReasons
+    return_basis: Optional[Literal["accumulated", "unit", "price"]]
+    return_as_of: Optional[date]
+
+
 class ProductResponse(ProductBase):
+    market_summary: Optional[ProductMarketSummary] = None
     # issue #856：停用标记，列 NOT NULL + server_default，存量行回填 true
     is_active: bool = True
     data_source: Optional[str] = None

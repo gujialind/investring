@@ -2,10 +2,10 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 import logging
 import math
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional, Tuple, Sequence
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, tuple_
 
 from app.models.price_record import PriceRecord
 from app.models.product import Product
@@ -112,14 +112,14 @@ def get_price_records(
 
 # 曲线区间 → 日历月数（曲线画什么，前端区间 Tab 的直观语义）。
 _NAV_CURVE_RANGE_MONTHS = {"1m": 1, "3m": 3, "6m": 6, "1y": 12}
-# 曲线区间码 → 响应字段名（ProductIntervalReturns 的 m1/m3/m6/y1）
-_INTERVAL_FIELD_BY_RANGE = {"1m": "m1", "3m": "m3", "6m": "m6", "1y": "y1"}
+_FIXED_INTERVAL_FIELDS = ("m1", "m3", "m6", "y1", "y3")
+_SUMMARY_INTERVAL_FIELDS = ("m3", "y1", "y3")
 # 净值口径 → 取数列（#703）。键即响应字段 `nav_basis` 的取值，前端据此改标题与注记：
 # `unit` 在净值源上是单位净值（不含分红再投资）、在场内行情源上是收盘价（市价）。
 _NAV_COLUMN_BY_BASIS = {"accumulated": "accumulated_nav", "unit": "unit_price"}
 
 
-# 六窗区间收益率的窗口锚点：1m/3m 用 30/90 自然日、6m/1y 用日历月/年，与
+# 七窗区间收益率的窗口锚点：1m/3m 用 30/90 自然日、6m/1y/3y 用日历月/年，与
 # performance_service 组合级逐一对齐——产品详情页与组合绩效卡的四个固定窗口
 # 因此语义一致，同名数字可互相印证（#637 L2 S2）。#703 起产品级可能回退到单位净值
 # 口径（响应 `nav_basis="unit"`），那时这条互证不成立、组合级数字仍是原口径。
@@ -133,8 +133,8 @@ def _window_start(latest: date, field: str) -> date:
         return latest - timedelta(days=90)
     if field == "m6":
         return latest - relativedelta(months=6)
-    if field == "y1":
-        return latest - relativedelta(years=1)
+    if field in ("y1", "y3"):
+        return latest - relativedelta(years=1 if field == "y1" else 3)
     raise ValueError(f"未知窗口: {field}")
 
 
@@ -170,39 +170,66 @@ def get_nav_history_page(
 
 
 def _nav_interval_return(
-    records: List[PriceRecord],
+    records: Sequence,
     start: date,
     *,
     column: str,
     clip_to_first: bool = False,
-) -> Optional[float]:
-    """区间收益率（百分数，4dp）：以 start 当日或之后首条记录为基准，至最新记录。
+) -> Tuple[Optional[float], Optional[str]]:
+    """区间收益率（百分数，4dp）及空值原因：以 start 当日或之后首条记录为基准，至最新记录。
 
     `column` 是取值的列名（`accumulated_nav` 或回退口径的 `unit_price`，#703），由调用
-    方与曲线共用同一份 `records` 传入，保证「六窗与曲线同 basis」是结构事实而非约定。
+    方与曲线共用同一份 `records` 传入，保证「固定窗口与曲线同 basis」是结构事实而非约定。
 
     基序算法与 performance_service._period_return 同构（#595 spec §5.3 要求统一
-    量化口径）：基准与最新同日、基准净值非正时返回 None，前端显示占位而非
-    虚高数字。历史未覆盖 start 时默认返回 None（固定长度窗口不足窗口期会虚高）；
+    量化口径）：基准与最新同日、基准净值非正时收益返回 None，前端显示占位而非
+    虚高数字。历史未覆盖 start 时默认收益返回 None（固定长度窗口不足窗口期会虚高）；
     ``clip_to_first=True`` 供变长窗口（ytd）使用——本年内的收益从本年首个有价日
     起算天经地义，「窗口起点早于首条记录」不是不足而是全部历史（#637 L2 评审
     S3：本年新成立产品的 ytd 不得显示占位）。
     """
+    if not records:
+        return None, "missing"
     if len(records) < 2:
-        return None
+        return None, "history_insufficient"
     if records[0].price_date > start:
         if not clip_to_first:
-            return None
+            return None, "history_insufficient"
         base = records[0]
     else:
         base = next((r for r in records if r.price_date >= start), None)
     latest = records[-1]
     if base is None or base.price_date >= latest.price_date:
-        return None
+        return None, "history_insufficient"
     base_nav = float(getattr(base, column))
     if base_nav <= 0:
-        return None
-    return round((float(getattr(latest, column)) / base_nav - 1) * 100, 4)
+        return None, "invalid_base"
+    return round((float(getattr(latest, column)) / base_nav - 1) * 100, 4), None
+
+
+def _fixed_nav_returns(
+    accumulated_records: Sequence,
+    unit_records: Sequence,
+    fields: Sequence[str] = _FIXED_INTERVAL_FIELDS,
+) -> tuple:
+    nav_basis = "accumulated"
+    records = accumulated_records
+    if len(accumulated_records) * 2 < len(unit_records):
+        nav_basis = "unit"
+        records = unit_records
+    column = _NAV_COLUMN_BY_BASIS[nav_basis]
+    interval_returns = {}
+    return_reasons = {}
+    for field in fields:
+        if records:
+            value, reason = _nav_interval_return(
+                records, _window_start(records[-1].price_date, field), column=column
+            )
+        else:
+            value, reason = None, "missing"
+        interval_returns[field] = value
+        return_reasons[field] = reason
+    return records, nav_basis, interval_returns, return_reasons
 
 
 def _nav_records(db: Session, product_code: str, market: str, column: str) -> List[PriceRecord]:
@@ -227,7 +254,7 @@ def get_nav_analysis(
     market: str,
     range_code: str,
 ) -> dict:
-    """产品净值分析：所选区间净值曲线 + 六窗区间收益率 + 本批口径 `nav_basis`。
+    """产品净值分析：所选区间净值曲线 + 七窗区间收益率 + 本批口径 `nav_basis`。
 
     **两段式取数（#703）**：先取累计净值非空的记录（`nav_basis="accumulated"`，原口
     径）；累计净值覆盖不足单位净值半数时回退到单位净值记录（`nav_basis="unit"`）。此前
@@ -235,32 +262,26 @@ def get_nav_analysis(
     `unit_price` 被整段过滤掉，两张卡永久空白且响应仍是 200（前端失败态不触发）。回退
     判据用「覆盖度过半」而非「整列为空」：写侧改逐行读 ACCNAV 后，存量未回补的增量同步
     与 ACCNAV 稀疏的基金会呈现「零星几行有累计净值」，若仍钉在 accumulated，曲线只剩那
-    几行、「成立以来」错按部署日（首个有累计净值的交易日）为基准、五个窗口因历史不足全
+    几行、「成立以来」错按部署日（首个有累计净值的交易日）为基准、固定窗口因历史不足全
     None。用覆盖度而非严格计数相等，是为 #701 非正丢列留容差——OTC 产品偶发个别
     `accumulated_nav` 非正被丢，覆盖度仍近满，个别坏值不应把整支产品切到单位净值口径。
-    皆空才返回空曲线与全 None 六窗，此时 `nav_basis` 报 `accumulated`（空态与口径无关，
-    不给前端第三种取值）。六窗与曲线取自同一份 `records` 与同一个 `column`，口径一致由
+    皆空才返回空曲线与全 None 七窗，此时 `nav_basis` 报 `accumulated`（空态与口径无关，
+    不给前端第三种取值）。七窗与曲线取自同一份 `records` 与同一个 `column`，口径一致由
     结构保证。
 
     回退口径的语义差异（不含分红再投资、场内为市价）由前端按 `nav_basis` 明示，本层
     不做换算：把单位净值「补成」累计净值需要逐日分红数据，本地没有。
     """
-    column = _NAV_COLUMN_BY_BASIS["accumulated"]
-    records = _nav_records(db, product_code, market, column)
+    accumulated_records = _nav_records(
+        db, product_code, market, _NAV_COLUMN_BY_BASIS["accumulated"]
+    )
     unit_records = _nav_records(db, product_code, market, _NAV_COLUMN_BY_BASIS["unit"])
-    nav_basis = "accumulated"
-    # 累计净值非空行数不足单位净值半数 → 序列过于破碎，回退单位净值（#703 L2 Blocker 2）。
-    # 进入此分支必有 unit_records 非空（否则 2*len(records) < 0 恒假），故 records 不会变空。
-    if len(records) * 2 < len(unit_records):
-        column = _NAV_COLUMN_BY_BASIS["unit"]
-        records = unit_records
-        nav_basis = "unit"
-
+    records, nav_basis, interval_returns, _ = _fixed_nav_returns(
+        accumulated_records, unit_records
+    )
+    column = _NAV_COLUMN_BY_BASIS[nav_basis]
     curve: List[dict] = []
-    interval_returns: Dict[str, Optional[float]] = {
-        "m1": None, "m3": None, "m6": None,
-        "y1": None, "ytd": None, "all": None,
-    }
+    interval_returns.update({"ytd": None, "all": None})
     if not records:
         return {"curve": curve, "interval_returns": interval_returns, "nav_basis": nav_basis}
 
@@ -274,21 +295,85 @@ def get_nav_analysis(
         if r.price_date >= curve_start
     ]
 
-    for field in _INTERVAL_FIELD_BY_RANGE.values():
-        interval_returns[field] = _nav_interval_return(
-            records, _window_start(latest_date, field), column=column
-        )
     # ytd 是变长窗口：历史全部落在本年时从首条记录起算（clip_to_first），
     # 本年新成立产品的「今年以来」== 「成立以来」，不得显示占位（#637 L2 评审 S3）
-    interval_returns["ytd"] = _nav_interval_return(
+    interval_returns["ytd"], _ = _nav_interval_return(
         records, date(latest_date.year, 1, 1), column=column, clip_to_first=True
     )
     # 成立以来 = 首条记录为基准
-    interval_returns["all"] = _nav_interval_return(
+    interval_returns["all"], _ = _nav_interval_return(
         records, records[0].price_date, column=column
     )
 
     return {"curve": curve, "interval_returns": interval_returns, "nav_basis": nav_basis}
+
+
+def get_product_market_summaries(
+    db: Session, products: Sequence[Product]
+) -> Dict[Tuple[str, str], dict]:
+    summaries = {}
+    market_keys = []
+    # 延迟导入：product_service 以函数内 import 反向依赖本模块，模块级 import 会成环。
+    from app.services.product_service import VIRTUAL_PRODUCT_TYPES
+
+    for product in products:
+        key = (product.code, product.market)
+        virtual = product.product_type in VIRTUAL_PRODUCT_TYPES
+        summaries[key] = {
+            "latest_value": None,
+            "latest_value_date": None,
+            "value_basis": None,
+            "interval_returns": dict.fromkeys(_SUMMARY_INTERVAL_FIELDS),
+            "return_reasons": dict.fromkeys(
+                _SUMMARY_INTERVAL_FIELDS, "not_applicable" if virtual else "missing"
+            ),
+            "return_basis": None,
+            "return_as_of": None,
+        }
+        if not virtual:
+            market_keys.append(key)
+    if not market_keys:
+        return summaries
+
+    rows = (
+        db.query(
+            PriceRecord.product_code,
+            PriceRecord.market,
+            PriceRecord.price_date,
+            PriceRecord.unit_price,
+            PriceRecord.accumulated_nav,
+        )
+        .filter(tuple_(PriceRecord.product_code, PriceRecord.market).in_(market_keys))
+        .order_by(PriceRecord.product_code, PriceRecord.market, PriceRecord.price_date)
+        .all()
+    )
+    grouped = {}
+    for row in rows:
+        grouped.setdefault((row.product_code, row.market), []).append(row)
+    for key, product_rows in grouped.items():
+        unit_records = [row for row in product_rows if row.unit_price is not None]
+        accumulated_records = [row for row in product_rows if row.accumulated_nav is not None]
+        records, nav_basis, interval_returns, return_reasons = _fixed_nav_returns(
+            accumulated_records, unit_records, _SUMMARY_INTERVAL_FIELDS
+        )
+        summary = summaries[key]
+        value_basis = "price" if key[1] == "CN_EXCHANGE" else "unit"
+        if unit_records:
+            latest = unit_records[-1]
+            summary.update(
+                latest_value=float(latest.unit_price),
+                latest_value_date=latest.price_date,
+                value_basis=value_basis,
+            )
+        summary.update(
+            interval_returns=interval_returns,
+            return_reasons=return_reasons,
+            return_basis=(
+                "accumulated" if nav_basis == "accumulated" else value_basis
+            ) if records else None,
+            return_as_of=records[-1].price_date if records else None,
+        )
+    return summaries
 
 
 def get_latest_price(

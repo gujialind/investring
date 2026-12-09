@@ -66,7 +66,8 @@ test.describe("产品「类型」筛选档位（#736）", () => {
     const errors = collectPageErrors(page);
     await page.goto("/products");
     await expect(page.getByTestId("products-list-card")).toBeVisible({ timeout: 15_000 });
-    await openFilterPanelIfMobile(page, testInfo);
+    if (testInfo.project.name === "mobile") await openFilterPanelIfMobile(page, testInfo);
+    else await page.getByTestId("products-filter-trigger").click();
 
     await expect(await openTypeOptions(page, page.getByTestId("products-type-filter"))).toHaveText([
       "全部类型",

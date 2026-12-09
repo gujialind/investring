@@ -1,3 +1,32 @@
+export type ProductReturnPeriod = "m3" | "y1" | "y3";
+export type ProductSort = "created" | "return_desc" | "return_asc";
+export type ProductReturnReason = "missing" | "history_insufficient" | "not_applicable" | "invalid_base";
+
+export interface ProductMarketSummary {
+  latest_value: number | null;
+  latest_value_date: string | null;
+  value_basis: "unit" | "price" | null;
+  interval_returns: Record<ProductReturnPeriod, number | null>;
+  return_reasons: Record<ProductReturnPeriod, ProductReturnReason | null>;
+  return_basis: "accumulated" | "unit" | "price" | null;
+  return_as_of: string | null;
+}
+
+export type ProductTags = Pick<ProductUpdate,
+  "asset_class_code" | "region_code" | "style_code" | "size_code" | "segment_code"
+>;
+
+export interface BatchProductTagsRequest {
+  products: { code: string; market: string }[];
+  tags: ProductTags;
+}
+
+export interface BatchProductTagsResponse {
+  updated_count: number;
+  unchanged_count: number;
+  message: string;
+}
+
 export interface Product {
   code: string;
   market?: string;
@@ -27,6 +56,7 @@ export interface Product {
   last_sync_at?: string;
   created_at?: string;
   updated_at?: string;
+  market_summary?: ProductMarketSummary | null;
 }
 
 export interface ProductCreate {

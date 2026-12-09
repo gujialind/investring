@@ -33,6 +33,7 @@ interface BatchDataSourceDialogProps {
   onOpenChange: (open: boolean) => void;
   /** 当前页已选产品（显式清单，≤50 由列表侧钳制） */
   products: Product[];
+  listBusy: boolean;
   /** 任务到达终态时回调（列表侧据此清空选择） */
   onFinished?: () => void;
 }
@@ -56,6 +57,7 @@ export default function BatchDataSourceDialog({
   open,
   onOpenChange,
   products,
+  listBusy,
   onFinished,
 }: BatchDataSourceDialogProps) {
   const [target, setTarget] = useState<string | undefined>(undefined);
@@ -121,7 +123,7 @@ export default function BatchDataSourceDialog({
   }, [open, job, isTerminal, queryClient, onFinished]);
 
   const handleSubmit = () => {
-    if (!target) return;
+    if (!target || listBusy || submit.isPending || products.length === 0) return;
     const session = sessionRef.current;
     submit.mutate(
       {
@@ -280,6 +282,9 @@ export default function BatchDataSourceDialog({
           </div>
         )}
 
+        {jobId == null && listBusy && (
+          <Alert><AlertDescription>列表正在更新或选择已变化，暂不可提交；请等待更新完成或关闭弹窗重新选择。</AlertDescription></Alert>
+        )}
         <AlertDialogFooter>
           {jobId == null ? (
             <>
@@ -288,7 +293,7 @@ export default function BatchDataSourceDialog({
               </Button>
               <Button
                 onClick={handleSubmit}
-                disabled={!target || submit.isPending}
+                disabled={!target || listBusy || submit.isPending || products.length === 0}
                 data-testid="batch-submit"
               >
                 {submit.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

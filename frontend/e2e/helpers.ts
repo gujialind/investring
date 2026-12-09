@@ -1116,7 +1116,7 @@ export async function mockProductNavAnalysisCurve(
       status: 200,
       json: {
         curve: points.map((p) => ({ date: p.date, accumulated_nav: p.nav })),
-        interval_returns: { m1: null, m3: null, m6: null, y1: null, ytd: null, all: null },
+        interval_returns: { m1: null, m3: null, m6: null, y1: null, y3: null, ytd: null, all: null },
         nav_basis: basis,
       },
     }),
