@@ -30,7 +30,7 @@
 | 各模块 AGENTS.md | 局部架构约束、验证入口、必要例外 | 已由专题持有的完整说明 |
 | `docs/reference/` | 业务意图、规范正文、边界与设计理由 | 会话过程、临时实施计划 |
 | `docs/rules/` | 规则单元切片：完整规则正文 + 机器字段（`load_when` / `authority` / `invariants_test`） | 入口锚点与跨域导航（仍在 business-constraints.md）、验证时间元数据 |
-| `backend/agents/` | 按服务切片的实现说明（机制、边界、例外与实测形态），入口仍在 `backend/AGENTS.md` 的「核心服务」节 | 业务规则正文（归 `docs/rules/` 与业务规则专题）、跨服务的影响面圈定表（`backend/AGENTS.md` 的「跑测试」节） |
+| `backend/agents/` | 按服务切片的实现说明（机制、边界、例外与实测形态）与跨任务通用保护切片，入口仍在 `backend/AGENTS.md` | 业务规则正文（归 `docs/rules/` 与业务规则专题）、跨服务的影响面圈定表（`backend/AGENTS.md` 的「跑测试」节） |
 | `docs/design/` | 视觉/交互口径与验收判据（[visual-spec](../design/visual-spec.md) 持有） | 组件实现细节、临时设计稿、与 visual-spec 重复的业务规则 |
 | `docs/runbooks/` | 操作前提、步骤、成功判据、失败恢复；一次性 how-to、排障流程（现象 → 诊断 → 恢复） | 与参考规范重复的业务公式 |
 | [CLI_MANUAL.md](../../ir-cli/CLI_MANUAL.md) | CLI 的用户操作、参数与示例 | 另一份后端业务规则 |
@@ -136,6 +136,7 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 - **目录登记**：在 `docs/` 下新增子目录须同批登记——受管内容在职责表补行并挂入口；仅本地使用的临时区在 `.gitignore` 登记（先例：`previews/`、`plans/`、`handoffs/`、`evaluations/`）。不留未跟踪也未忽略的中间态。临时稿定稿后，长期规则结论进规范正文，issue 持决策过程；只同步本次触及且已定稿的规则，不将历史建议一并升为约束。
 - **规则单元切片（#1061 Phase 2 试点）**：`docs/rules/<rule-id>.md` 持有该规则的完整正文，frontmatter 的 `rule_id` / `authority` / `load_when` / `invariants_test` 是机器字段，由检查器校验格式与引用有效性（`rule_id` 须与文件名一致且是 [business-constraints.md](business-constraints.md) 里的显式 ID；`authority` 须可解析且**链回本切片**；`load_when` 条目须指向存在的路径；`invariants_test` 的 `路径::符号` 须真实存在）；**刻意不含 `last_verified`**（不引入 owner / last-verified 元数据体系）。入口锚点留在 business-constraints.md，既有链接不改写；切片只承载正文与机器字段。语义覆盖是否正确仍需审查。
 - **服务切片（#1061 Phase 2 第 4 条试点）**：`backend/agents/<service>.md` 持有该服务在 `backend/AGENTS.md`「核心服务」节的完整实现说明，检查器要求**每个切片都被 `backend/AGENTS.md` 链接到**（否则判孤岛）；入口条目保留在该节，业务规则正文仍在 `docs/rules/` 与业务规则专题。`backend/AGENTS.md`「跑测试」节的影响面圈定表是跨服务并集表，按服务拆会削弱「多区域取并集」的能力，故不在切片范围内。
+- **通用保护切片（#1071）**：`backend/agents/common.md` 持有**跨任务都成立**的约束（事务边界、领域异常、用户可见文案、认证与代理凭证），同样受「必须被 `backend/AGENTS.md` 链接到」的孤岛检查约束，并由根 [AGENTS.md](../../AGENTS.md) §2 路由表「后端业务」行**直接链接**，使其进入 `scripts/impact.py` 的机器必读集。迁移按**规则适用范围**划分，不整节搬运；**权威规则入口链接必须留在入口指南内**（`impact.py` 与 `unreachable_rules` 只扫描入口指南、不递归切片，迁走会缩减机器规则集并判红）。
 - **根指南任务路由表是机器接口（#1061 Phase 2）**：根 [AGENTS.md](../../AGENTS.md) §2 的表头固定为 `任务 | 路径前缀 | 默认加载 | 验证入口`，`scripts/impact.py` 按「路径前缀」列匹配路径并从「默认加载 / 验证入口」单元格提取链接，**缺表、表头不符或行列数不符即报错退出，不猜**。`路径前缀` 写 `—` 表示该行由任务而非路径触发，不参与路径推导；多个前缀用**半角逗号**分隔（写成顿号会变成一个永不命中的 token——无报错，但必读集会悄悄变空）。入口指南取**两个单元格**里以 `AGENTS.md` 结尾的链接（有的行把指南写在验证入口里，只看默认加载会漏读）；单元格内的条件性加读（如「改 E2E 才加读」）机器无法区分，按防漏读优先一并列出、可能多列。改动该表结构时须同批更新 `impact.py` 与 `scripts/tests/test_impact.py`。
 - **生成产物登记**：仓库根 `context-anchors.lock.json` 是源码锚点指纹基线，由 `python scripts/check_context_docs.py --refresh-anchors` 生成，**不手改**（手改会被 `selfCheck` 检出并提示重跑）；指纹变化与对应文档改动须落在同一次提交。
 - **runbooks 命名与生命周期**：issue 号前缀 = 一次性 issue 驱动操作记录（如 `493-`）；带执行留痕的 runbook 头部须标生命周期状态（已执行 / 部分完成+豁免清单 / 长期有效），只陈述现状、不代维护者打勾。

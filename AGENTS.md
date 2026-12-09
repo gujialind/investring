@@ -25,7 +25,7 @@
 
 | 任务 | 路径前缀 | 默认加载 | 验证入口 |
 | --- | --- | --- | --- |
-| 后端业务 | `backend/` | [后端指南](backend/AGENTS.md) §1.1（通用分层保护：事务边界、领域异常、用户文案）+ §1.2（路由 API）+ §1.3 目标服务条目 + §1.5（认证安全：登录锁定、会话撤销与续期）+ §2（影响面表）；[业务规则](docs/reference/business-constraints.md) 对应 rule-* 锚点；目标服务及相关测试；DB 迁移加读 [deploy-rollback](docs/runbooks/deploy-rollback.md) §4.3 | [后端指南](backend/AGENTS.md) §2 的影响面表 |
+| 后端业务 | `backend/` | [后端指南](backend/AGENTS.md) §1.1（分层目录）+ §1.2（路由 API）+ §1.3 目标服务条目 + §1.5（配置与运行）+ §2（影响面表）；[通用保护](backend/agents/common.md)（跨任务约束：事务边界、领域异常、用户文案、认证与代理凭证）；[业务规则](docs/reference/business-constraints.md) 对应 rule-* 锚点；目标服务及相关测试；DB 迁移加读 [deploy-rollback](docs/runbooks/deploy-rollback.md) §4.3 | [后端指南](backend/AGENTS.md) §2 的影响面表 |
 | 前端交互 | `frontend/` | [前端指南](frontend/AGENTS.md) §1.2（组件复用）+ §2（质量门禁）+ §4（E2E）/§5（目检），§3 单测仅改测试时读；目标页面与 API 契约；涉及业务时读对应规则；改 E2E 或纯测试重构加读 [E2E 指南](frontend/e2e/AGENTS.md) | [前端指南](frontend/AGENTS.md) §2 质量门禁与影响面 E2E |
 | 前端视觉 | `frontend/`, `docs/design/` | 前端交互的入口 + [visual-spec](docs/design/visual-spec.md) 相关节（如 §14 交互反馈，按任务取节）；目检与 E2E 共用本地栈，运行前提见 [E2E 指南](frontend/e2e/AGENTS.md) §2 | [前端指南](frontend/AGENTS.md) §5 的双端目检 |
 | CLI | `ir-cli/` | [CLI 指南](ir-cli/AGENTS.md)（短，整份）；[CLI 手册](ir-cli/CLI_MANUAL.md) 对应命令组（先 `ir schema --index` 定位，不整份加载） | CLI 单测与响应字段契约检查 |
