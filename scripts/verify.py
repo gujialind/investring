@@ -85,15 +85,22 @@ def snapshot(root: Path, base: str):
     }
 
 
+def required_jobs(policy, reasons):
+    """按 any 语义选 job：任一 scope active 即 required（与 ci_gate.aggregate 一致）。
+
+    抽成函数是为了让 scripts/impact.py 复用同一套 CI 策略，不另建测试路由权威（#1061 Phase 1）。
+    """
+    return [job for job, scopes in policy["jobs"].items() if not scopes or any(reasons[scope] for scope in scopes)]
+
+
 def plan(root: Path, base: str):
     state = snapshot(root, base)
     policy = ci_gate.validate_policy(ci_gate.read_json((root / "scripts/ci_policy.json").read_text(encoding="utf-8")))
     controls = any(ci_gate.is_control(path) for path in changed_paths(root, state["base"], state["head"]))
     reasons = ci_gate.plan_changes(policy, state["changed_paths"], "pull_request", control_changed=controls)
-    required = [job for job, scopes in policy["jobs"].items() if not scopes or any(reasons[scope] for scope in scopes)]
     return {
         "kind": "plan", "worktree": str(root), "source": state, "scopes": reasons,
-        "required_ci_jobs": required, "available_local_checks": list(CHECKS),
+        "required_ci_jobs": required_jobs(policy, reasons), "available_local_checks": list(CHECKS),
         "guidance": "AGENTS.md#2-按任务加载",
         "limitations": "This is impact guidance, not verification. Local checks do not replace required CI, business tests or review.",
     }
