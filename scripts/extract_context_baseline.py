@@ -321,8 +321,13 @@ def summarize(path: Path, sample: str) -> dict:
             message = record.get("message")
             usage = message.get("usage") if isinstance(message, dict) else None
             tokens = usage.get("input_tokens") if isinstance(usage, dict) else None
+            if not (isinstance(tokens, int) and not isinstance(tokens, bool)):
+                # 无工具调用的那一轮只落 model-usage 记录、不带 message.usage（#1072）：
+                # 回落 providerData.rawUsage.prompt_tokens，否则首轮会顺延到第二次调用。
+                raw_usage = provider.get("rawUsage")
+                tokens = raw_usage.get("prompt_tokens") if isinstance(raw_usage, dict) else None
             if isinstance(tokens, int) and not isinstance(tokens, bool):  # bool 是 int 子类，必须排除
-                inputs.append(tokens)
+                inputs.append(tokens)  # 每条记录只计一次：两者同值时不重复计数
             if kind == "message" and record.get("role") == "assistant":
                 assistant_messages += 1
                 last_status = record.get("status")
