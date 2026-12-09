@@ -1,0 +1,92 @@
+"""scripts/impact.py 的守门（#1061 Phase 1）：复用既有 CI 策略、输出最低必读集、拒绝越界路径。"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "scripts")]
+
+import ci_gate  # noqa: E402
+import impact  # noqa: E402
+import verify  # noqa: E402
+
+POLICY = ci_gate.validate_policy(ci_gate.read_json((ROOT / "scripts/ci_policy.json").read_text(encoding="utf-8")))
+
+
+def expected_jobs(paths):
+    reasons = ci_gate.plan_changes(
+        POLICY, paths, "pull_request", control_changed=any(ci_gate.is_control(path) for path in paths)
+    )
+    return verify.required_jobs(POLICY, reasons)
+
+
+def test_required_jobs_reuse_the_verify_policy():
+    paths = ["backend/app/services/snapshot_service.py"]
+    assert impact.impact(ROOT, paths)["required_ci_jobs"] == expected_jobs(paths)
+
+
+def test_control_path_lights_the_full_matrix():
+    paths = ["scripts/ci_policy.json"]
+    report = impact.impact(ROOT, paths)
+    assert report["required_ci_jobs"] == expected_jobs(paths)
+    assert "backend-test" in report["required_ci_jobs"]
+
+
+def test_backend_path_reports_entry_guides_rules_and_candidates():
+    report = impact.impact(ROOT, ["backend/app/services/snapshot_service.py"])
+    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "backend/AGENTS.md"]
+    rules = {entry["rule"] for entry in report["must_read"]["rules"]}
+    assert {"rule-snapshot", "rule-precision", "rule-auth"} <= rules
+    assert all(entry["link"].startswith("docs/reference/business-constraints.md#rule-") for entry in report["must_read"]["rules"])
+    assert any(entry["doc"] == "AGENTS.md" for entry in report["must_read"]["documents"])
+    assert any(entry["path"] == "backend/tests/unit/test_snapshot_service.py" for entry in report["local_test_candidates"])
+
+
+def test_unknown_path_is_reported_not_silently_dropped():
+    report = impact.impact(ROOT, ["scripts/not_there.py"])
+    assert report["unknown_paths"] == ["scripts/not_there.py"]
+    assert report["required_ci_jobs"] == expected_jobs(["scripts/not_there.py"])
+
+
+def test_frontend_path_uses_the_frontend_guide_only():
+    report = impact.impact(ROOT, ["frontend/src/lib/tradePairs.ts"])
+    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md"]
+    assert any(entry["path"] == "frontend/src/lib/tradePairs.test.ts" for entry in report["local_test_candidates"])
+
+
+def test_e2e_path_adds_the_e2e_guide():
+    report = impact.impact(ROOT, ["frontend/e2e/datepicker-in-dialog.spec.ts"])
+    # 前缀层层包含：E2E 路径必须同时给出前端指南与 E2E 指南（根 AGENTS.md §2）。
+    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md", "frontend/e2e/AGENTS.md"]
+
+
+@pytest.mark.parametrize("raw", ["../outside.py", "/etc/passwd", "   "])
+def test_paths_outside_the_repository_are_rejected(raw):
+    with pytest.raises(ValueError):
+        impact.normalize(ROOT, raw)
+
+
+def test_json_output_is_machine_readable():
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/impact.py"), "--json", "scripts/verify.py"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["kind"] == "impact"
+    assert report["paths"] == ["scripts/verify.py"]
+    assert report["required_ci_jobs"] == expected_jobs(["scripts/verify.py"])
+    assert report["limitations"]
+
+
+def test_cli_rejects_escaping_paths():
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/impact.py"), "../outside.py"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2
+    assert "impact failed" in result.stderr

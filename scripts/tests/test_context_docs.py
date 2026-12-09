@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import os
 import subprocess
@@ -264,3 +265,159 @@ def test_cli_failure_is_nonzero_from_another_cwd(doc_tree, tmp_path):
     )
     assert result.returncode == 1
     assert "CLAUDE.md:1: missing required reference: AGENTS.md" in result.stderr
+
+
+# ── 源码锚点（#1048 / #1061 Phase 1）─────────────────────────────────────────
+
+SOURCE = """\
+CONSTANT = {"a": 1}
+
+
+def present(value):
+    return value + 1
+
+
+class Holder:
+    def method(self):
+        return 1
+"""
+
+
+def _write_source(doc_tree, relative="backend/app/sample.py", text=SOURCE):
+    path = doc_tree / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _anchor(doc_tree, text, doc="backend/AGENTS.md"):
+    _append(doc_tree / doc, text)
+
+
+def test_dead_source_anchor_is_red(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::absent`。\n")
+    assert any("dead source anchor: app/sample.py::absent" in e for e in docs.check(doc_tree))
+
+
+def test_missing_anchor_target_is_red(doc_tree):
+    _anchor(doc_tree, "实现见 `app/absent.py::whatever`。\n")
+    assert any("missing anchor target: app/absent.py::whatever" in e for e in docs.check(doc_tree))
+
+
+def test_ambiguous_anchor_target_is_red(doc_tree):
+    _write_source(doc_tree, "backend/app/sample.py")
+    _write_source(doc_tree, "backend/tests/sample.py")
+    _anchor(doc_tree, "实现见 `sample.py::present`。\n")
+    errors = docs.check(doc_tree)
+    assert any("ambiguous anchor target: sample.py::present" in e for e in errors)
+
+
+def test_module_constant_and_class_member_anchors_resolve(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "常量 `app/sample.py::CONSTANT`，方法 `app/sample.py::Holder.method`。\n")
+    assert docs.check(doc_tree) == []
+
+
+def test_continuation_anchor_resolves_against_the_same_line(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "守门：`app/sample.py::present` 与 `::Holder.method`。\n")
+    assert docs.check(doc_tree) == []
+
+
+def test_unresolvable_continuation_anchor_is_red(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "守门：`app/sample.py::present` 与 `::absent`。\n")
+    assert any("unresolvable continuation anchor: ::absent" in e for e in docs.check(doc_tree))
+
+
+def test_stale_fingerprint_warns_without_failing(doc_tree):
+    source = _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, warnings, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    errors, warnings, _ = docs.report(doc_tree)
+    assert errors == []
+    assert any("锚点绑定内容已变" in w and "app/sample.py::present" in w for w in warnings)
+
+
+def test_comment_and_formatting_change_do_not_warn(doc_tree):
+    source = _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("    return value + 1", "\n    # 仅加注释与空行\n    return   value + 1\n"), encoding="utf-8")
+    errors, warnings, _ = docs.report(doc_tree)
+    assert errors == []
+    assert warnings == []
+
+
+def test_hand_edited_lockfile_is_rejected(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    lock = doc_tree / docs.LOCKFILE
+    lock.write_text(lock.read_text(encoding="utf-8").replace("present", "present "), encoding="utf-8")
+    _, warnings, _ = docs.report(doc_tree)
+    assert any("被手工编辑" in w for w in warnings)
+
+
+def test_empty_type_params_does_not_change_the_fingerprint():
+    """3.12 起 FunctionDef 多出 `type_params=[]`，指纹必须与不含该字段的节点一致。
+
+    不做归一化时，3.11 生成的基线在 3.12 上会整批假 warning（Tier2 信号被噪声淹没）。
+    """
+    node = docs.find_symbol(ast.parse(SOURCE), "present")
+    with_field = docs.fingerprint(node)
+    if hasattr(node, "type_params"):
+        del node.type_params
+    assert docs.fingerprint(node) == with_field
+
+
+def test_non_empty_type_params_still_takes_part_in_the_fingerprint():
+    """归一化只剔除**空** type_params：真泛型参数仍参与哈希，不掩盖真实漂移。"""
+    dumped = "FunctionDef(name='f', type_params=[TypeVar(name='T')])"
+    assert docs._EMPTY_TYPE_PARAMS.sub("", dumped) == dumped
+
+
+def test_new_anchor_without_baseline_warns(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    _anchor(doc_tree, "另有 `app/sample.py::Holder.method`。\n")
+    errors, warnings, _ = docs.report(doc_tree)
+    assert errors == []
+    assert any("无指纹基线" in w and "Holder.method" in w for w in warnings)
+
+
+def test_no_fingerprint_marker_exempts_tier2_only(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "举例引用 `app/sample.py::present`（不绑指纹）。\n")
+    errors, _, entries = docs.report(doc_tree)
+    assert errors == []
+    assert entries == {}
+
+
+def test_no_fingerprint_marker_still_checks_existence(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "举例引用 `app/sample.py::absent`（不绑指纹）。\n")
+    assert any("dead source anchor" in e for e in docs.check(doc_tree))
+
+
+def test_excluded_document_and_error_code_section_produce_no_anchor_findings(doc_tree):
+    _anchor(doc_tree, "实现见 `lib/absent.ts::whatever`。\n", doc="docs/design/visual-spec.md")
+    _append(doc_tree / docs.BUSINESS_DOC, "## 错误码总表\n\n| 码 | 抛出点 |\n| --- | --- |\n| X | `absent.py::nope` |\n")
+    assert docs.check(doc_tree) == []
+
+
+def test_non_python_anchor_only_checks_the_file(doc_tree):
+    target = doc_tree / "frontend/src/app/providers.tsx"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("export const ThemeProvider = () => null;\n", encoding="utf-8")
+    _anchor(doc_tree, "主题入口 `src/app/providers.tsx::ThemeProvider`。\n", doc="frontend/AGENTS.md")
+    errors, _, entries = docs.report(doc_tree)
+    assert errors == []
+    assert entries == {}

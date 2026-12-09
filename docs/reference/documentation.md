@@ -78,7 +78,7 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 
 1. **核对保留项**：按[审查规范](code-review.md#review-inputs)读完整 diff 与编辑边界，确认规则、理由、例外及授权保护未丢失，生成产物未手改；从受影响任务入口确认必要规则仍可达。
 2. **回放任务**：调整文档职责、章节组织或读取入口时，从本次改动涉及的真实任务中选取代表性样本，前后使用相同样本对照阅读范围、定位步骤、漏读约束或矛盾。纳入不能因精简而删去的有效例外、不能随意拆分的机器接口等保留项，说明原因。样本、所比版本与结果写入本次任务已有 issue/PR，不要求跨任务固定样本库，也不建立固定指标系统；结构改善或机械统计不能当作已测得的 agent 效率提升。
-3. **执行检查**：从仓库运行 `python scripts/check_context_docs.py`，并运行 `python -m pytest scripts/tests/test_context_docs.py scripts/tests/test_doc_lists.py scripts/tests/test_ci_path_mapping.py -q`；再执行本次影响面的契约检查及相关测试。可机械判定的稳定承诺优先复用已有测试，新增检查先按[按需保护](code-review.md#review-guard-cost)评估，不为每张表或一次漂移增加 CI。
+3. **执行检查**：从仓库运行 `python scripts/check_context_docs.py`，并运行 `python -m pytest scripts/tests/test_context_docs.py scripts/tests/test_doc_lists.py scripts/tests/test_impact.py scripts/tests/test_ci_path_mapping.py -q`；改代码前可用 `python scripts/impact.py <路径…>` 取最低必读集与既有 CI 策略命中（`--json` 供机器消费）；再执行本次影响面的契约检查及相关测试。可机械判定的稳定承诺优先复用已有测试，新增检查先按[按需保护](code-review.md#review-guard-cost)评估，不为每张表或一次漂移增加 CI。
 4. **交付证据**：分别报告通过、失败、未运行和无法验证，绑定实际提交或工作区差异，说明检查范围及局限；不能将计划执行写成完成，也不能用 AI 自评代替证据。
 
 检查通过不能代替对实现、测试及外部来源的人工核对，也不证明全仓引用均正确；工具覆盖范围与已知缺口见[检查边界](#doc-checker)。
@@ -93,19 +93,20 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 - 章节编号仅作辅助定位，统一写作 `§N.M`，明确所指文档或外部 issue/SPEC，改号时同批修正引用。仓内跨文件编号须在同一小句中将目标路径写在编号之前，如 `docs/design/visual-spec.md §1.5`；工具行为与局限见[检查边界](#doc-checker)。
 - issue 号是决策来源，不是历史豁免条件。仅明确标为已失效历史的具体引用可免于现行目标核对，统一写作 `§N.M（已过时）`：标记紧跟编号，只豁免被标注的那个引用，同句现行引用仍须独立核对；旧对象或版本在正文另行注明。有效外部 issue/SPEC 引用应带主题定位，不写仓内无法核对的外部章节号，也不得为通过检查而标成过时。
 - 活动规则不依赖“见上条 / 见下条 / 同上条”“本 PR 待确认清单”或孤立序号定位；改为点名规则或主题并精确链接，决策号可以保留。历史记录不作无差别清理。
-- 源码引用以文件和符号定位；链接指向文件，并注明 `文件::符号`，不把源码行号当永久锚点。
+- 源码引用以文件和符号定位；链接指向文件，并注明 `文件::符号`，不把源码行号当永久锚点。**新增源码锚点一律写仓库根相对路径**；存量按模块根书写的锚点由检查器按所在文档的候选表解析，不改写（#1048）。
 - [错误码总表](business-constraints.md#错误码总表)的标题、表结构及 `文件::符号` 格式是机器接口，不得随排版重构破坏。该业务文档正文中，单独反引号包裹的大写下划线 token 被现有检查器视为错误码；非错误码常量应明确字段语境（如 `market="CN_EXCHANGE"`），不要扩大豁免来让检查变绿。
 
 <a id="doc-checker"></a>
 ### 现有检查的能力与边界
 
 - [检查器](../../scripts/check_context_docs.py)的 `MANAGED_DOCS` / `SOURCE_REFERENCES` 明确列出受管文档与源码引用文件，不递归扩展目标、不访问外部网站，也不覆盖被忽略的本地工具规则；支持普通行内 Markdown 链接、引用式链接定义、显式 ID、ATX 标题和散文章节引用 `§N.M`，代码围栏示例不作入口。
-- CI 的 changes job 在 checkout 后无条件运行检查，docs-only PR 不绕过；自测复用 Run scripts tests。错误码总表及源码符号由已有后端测试守门，不复制 AST 逻辑。
+- CI 的 changes job 在 checkout 后无条件运行检查，docs-only PR 不绕过；自测复用 Run scripts tests。错误码总表仍由后端测试守门（不复制其判定）；受管文档里的源码锚点改由本检查器按下方口径守门。
 - **受管集合扩表评估（#862）**：长期文档承载跨文件 `§N.M` 引用或被入口按路径引用时，在新增受管内容登记时同批评估是否纳入 `MANAGED_DOCS`；评审复盘不在仓库建批次存档目录（见[正文归属](#doc-ownership)），因此不产生受管对象，也不设独立定期巡检。
 - 章节检查用编号之前的路径提示确定仓内目标，提示须能解析到 Markdown 文件（带 `/` 或 `.md`）；只写文档名、或编号前最后一个 `a/b` 词组解析不到文件时，会回落到当前文件——编号恰好存在即判绿，而显式写成 `.md` 却解析不到时直接报 `missing section target`、不回落。故跨文件引用须让目标路径成为编号前最后一个提示。编号不存在时仍会使检查失败、门禁判红，但不能证明目标与语义正确，也不核验外部内容。
 - 章节检查只豁免紧跟编号的显式标记 `（已过时）`，且只作用于被标注的那个引用；issue 号、色值与「曾 / 原有」这类词不再整句豁免（#1037）。精确分句、标记匹配和目标解析以[脚本](../../scripts/check_context_docs.py)的 `SECTION_CLAUSE`、`HISTORICAL_MARKER`、`check` / `section_target` 为准，不在本文复制实现规则；工具不判断语义，目标及有效性仍须人工核实。
 - **规则可达性（#1061 Phase 1 / #1039）**：检查器扫描 [business-constraints.md](business-constraints.md) 的**全部显式 `rule-*` ID**（普通标题不算规则），要求每条至少被一份入口指南（根、`backend/`、`frontend/`、`ir-cli/` 的 AGENTS.md）以 `business-constraints.md#rule-x` 链接到；根指南只要求链接到该文档本身，**不要求逐条枚举每条规则**。新增规则 ID 而无入口链接即判红并点名 ID 与所在行；`REQUIRED_REFERENCES` 不再硬编码规则清单。
 - **手工清单的三选一结论（#1041 / #1061 Phase 1）**：迁移可逆性速查表（`docs/runbooks/deploy-rollback.md` §4.3）与版本同步矩阵（[versioning.md](versioning.md)）选择「加测试守门」——`scripts/tests/test_doc_lists.py` 双向对账 revision 集合与发布脚本写入的文件集合，只判集合一致性、不判语义；覆盖率分母高水位与组件复用台账计数选择「删副本只留引用」——数值只留在 `ci.yml`、`scripts/tests/test_ci_frontend_coverage.py` 与 issue #683 正文，文档不复制易变数值，只保留作用域与理由。清单或受管集合的评估结论记在本节，不另建台账。
+- **源码锚点（#1048 / #1061 Phase 1）**：受管文档里 `` `路径::符号` `` 形态的引用由检查器守门。**Tier1 判红**：路径按「仓库根 → 所在文档模块根候选表」解析，禁止 basename 兜底——解析不到报 `missing anchor target`，命中多处报 `ambiguous anchor target`；Python 目标还要求符号存在（模块级函数/类/常量与 `Class.member`），否则报 `dead source anchor`；续行锚点 `` `::符号` `` 在同一行的完整锚点文件里按符号存在性唯一定位，0 或多处命中报 `unresolvable continuation anchor`，不猜。**Tier2 只 warning**：符号子树归一化指纹（丢弃行号、列号、注释与空白，并剔除 `ast.dump` 的版本差异字段——3.12 起 `FunctionDef`/`AsyncFunctionDef`/`ClassDef` 恒带空 `type_params=[]`，不剔除则同一源码在 3.11/3.12 下指纹不同、基线不可跨版本复现；非空 `type_params` 仍参与哈希）与仓库根 `context-anchors.lock.json` 比对，变化时出 `::warning::` 点名需复核的锚点，退出码不变；锚点后紧跟 `（不绑指纹）` 只豁免 Tier2。第一阶段明确排除 `docs/design/visual-spec.md`（TS/TSX 锚点待 #1036）与 [错误码总表](business-constraints.md#错误码总表)整节（唯一正文由 `backend/tests/unit/test_error_codes_doc_sync.py` 持有）；非 Python 目标只判文件存在性。**升级判据（写死）**：观察期内每条 Tier2 warning 复核为「真漂移 / 假红」，假红为 0 时同批升级为判红并回填 #1048；存在假红则先修归一化规则，禁止靠扩大豁免清单变绿。已知缺口：条件块（`if TYPE_CHECKING`）内声明、动态派发与字符串名不可静态判定，指向它们的锚点按 dead 判红交人工；续行锚点 `` `::符号` `` 只在同行的 **Python** 完整锚点文件里定位，跟在非 Python 目标后会报 `unresolvable continuation anchor`（#1036 收口 TS/TSX 前仓内无此形态）。
 
 <a id="doc-issue-spec"></a>
 ### 方案承载与开工复核（#929）
@@ -131,4 +132,5 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 ### 目录与执行记录（#862）
 
 - **目录登记**：在 `docs/` 下新增子目录须同批登记——受管内容在职责表补行并挂入口；仅本地使用的临时区在 `.gitignore` 登记（先例：`previews/`、`plans/`、`handoffs/`、`evaluations/`）。不留未跟踪也未忽略的中间态。临时稿定稿后，长期规则结论进规范正文，issue 持决策过程；只同步本次触及且已定稿的规则，不将历史建议一并升为约束。
+- **生成产物登记**：仓库根 `context-anchors.lock.json` 是源码锚点指纹基线，由 `python scripts/check_context_docs.py --refresh-anchors` 生成，**不手改**（手改会被 `selfCheck` 检出并提示重跑）；指纹变化与对应文档改动须落在同一次提交。
 - **runbooks 命名与生命周期**：issue 号前缀 = 一次性 issue 驱动操作记录（如 `493-`）；带执行留痕的 runbook 头部须标生命周期状态（已执行 / 部分完成+豁免清单 / 长期有效），只陈述现状、不代维护者打勾。

@@ -1,5 +1,9 @@
 """Check the bounded AI documentation entry points, not all repository Markdown."""
 
+import argparse
+import ast
+import hashlib
+import json
 import re
 import sys
 from bisect import bisect_right
@@ -43,6 +47,41 @@ RULE_PREFIX = "rule-"
 # 入口指南：可达性只看这些文档发出的链接。根指南不要求逐条枚举每条规则，只要求链接到
 # business-constraints.md 本身；每条 rule-* 至少要有一份入口指南链接到它。
 ENTRY_GUIDES = ("AGENTS.md", "backend/AGENTS.md", "frontend/AGENTS.md", "ir-cli/AGENTS.md")
+
+# ── 源码锚点（#1048 / #1061 Phase 1）─────────────────────────────────────────
+# 语法沿用现状：`路径::符号`（含续行 `::符号`），不要求文档新增标注。
+ANCHOR = re.compile(r"`([^`\n]*?)::([A-Za-z_][A-Za-z0-9_.]*)`")
+# 仅豁免 Tier2 指纹，标记必须紧跟被豁免的锚点；Tier1 存在性仍判红。
+NO_FINGERPRINT = "（不绑指纹）"
+LOCKFILE = "context-anchors.lock.json"
+# 第一阶段明确排除（不是碰巧没跑）：visual-spec 的 TS/TSX 锚点待 #1036 收口；
+# 错误码总表由 backend/tests/unit/test_error_codes_doc_sync.py 持有唯一正文，不建第二套判定。
+ANCHOR_EXCLUDED_DOCS = ("docs/design/visual-spec.md",)
+ANCHOR_EXCLUDED_SECTIONS = {BUSINESS_DOC: ("错误码总表",)}
+# 解析基准：先仓库根，再所在文档的模块根候选表；**禁止 basename 兜底**，命中多处即报歧义。
+MODULE_BASES = {
+    "backend/AGENTS.md": (
+        "backend/", "backend/app/", "backend/app/services/", "backend/app/constants/",
+        "backend/tests/", "backend/tests/unit/", "backend/tests/integration/",
+    ),
+    "frontend/AGENTS.md": ("frontend/", "frontend/src/", "frontend/src/lib/", "frontend/src/components/shared/"),
+    # 跨模块入口：E2E 指南里的种子契约测试在 backend/tests/integration/ 下。
+    "frontend/e2e/AGENTS.md": ("frontend/e2e/", "frontend/", "frontend/src/", "backend/tests/integration/"),
+    "ir-cli/AGENTS.md": ("ir-cli/", "ir-cli/ir_cli/", "ir-cli/tests/"),
+}
+DOC_BASES = (
+    "", "backend/", "backend/app/", "backend/app/services/", "backend/app/constants/",
+    "backend/tests/", "backend/tests/unit/", "backend/tests/integration/",
+    "frontend/", "frontend/src/", "frontend/src/lib/", "frontend/src/components/shared/",
+    "ir-cli/", "ir-cli/ir_cli/", "ir-cli/tests/",
+)
+# Tier2 升级判据（写死，避免 warning 永久化）：观察期内每条 Tier2 warning 都须复核并记为
+# 「真漂移 / 假红」；**假红为 0 时同批升级为判红**并回填 #1048 正文；若存在假红，先修归一化
+# 规则再升级，不得靠扩大豁免清单让检查变绿（同 #1037 口径）。
+TIER2_UPGRADE = (
+    "观察期每条 Tier2 warning 复核为「真漂移 / 假红」；假红为 0 时同批升级为判红；"
+    "有假红则先修归一化规则，禁止靠扩大豁免清单变绿。"
+)
 REQUIRED_REFERENCES = {
     "AGENTS.md": {
         "backend/AGENTS.md", "frontend/AGENTS.md", "ir-cli/AGENTS.md",
@@ -127,7 +166,229 @@ def section_target(root: Path, name: str, raw: str) -> Path | None:
     return None
 
 
+ATX = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
+
+
+def section_ranges(text: str, titles: tuple[str, ...]) -> list[tuple[int, int]]:
+    """标题以 ``titles`` 任一前缀开头的章节区间（到下一个同级或更高级标题为止）。"""
+    headings = list(ATX.finditer(text))
+    ranges = []
+    for index, heading in enumerate(headings):
+        if not any(heading[2].strip().startswith(title) for title in titles):
+            continue
+        level = len(heading[1])
+        end = len(text)
+        for following in headings[index + 1:]:
+            if len(following[1]) <= level:
+                end = following.start()
+                break
+        ranges.append((heading.start(), end))
+    return ranges
+
+
+def resolve_anchor(root: Path, name: str, path: str) -> list[str]:
+    """按「仓库根 → 所在文档模块根候选表」解析锚点路径，返回全部命中的仓内文件。
+
+    命中 0 个 → missing anchor target；命中多个 → ambiguous anchor target。
+    刻意不做 basename 模糊匹配（实测 5 处同名 basename 就是这条规则的存在理由）。
+    """
+    hits = []
+    for base in MODULE_BASES.get(name, DOC_BASES):
+        candidate = (root / (base + path)).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            continue
+        relative = candidate.relative_to(root).as_posix()
+        if relative not in hits:
+            hits.append(relative)
+    return hits
+
+
+def _declared(node):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        yield node.name, node
+    elif isinstance(node, ast.Assign):
+        for target in node.targets:
+            yield from _target_names(target, node)
+    elif isinstance(node, ast.AnnAssign):
+        yield from _target_names(node.target, node)
+
+
+def _target_names(target, node):
+    if isinstance(target, ast.Name):
+        yield target.id, node
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from _target_names(element, node)
+
+
+def find_symbol(tree: ast.Module, symbol: str):
+    """定位符号节点：模块级函数/类/常量（含 AnnAssign），支持 `Class.member` 形态。
+
+    已知缺口（不在第一阶段补）：`if TYPE_CHECKING` 等条件块内的声明、动态派发与字符串名
+    不可静态判定，锚点指向它们时按 dead source anchor 判红，由评审判断是否改写引用。
+    """
+    parts = symbol.split(".")
+    scope = {}
+    for node in tree.body:
+        for name, target in _declared(node):
+            scope.setdefault(name, target)
+    node = scope.get(parts[0])
+    for part in parts[1:]:
+        if not isinstance(node, ast.ClassDef):
+            return None
+        inner = {}
+        for child in node.body:
+            for name, target in _declared(child):
+                inner.setdefault(name, target)
+        node = inner.get(part)
+        if node is None:
+            return None
+    return node
+
+
+def parse_python(path: Path):
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+
+
+# ast.dump 的字段集随解释器版本变化：3.12（PEP 695）给 FunctionDef/AsyncFunctionDef/ClassDef
+# 新增 `type_params=[]`，同一份源码在 3.11 与 3.12 下哈希输入不同，基线无法跨版本复现
+# （Tier2 会在目标环境打出大量假 warning）。只剔除**空**的 type_params：非空（真泛型）
+# 仍参与哈希，给符号加/改泛型参数仍会被判为漂移，不会被这条归一化掩盖。
+_EMPTY_TYPE_PARAMS = re.compile(r"(?:,\s*type_params=\[\])|(?:type_params=\[\],\s*)")
+
+
+def fingerprint(node) -> str:
+    """归一化指纹：ast.dump 丢弃行号、列号、注释与空白，纯格式化与挪位置不触发；
+    空 type_params 一并剔除，保证指纹跨 Python 版本可复现。"""
+    dumped = _EMPTY_TYPE_PARAMS.sub("", ast.dump(node, include_attributes=False))
+    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
+
+
+def anchor_records(root: Path, texts: dict) -> list[dict]:
+    records = []
+    for name, text in texts.items():
+        if name not in MANAGED_DOCS or name in ANCHOR_EXCLUDED_DOCS:
+            continue
+        excluded = section_ranges(text, ANCHOR_EXCLUDED_SECTIONS.get(name, ()))
+        doc_records = []
+        line_files = {}
+        for match in ANCHOR.finditer(text):
+            if any(start <= match.start() < end for start, end in excluded):
+                continue
+            line = text.count("\n", 0, match.start()) + 1
+            path, symbol = match[1].strip(), match[2]
+            record = {
+                "doc": name, "line": line, "path": path, "symbol": symbol,
+                "hits": [], "exempt": text.startswith(NO_FINGERPRINT, match.end()),
+                "continuation": not path,
+            }
+            if path:
+                record["hits"] = resolve_anchor(root, name, path)
+                if len(record["hits"]) == 1:
+                    line_files.setdefault(line, []).append(record["hits"][0])
+            doc_records.append(record)
+        for record in doc_records:
+            if not record["continuation"]:
+                continue
+            # 续行锚点不猜「最近的前一个路径」：在同一行出现的完整锚点文件里按符号存在性唯一定位，
+            # 0 或多处命中都交人工（unresolvable / ambiguous），不静默选一个。
+            owners = []
+            for candidate in line_files.get(record["line"], []):
+                if not candidate.endswith(".py"):
+                    continue
+                tree = parse_python(root / candidate)
+                if tree is not None and find_symbol(tree, record["symbol"]) is not None:
+                    owners.append(candidate)
+            record["hits"] = owners
+        records.extend(doc_records)
+    return records
+
+
+def check_anchors(root: Path, texts: dict) -> tuple[list[str], dict]:
+    """Tier1：锚点目标与符号存在性（判红）；返回 (errors, 指纹条目)。"""
+    errors = []
+    entries = {}
+    for record in anchor_records(root, texts):
+        label = f"{record['path']}::{record['symbol']}" if record["path"] else f"::{record['symbol']}"
+        where = f"{record['doc']}:{record['line']}"
+        hits = record["hits"]
+        if not hits:
+            if record["continuation"]:
+                errors.append(f"{where}: unresolvable continuation anchor: {label} (同一行没有含该符号的完整锚点文件)")
+            else:
+                errors.append(f"{where}: missing anchor target: {label}")
+            continue
+        if len(hits) > 1:
+            errors.append(f"{where}: ambiguous anchor target: {label} ({', '.join(hits)})")
+            continue
+        resolved = hits[0]
+        if not resolved.endswith(".py"):
+            continue  # 非 Python 目标第一阶段只判文件存在性，不算指纹
+        tree = parse_python(root / resolved)
+        if tree is None:
+            errors.append(f"{where}: unparsable anchor target: {label} ({resolved})")
+            continue
+        node = find_symbol(tree, record["symbol"])
+        if node is None:
+            errors.append(f"{where}: dead source anchor: {label} ({resolved})")
+            continue
+        if not record["exempt"]:
+            entries[f"{record['doc']}|{resolved}::{record['symbol']}"] = fingerprint(node)
+    return errors, entries
+
+
+def lock_self_check(anchors: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(anchors, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+
+
+def load_lock(root: Path):
+    path = root / LOCKFILE
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "invalid"
+    if not isinstance(data, dict) or not isinstance(data.get("anchors"), dict):
+        return "invalid"
+    return data
+
+
+def write_lock(root: Path, entries: dict) -> Path:
+    path = root / LOCKFILE
+    payload = {"version": 1, "selfCheck": lock_self_check(entries), "anchors": dict(sorted(entries.items()))}
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def stale_warnings(entries: dict, lock) -> list[str]:
+    """Tier2：指纹陈旧只出 `::warning::`，第一阶段不判红。"""
+    if lock is None:
+        return [f"::warning:: 源码锚点指纹尚无基线（{LOCKFILE} 缺失）；运行 python scripts/check_context_docs.py --refresh-anchors 建立"]
+    if lock == "invalid":
+        return [f"::warning:: {LOCKFILE} 无法解析；请运行 --refresh-anchors 重新生成，不要手工编辑"]
+    recorded = lock["anchors"]
+    if lock.get("selfCheck") != lock_self_check(recorded):
+        return [f"::warning:: {LOCKFILE} 被手工编辑（selfCheck 不匹配）；请运行 --refresh-anchors 重新生成"]
+    warnings = []
+    for key, value in sorted(entries.items()):
+        if key not in recorded:
+            warnings.append(f"::warning:: 新增源码锚点无指纹基线：{key}；复核正文后运行 --refresh-anchors")
+        elif recorded[key] != value:
+            warnings.append(f"::warning:: 锚点绑定内容已变，需复核正文：{key}")
+    return warnings
+
+
 def check(root: Path = REPO_ROOT) -> list[str]:
+    return report(root)[0]
+
+
+def report(root: Path = REPO_ROOT) -> tuple[list[str], list[str], dict]:
     root = root.resolve()
     errors = []
     texts = {}
@@ -223,7 +484,9 @@ def check(root: Path = REPO_ROOT) -> list[str]:
         for required in sorted(REQUIRED_REFERENCES.get(name, set()) - found):
             errors.append(f"{name}:1: missing required reference: {required}")
     errors.extend(unreachable_rules(root, texts, links))
-    return errors
+    anchor_errors, entries = check_anchors(root, texts)
+    errors.extend(anchor_errors)
+    return errors, stale_warnings(entries, load_lock(root)), entries
 
 
 def unreachable_rules(root: Path, texts: dict, links: dict) -> list[str]:
@@ -261,12 +524,35 @@ def unreachable_rules(root: Path, texts: dict, links: dict) -> list[str]:
     return errors
 
 
-def main(root: Path = REPO_ROOT) -> int:
-    errors = check(root)
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Check bounded documentation entry points and source anchors")
+    parser.add_argument("--json", action="store_true", help="机器可读输出（errors / warnings / anchors）")
+    parser.add_argument("--refresh-anchors", action="store_true", help="重新生成源码锚点指纹基线（生成产物，不手改）")
+    parser.add_argument("--root", default=str(REPO_ROOT), help="仓库根目录")
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    errors, warnings, entries = report(root)
+    if args.refresh_anchors:
+        if errors:
+            print("\n".join(errors), file=sys.stderr)
+            print("存在判红项，拒绝在错误状态上刷新指纹基线", file=sys.stderr)
+            return 1
+        path = write_lock(root, entries)
+        print(f"Anchor fingerprints refreshed: {path.relative_to(root).as_posix()} ({len(entries)} anchors)")
+        return 0
+    if args.json:
+        print(json.dumps(
+            {"ok": not errors, "errors": errors, "warnings": warnings, "anchors": len(entries)},
+            ensure_ascii=False, indent=2,
+        ))
+        return 1 if errors else 0
+    for warning in warnings:
+        print(warning)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print(f"Context docs OK ({len(MANAGED_DOCS)} documents, {len(SOURCE_REFERENCES)} source-reference files; no recursive or external checks)")
+    print(f"Context docs OK ({len(MANAGED_DOCS)} documents, {len(SOURCE_REFERENCES)} source-reference files; "
+          f"{len(entries)} source anchors; no recursive or external checks)")
     return 0
 
 
