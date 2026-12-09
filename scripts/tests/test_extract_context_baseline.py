@@ -253,6 +253,34 @@ def test_summarize_skips_boolean_input_tokens(tmp_path):
     assert report["modelReportedInput"]["cumulativeInputTokens"] == 5000
 
 
+def test_summarize_counts_model_usage_raw_prompt_tokens(tmp_path):
+    """无工具调用的那一轮只落 model-usage + rawUsage（#1072）：必须计入，且它是真正的首轮。"""
+    path = _write(tmp_path, [
+        {"type": "model-usage", "cwd": CWD,
+         "providerData": {"requestModelId": "hy4flash-free", "rawUsage": {"prompt_tokens": 10448}}},
+        _assistant(15427),
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["modelReportedInput"]["firstCallInputTokens"] == 10448
+    assert report["modelReportedInput"]["cumulativeInputTokens"] == 10448 + 15427
+    assert report["modelReportedInput"]["calls"] == 2
+    assert report["modelCalls"] == 2
+
+
+def test_summarize_does_not_double_count_usage_and_raw_usage(tmp_path):
+    """同一条记录两者都有（实测同值）时只计一次，否则累计与调用次数被撑大（#1072）。"""
+    path = _write(tmp_path, [
+        {"type": "message", "role": "assistant", "cwd": CWD, "status": "completed",
+         "providerData": {"requestModelId": "m", "rawUsage": {"prompt_tokens": 7000}},
+         "message": {"usage": {"input_tokens": 7000}},
+         "content": [{"type": "output_text", "text": "done"}]},
+    ])
+    report = baseline.summarize(path, "S-test")
+    assert report["modelReportedInput"]["firstCallInputTokens"] == 7000
+    assert report["modelReportedInput"]["cumulativeInputTokens"] == 7000
+    assert report["modelReportedInput"]["calls"] == 1
+
+
 def test_summarize_keeps_integer_zero_call_id(tmp_path):
     path = _write(tmp_path, [
         {"type": "message", "role": "user", "cwd": CWD, "content": []},
