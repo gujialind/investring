@@ -30,6 +30,7 @@ MANAGED_DOCS = (
     "docs/reference/frontend-component-contracts.md",
     "docs/runbooks/deploy-rollback.md",
     "docs/rules/rule-snapshot.md",
+    "backend/agents/snapshot_service.md",
 )
 SOURCE_REFERENCES = (
     "backend/app/services/snapshot_service.py",
@@ -86,6 +87,8 @@ TIER2_UPGRADE = (
 
 # ── 规则单元切片（#1061 Phase 2 试点）───────────────────────────────────────
 RULE_DIR = "docs/rules/"
+SERVICE_DIR = "backend/agents/"
+SERVICE_ENTRY = "backend/AGENTS.md"
 RULE_FIELDS = ("rule_id", "authority", "load_when", "invariants_test")
 RULE_FORBIDDEN = ("last_verified",)
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
@@ -472,6 +475,17 @@ def check_rule_slices(root: Path, texts: dict, links: dict) -> list[str]:
     return errors
 
 
+def check_service_slices(root: Path, texts: dict, links: dict) -> list[str]:
+    """服务切片必须被 `backend/AGENTS.md` 链接到，防止切片成为无人可达的孤岛（#1061 Phase 2 第 4 条）。"""
+    errors = []
+    for name in MANAGED_DOCS:
+        if not name.startswith(SERVICE_DIR) or name not in texts:
+            continue
+        if not any(entry.partition("#")[0] == name for entry in links.get(SERVICE_ENTRY, ())):
+            errors.append(f"{name}:1: service slice is not linked from {SERVICE_ENTRY}")
+    return errors
+
+
 def check(root: Path = REPO_ROOT) -> list[str]:
     return report(root)[0]
 
@@ -573,6 +587,7 @@ def report(root: Path = REPO_ROOT) -> tuple[list[str], list[str], dict]:
             errors.append(f"{name}:1: missing required reference: {required}")
     errors.extend(unreachable_rules(root, texts, links))
     errors.extend(check_rule_slices(root, texts, links))
+    errors.extend(check_service_slices(root, texts, links))
     anchor_errors, entries = check_anchors(root, texts)
     errors.extend(anchor_errors)
     return errors, stale_warnings(entries, load_lock(root)), entries
