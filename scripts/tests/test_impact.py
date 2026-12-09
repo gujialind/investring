@@ -52,12 +52,21 @@ def test_unknown_path_is_reported_not_silently_dropped():
     assert report["required_ci_jobs"] == expected_jobs(["scripts/not_there.py"])
 
 
-def test_frontend_path_uses_the_frontend_guide_only():
+def test_frontend_path_lists_frontend_and_e2e_guides():
     report = impact.impact(ROOT, ["frontend/src/lib/tradePairs.ts"])
     # 路由表「前端交互」行的默认加载写着「改 E2E 或纯测试重构加读 E2E 指南」——机器无法区分条件，
     # 因此按防漏读优先把 E2E 指南一并列出（宁可多列，不漏读）；取舍写在 limitations。
     assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md", "frontend/e2e/AGENTS.md"]
     assert any(entry["path"] == "frontend/src/lib/tradePairs.test.ts" for entry in report["local_test_candidates"])
+
+
+def test_visual_spec_path_includes_the_guide_its_verification_entry_requires():
+    report = impact.impact(ROOT, ["docs/design/visual-spec.md"])
+    # 「前端视觉」行把前端指南写在**验证入口**里（§5 双端目检），只看默认加载会漏掉它——
+    # entry_guides 因此同时取两格。
+    assert "frontend/AGENTS.md" in report["must_read"]["entry_guides"]
+    routing = {entry["task"]: entry for entry in report["must_read"]["routing"]}
+    assert "frontend/AGENTS.md" in routing["前端视觉"]["verification"]
 
 
 def test_routing_rows_come_from_the_root_table():
@@ -75,14 +84,48 @@ def test_task_only_rows_are_not_matched_by_path():
     assert "日志与任务记录" not in tasks  # 该行路径前缀为 —，由任务而非路径触发
 
 
-def test_routing_table_is_a_machine_interface(tmp_path):
+def test_dash_prefix_yields_no_prefixes(tmp_path):
+    """`—` 过滤的独立守门：清空 NO_PREFIX 时本用例会变红（其余用例不会）。"""
+    (tmp_path / "AGENTS.md").write_text(
+        "## 2. 按任务加载\n\n"
+        "| 任务 | 路径前缀 | 默认加载 | 验证入口 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 代码审查 | — | x | y |\n",
+        encoding="utf-8",
+    )
+    entries = impact.routing_entries(tmp_path)
+    assert entries[0]["prefixes"] == []
+
+
+def test_missing_routing_table_is_rejected(tmp_path):
     (tmp_path / "AGENTS.md").write_text("## 2. 按任务加载\n\n没有表\n", encoding="utf-8")
     with pytest.raises(ValueError):
         impact.routing_entries(tmp_path)
+
+
+def test_wrong_header_names_are_rejected(tmp_path):
+    """表头校验的独立守门：4 列齐全但列名不符——只有表头校验能拦（列数解包不会失败）。"""
     (tmp_path / "AGENTS.md").write_text(
-        "## 2. 按任务加载\n\n| 任务 | 默认加载 |\n| --- | --- |\n| 后端业务 | x |\n", encoding="utf-8"
+        "## 2. 按任务加载\n\n"
+        "| 任务 | 默认加载 | 验证入口 | 路径前缀 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 后端业务 | x | y | `backend/` |\n",
+        encoding="utf-8",
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="表头应为"):
+        impact.routing_entries(tmp_path)
+
+
+def test_short_row_is_rejected(tmp_path):
+    """行列数校验的独立守门：表头正确但某行少一列——只有列数校验能拦（表头校验已通过）。"""
+    (tmp_path / "AGENTS.md").write_text(
+        "## 2. 按任务加载\n\n"
+        "| 任务 | 路径前缀 | 默认加载 | 验证入口 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 后端业务 | `backend/` | x |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="行列数不符"):
         impact.routing_entries(tmp_path)
 
 

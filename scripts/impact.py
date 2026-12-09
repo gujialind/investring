@@ -8,8 +8,9 @@
 - 必读规则从入口指南里**实际发出**的 `business-constraints.md#rule-*` 链接机械导出，
   不做语义推断；根指南的「跨域不变量摘要」对所有路径都必读。
 - 本地测试只是按命名约定给出的**候选**，命中为空不等于没有测试，命中也不等于必须跑。
-- 根 AGENTS.md §2 的任务路由表尚未机器可解析（Phase 2 才改），因此本工具只能给最低必读集，
-  漏读仍须由评审与人工判断兜底。
+- 路由来自根 AGENTS.md §2 的机器可解析表（表头 `任务 | 路径前缀 | 默认加载 | 验证入口`）：
+  缺表、表头不符或行列数不符即报错退出，不猜；写 `—` 的行由任务而非路径触发、不参与路径推导。
+  单元格里的条件性加读机器无法区分，按防漏读优先一并列出（可能多列），取舍见 `limitations`。
 
 用法：`python scripts/impact.py [--json] PATH [PATH ...]`
 """
@@ -139,12 +140,17 @@ def cell_documents(root: Path, cell: str) -> list[str]:
 
 
 def entry_guides(root: Path, matched: list[dict]) -> list[str]:
-    """根指南常驻 + 命中行「默认加载」里链接到的各模块 AGENTS.md。"""
+    """根指南常驻 + 命中行「默认加载」与「验证入口」两格里链接到的各模块 AGENTS.md。
+
+    两格都取：有的行把指南写在验证入口里（例如「前端视觉」行的目检入口指向前端指南），
+    只看默认加载会漏掉它——而那正是本工具要防的漏读。
+    """
     guides = {ROOT_GUIDE}
     for entry in matched:
-        for document in cell_documents(root, entry["load"]):
-            if document.endswith("AGENTS.md"):
-                guides.add(document)
+        for cell in (entry["load"], entry["verification"]):
+            for document in cell_documents(root, cell):
+                if document.endswith("AGENTS.md"):
+                    guides.add(document)
     return sorted(guides)
 
 
