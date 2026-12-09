@@ -50,8 +50,12 @@ def doc_tree(tmp_path):
     contents[docs.BUSINESS_DOC] += '<a id="rule-snapshot"></a>\n'
     contents[docs.BUSINESS_DOC] += "[rule slice](../rules/rule-snapshot.md)\n"
     contents["backend/AGENTS.md"] += f"[snapshot](../{docs.BUSINESS_DOC}#rule-snapshot)\n"
-    # 服务切片（#1061 Phase 2 第 4 条试点）：必须被 backend/AGENTS.md 链到，否则判孤岛。
-    contents["backend/AGENTS.md"] += "[service slice](agents/snapshot_service.md)\n"
+    # 服务切片（#1061 Phase 2 第 4 条试点 / #1071 通用保护）：必须被 backend/AGENTS.md 链到，否则判孤岛。
+    for name in docs.MANAGED_DOCS:
+        if not name.startswith(docs.SERVICE_DIR):
+            continue
+        relative = os.path.relpath(tmp_path / name, (tmp_path / "backend/AGENTS.md").parent)
+        contents["backend/AGENTS.md"] += f"[service slice]({relative})\n"
     contents[SLICE] = SLICE_FRONTMATTER + "# Guide\n"
     for name, text in contents.items():
         path = tmp_path / name

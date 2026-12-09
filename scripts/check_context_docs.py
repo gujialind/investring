@@ -31,6 +31,7 @@ MANAGED_DOCS = (
     "docs/runbooks/deploy-rollback.md",
     "docs/rules/rule-snapshot.md",
     "backend/agents/snapshot_service.md",
+    "backend/agents/common.md",
 )
 SOURCE_REFERENCES = (
     "backend/app/services/snapshot_service.py",
