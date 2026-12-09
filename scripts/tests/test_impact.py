@@ -54,8 +54,36 @@ def test_unknown_path_is_reported_not_silently_dropped():
 
 def test_frontend_path_uses_the_frontend_guide_only():
     report = impact.impact(ROOT, ["frontend/src/lib/tradePairs.ts"])
-    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md"]
+    # 路由表「前端交互」行的默认加载写着「改 E2E 或纯测试重构加读 E2E 指南」——机器无法区分条件，
+    # 因此按防漏读优先把 E2E 指南一并列出（宁可多列，不漏读）；取舍写在 limitations。
+    assert report["must_read"]["entry_guides"] == ["AGENTS.md", "frontend/AGENTS.md", "frontend/e2e/AGENTS.md"]
     assert any(entry["path"] == "frontend/src/lib/tradePairs.test.ts" for entry in report["local_test_candidates"])
+
+
+def test_routing_rows_come_from_the_root_table():
+    report = impact.impact(ROOT, ["backend/app/services/snapshot_service.py"])
+    routing = {entry["task"]: entry for entry in report["must_read"]["routing"]}
+    assert routing["后端业务"]["matched_prefixes"] == ["backend/"]
+    assert "backend/AGENTS.md" in routing["后端业务"]["documents"]
+    assert "docs/reference/business-constraints.md" in routing["后端业务"]["documents"]
+
+
+def test_task_only_rows_are_not_matched_by_path():
+    report = impact.impact(ROOT, ["docs/reference/logging.md"])
+    tasks = {entry["task"] for entry in report["must_read"]["routing"]}
+    assert "文档变更" in tasks
+    assert "日志与任务记录" not in tasks  # 该行路径前缀为 —，由任务而非路径触发
+
+
+def test_routing_table_is_a_machine_interface(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("## 2. 按任务加载\n\n没有表\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        impact.routing_entries(tmp_path)
+    (tmp_path / "AGENTS.md").write_text(
+        "## 2. 按任务加载\n\n| 任务 | 默认加载 |\n| --- | --- |\n| 后端业务 | x |\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError):
+        impact.routing_entries(tmp_path)
 
 
 def test_e2e_path_adds_the_e2e_guide():

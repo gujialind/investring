@@ -17,6 +17,7 @@
 import argparse
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -38,13 +39,11 @@ def _load_context_docs():
 
 DOCS = _load_context_docs()
 
-GUIDE_BY_PREFIX = (
-    ("frontend/e2e/", "frontend/e2e/AGENTS.md"),
-    ("backend/", "backend/AGENTS.md"),
-    ("frontend/", "frontend/AGENTS.md"),
-    ("ir-cli/", "ir-cli/AGENTS.md"),
-)
 ROOT_GUIDE = "AGENTS.md"
+ROUTING_HEADING = "## 2. 按任务加载"
+ROUTING_COLUMNS = ("任务", "路径前缀", "默认加载", "验证入口")
+NO_PREFIX = {"—", "-", "–", ""}
+LINK = re.compile(r"\[[^\]\n]*\]\(([^)\s]+)\)")
 TEST_PATTERNS = {
     "backend/": ("backend/tests/**/test_{stem}*.py", "backend/tests/**/{stem}*.py"),
     "ir-cli/": ("ir-cli/tests/**/test_{stem}*.py", "ir-cli/tests/**/{stem}*.py"),
@@ -66,14 +65,86 @@ def normalize(root: Path, raw: str) -> str:
     return resolved.relative_to(root).as_posix()
 
 
-def entry_guides(paths):
+def parse_prefixes(cell: str) -> list[str]:
+    prefixes = []
+    for raw in cell.split(","):
+        token = raw.strip().strip("`").strip()
+        if token in NO_PREFIX:
+            continue
+        prefixes.append(token)
+    return prefixes
+
+
+def routing_entries(root: Path) -> list[dict]:
+    """解析根 AGENTS.md §2 的任务路由表（机器接口；缺表或表头不符即报错，不猜）。"""
+    text = (root / ROOT_GUIDE).read_text(encoding="utf-8")
+    start = text.find(ROUTING_HEADING)
+    if start == -1:
+        raise ValueError(f"{ROOT_GUIDE} 找不到 {ROUTING_HEADING}")
+    rest = text[start + len(ROUTING_HEADING):]
+    end = rest.find("\n## ")
+    section = rest if end == -1 else rest[:end]
+    rows = []
+    for line in section.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            rows.append(stripped)
+        elif rows:
+            break  # 只取第一张表：§2 后面还有「高频实现与测试入口」等其它表
+    if len(rows) < 3:
+        raise ValueError(f"{ROOT_GUIDE} §2 任务路由表缺失或不足 3 行（表头 + 分隔 + 至少一行）")
+    header = tuple(cell.strip() for cell in rows[0].strip("|").split("|"))
+    if header != ROUTING_COLUMNS:
+        raise ValueError(f"{ROOT_GUIDE} §2 路由表表头应为 {list(ROUTING_COLUMNS)}，实际 {list(header)}")
+    entries = []
+    for row in rows[2:]:
+        cells = [cell.strip() for cell in row.strip("|").split("|")]
+        if len(cells) != len(ROUTING_COLUMNS):
+            raise ValueError(f"路由表行列数不符：{row}")
+        task, prefixes, load, verification = cells
+        entries.append({
+            "task": task,
+            "prefixes": parse_prefixes(prefixes),
+            "load": load,
+            "verification": verification,
+        })
+    return entries
+
+
+def matched_entries(entries: list[dict], paths: list[str]) -> list[dict]:
+    matched = []
+    for entry in entries:
+        hits = [
+            prefix for prefix in entry["prefixes"]
+            if any(path.startswith(prefix) if prefix.endswith("/") else path == prefix for path in paths)
+        ]
+        if hits:
+            matched.append({**entry, "matched_prefixes": hits})
+    return matched
+
+
+def cell_documents(root: Path, cell: str) -> list[str]:
+    documents = []
+    for target in LINK.findall(cell):
+        url = urlsplit(target)
+        if url.scheme or not url.path:
+            continue
+        resolved = (root / unquote(url.path)).resolve()
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            continue
+        relative = resolved.relative_to(root).as_posix()
+        if relative not in documents:
+            documents.append(relative)
+    return documents
+
+
+def entry_guides(root: Path, matched: list[dict]) -> list[str]:
+    """根指南常驻 + 命中行「默认加载」里链接到的各模块 AGENTS.md。"""
     guides = {ROOT_GUIDE}
-    for path in paths:
-        # 不 break：前缀可能层层包含（frontend/e2e/ 同时命中 frontend/），只取首个命中会漏掉
-        # 前端指南；根 AGENTS.md §2 要求改 E2E 时前端指南与 E2E 指南两份都读。
-        for prefix, guide in GUIDE_BY_PREFIX:
-            if path.startswith(prefix):
-                guides.add(guide)
+    for entry in matched:
+        for document in cell_documents(root, entry["load"]):
+            if document.endswith("AGENTS.md"):
+                guides.add(document)
     return sorted(guides)
 
 
@@ -138,7 +209,8 @@ def impact(root: Path, paths):
     policy = ci_gate.validate_policy(ci_gate.read_json((root / "scripts/ci_policy.json").read_text(encoding="utf-8")))
     controls = any(ci_gate.is_control(path) for path in paths)
     reasons = ci_gate.plan_changes(policy, paths, "pull_request", control_changed=controls)
-    guides = entry_guides(paths)
+    matched = matched_entries(routing_entries(root), paths)
+    guides = entry_guides(root, matched)
     rules = {}
     for guide in guides:
         for entry in rule_links(root, guide):
@@ -157,13 +229,24 @@ def impact(root: Path, paths):
         "scopes": {key: value for key, value in reasons.items() if value},
         "required_ci_jobs": verify.required_jobs(policy, reasons),
         "must_read": {
+            "routing": [
+                {
+                    "task": entry["task"],
+                    "matched_prefixes": entry["matched_prefixes"],
+                    "documents": cell_documents(root, entry["load"]),
+                    "verification": cell_documents(root, entry["verification"]),
+                }
+                for entry in matched
+            ],
             "entry_guides": guides,
             "rules": [rules[key] for key in sorted(rules)],
             "documents": document_references(root, paths),
         },
         "local_test_candidates": candidates,
         "limitations": (
-            "最低必读集，不是完整影响面：CI 策略复用 verify.py，规则与文档引用为机械导出，"
+            "最低必读集，不是完整影响面：CI 策略复用 verify.py；路由来自根 AGENTS.md §2 的机器可解析表，"
+            "写 `—` 的行由任务而非路径触发、不参与推导；单元格里的条件性加读（如「改 E2E 才加读」）机器无法区分，"
+            "按防漏读优先一并列出，可能多列；规则与文档引用为机械导出，"
             "本地测试仅为命名约定候选；根指南的跨域不变量对所有路径都必读，故规则集合可能接近全集；"
             "漏读与语义覆盖仍须评审与人工判断。"
         ),
@@ -175,6 +258,12 @@ def render(report: dict) -> str:
     if report["unknown_paths"]:
         lines.append(f"unknown paths (仓库里不存在，仍按前缀映射): {', '.join(report['unknown_paths'])}")
     lines.append(f"required CI jobs: {', '.join(report['required_ci_jobs']) or '-'}")
+    routing = report["must_read"]["routing"]
+    lines.append(f"routing rows matched ({len(routing)}):")
+    for entry in routing:
+        lines.append(f"  {entry['task']}  ← {', '.join(entry['matched_prefixes'])}")
+        lines.append(f"    read: {', '.join(entry['documents']) or '-'}")
+        lines.append(f"    verify: {', '.join(entry['verification']) or '-'}")
     lines.append(f"entry guides: {', '.join(report['must_read']['entry_guides'])}")
     rules = report["must_read"]["rules"]
     lines.append(f"must-read rules ({len(rules)}):")

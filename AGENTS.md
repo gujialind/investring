@@ -21,16 +21,18 @@
 
 先定位章节/符号，再读取必要正文；多类型任务取并集，不默认加载全部专题或完整 CLI 手册。
 
-| 任务 | 默认加载 | 验证入口 |
-| --- | --- | --- |
-| 后端业务 | [后端指南](backend/AGENTS.md) §1.1（通用分层保护：事务边界、领域异常、用户文案）+ §1.2（路由 API）+ §1.3 目标服务条目 + §1.5（认证安全：登录锁定、会话撤销与续期）+ §2（影响面表）；[业务规则](docs/reference/business-constraints.md) 对应 rule-* 锚点；目标服务及相关测试；DB 迁移加读 [deploy-rollback](docs/runbooks/deploy-rollback.md) §4.3 | [后端指南](backend/AGENTS.md) §2 的影响面表 |
-| 前端交互 | [前端指南](frontend/AGENTS.md) §1.2（组件复用）+ §2（质量门禁）+ §4（E2E）/§5（目检），§3 单测仅改测试时读；目标页面与 API 契约；涉及业务时读对应规则；改 E2E 或纯测试重构加读 [E2E 指南](frontend/e2e/AGENTS.md) | [前端指南](frontend/AGENTS.md) §2 质量门禁与影响面 E2E |
-| 前端视觉 | 前端交互的入口 + [visual-spec](docs/design/visual-spec.md) 相关节（如 §14 交互反馈，按任务取节）；目检与 E2E 共用本地栈，运行前提见 [E2E 指南](frontend/e2e/AGENTS.md) §2 | [前端指南](frontend/AGENTS.md) §5 的双端目检 |
-| CLI | [CLI 指南](ir-cli/AGENTS.md)（短，整份）；[CLI 手册](ir-cli/CLI_MANUAL.md) 对应命令组（先 `ir schema --index` 定位，不整份加载） | CLI 单测与响应字段契约检查 |
-| 发布与运维 | [versioning](docs/reference/versioning.md) §4（发布流程）/§5（镜像标签）；目标 workflow、相关 runbook；依赖升级（[后端指南](backend/AGENTS.md) §6、[前端指南](frontend/AGENTS.md) §3 vitest 同版约束）；CI 门禁/策略脚本（[ci_policy.json](scripts/ci_policy.json)、[scripts/tests/](scripts/tests/)，跨栈非仅前端 E2E）；一次性操作 [server-init](docs/runbooks/server-init.md)、安全扫描响应 [security-scan-response](docs/runbooks/security-scan-response.md) | 版本/契约验证及 runbook 的成功与恢复判据；CI 门禁合入条件见 [code-review](docs/reference/code-review.md) §5.3 |
-| 日志与任务记录 | 模块指南 + [logging](docs/reference/logging.md) 对应锚点（logging-runtime / logging-audit / logging-tasks） | 对应服务/任务日志测试 |
-| 代码审查 | [code-review](docs/reference/code-review.md) §1–§3（边界·输入·五问）+ §4 命中风险项 + §5 判定与合入条件 + §6.1 结论字段 + §6.2 修后复核；本次变更涉及的规则 | L2 语义审查，不重复 CI 的 L1 检查 |
-| 文档变更 | [documentation](docs/reference/documentation.md) 的[任务入口](docs/reference/documentation.md#doc-reading)：核心流程必读，专项按任务加读；持有正文的专题及其引用方 | `python scripts/check_context_docs.py` 与相关契约/测试 |
+「路径前缀」列是机器字段：`scripts/impact.py` 按前缀匹配推导最低必读集；写 `—` 表示该行由任务而非路径触发，不参与路径推导。
+
+| 任务 | 路径前缀 | 默认加载 | 验证入口 |
+| --- | --- | --- | --- |
+| 后端业务 | `backend/` | [后端指南](backend/AGENTS.md) §1.1（通用分层保护：事务边界、领域异常、用户文案）+ §1.2（路由 API）+ §1.3 目标服务条目 + §1.5（认证安全：登录锁定、会话撤销与续期）+ §2（影响面表）；[业务规则](docs/reference/business-constraints.md) 对应 rule-* 锚点；目标服务及相关测试；DB 迁移加读 [deploy-rollback](docs/runbooks/deploy-rollback.md) §4.3 | [后端指南](backend/AGENTS.md) §2 的影响面表 |
+| 前端交互 | `frontend/` | [前端指南](frontend/AGENTS.md) §1.2（组件复用）+ §2（质量门禁）+ §4（E2E）/§5（目检），§3 单测仅改测试时读；目标页面与 API 契约；涉及业务时读对应规则；改 E2E 或纯测试重构加读 [E2E 指南](frontend/e2e/AGENTS.md) | [前端指南](frontend/AGENTS.md) §2 质量门禁与影响面 E2E |
+| 前端视觉 | `frontend/`, `docs/design/` | 前端交互的入口 + [visual-spec](docs/design/visual-spec.md) 相关节（如 §14 交互反馈，按任务取节）；目检与 E2E 共用本地栈，运行前提见 [E2E 指南](frontend/e2e/AGENTS.md) §2 | [前端指南](frontend/AGENTS.md) §5 的双端目检 |
+| CLI | `ir-cli/` | [CLI 指南](ir-cli/AGENTS.md)（短，整份）；[CLI 手册](ir-cli/CLI_MANUAL.md) 对应命令组（先 `ir schema --index` 定位，不整份加载） | CLI 单测与响应字段契约检查 |
+| 发布与运维 | `.github/`, `scripts/`, `docs/runbooks/` | [versioning](docs/reference/versioning.md) §4（发布流程）/§5（镜像标签）；目标 workflow、相关 runbook；依赖升级（[后端指南](backend/AGENTS.md) §6、[前端指南](frontend/AGENTS.md) §3 vitest 同版约束）；CI 门禁/策略脚本（[ci_policy.json](scripts/ci_policy.json)、[scripts/tests/](scripts/tests/)，跨栈非仅前端 E2E）；一次性操作 [server-init](docs/runbooks/server-init.md)、安全扫描响应 [security-scan-response](docs/runbooks/security-scan-response.md) | 版本/契约验证及 runbook 的成功与恢复判据；CI 门禁合入条件见 [code-review](docs/reference/code-review.md) §5.3 |
+| 日志与任务记录 | — | 模块指南 + [logging](docs/reference/logging.md) 对应锚点（logging-runtime / logging-audit / logging-tasks） | 对应服务/任务日志测试 |
+| 代码审查 | — | [code-review](docs/reference/code-review.md) §1–§3（边界·输入·五问）+ §4 命中风险项 + §5 判定与合入条件 + §6.1 结论字段 + §6.2 修后复核；本次变更涉及的规则 | L2 语义审查，不重复 CI 的 L1 检查 |
+| 文档变更 | `docs/`, `AGENTS.md`, `CLAUDE.md`, `.github/PULL_REQUEST_TEMPLATE.md` | [documentation](docs/reference/documentation.md) 的[任务入口](docs/reference/documentation.md#doc-reading)：核心流程必读，专项按任务加读；持有正文的专题及其引用方 | `python scripts/check_context_docs.py` 与相关契约/测试 |
 
 ### 本地验证入口
 
