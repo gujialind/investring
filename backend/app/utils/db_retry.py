@@ -110,7 +110,7 @@ def retry_on_deadlock(
     Args:
         db: 会话。重放前必须 `db.rollback()`——1213 已在服务端把整个事务回滚了，
             会话不复位的话下一次 flush 会抛 `PendingRollbackError`，把真因盖掉
-            （同类教训见 backend/AGENTS.md 快照条目的 #419 段）。
+            （同类教训见 backend/agents/snapshot_service.md 快照条目的 #419 段）。
         unit_of_work: 无参可调用，**必须自己 commit**。死锁可能在 service 的
             `flush()` 处抛出、也可能在 `commit()` 处抛出，重试范围必须同时覆盖
             两者，否则「commit 时才暴露的 1213」漏网。
