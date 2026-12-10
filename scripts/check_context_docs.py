@@ -31,6 +31,10 @@ MANAGED_DOCS = (
     "docs/runbooks/deploy-rollback.md",
     "docs/rules/rule-snapshot.md",
     "backend/agents/snapshot_service.md",
+    "backend/agents/trade_service.md",
+    "backend/agents/subscription_service.md",
+    "backend/agents/quantize.md",
+    "backend/agents/share_change_event_service.md",
     "backend/agents/common.md",
 )
 SOURCE_REFERENCES = (

@@ -1,18 +1,18 @@
 {
   "anchors": {
     "backend/AGENTS.md|backend/app/logging_config.py::setup_logging": "985ba8223062229f",
-    "backend/AGENTS.md|backend/app/services/nav_lookup.py::get_exact_unit_price": "5c4f1293c0625f15",
     "backend/AGENTS.md|backend/app/services/product_service.py::calculate_confirm_days": "d137055cd3c903df",
     "backend/AGENTS.md|backend/app/services/product_service.py::delete_product": "2777f0f58a1eed5d",
     "backend/AGENTS.md|backend/tests/conftest.py::pytest_collection_modifyitems": "194093f08234b801",
     "backend/AGENTS.md|backend/tests/integration/test_share_events_dividend_method.py::test_default_config_does_not_fill_method_on_confirm": "e5a097bd80283aed",
-    "backend/AGENTS.md|backend/tests/integration/test_trades_validation_preview.py::TestTradePreview": "f8c2349570cd869d",
     "backend/AGENTS.md|backend/tests/seed_base.py::seed_e2e_active": "47b3ee2333668cac",
-    "backend/AGENTS.md|backend/tests/unit/test_quantize.py::TestQuantizeNav": "40c70600aade6e25",
-    "backend/AGENTS.md|backend/tests/unit/test_quantize.py::_FINANCIAL_ROUND_EXCEPTIONS": "67bdcd1f3c80825d",
-    "backend/AGENTS.md|backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding": "1dc9290056accb91",
     "backend/agents/common.md|backend/app/services/exceptions.py::BusinessError": "6523427f22773ee1",
     "backend/agents/common.md|backend/tests/unit/test_service_no_commit.py::TestTaskSubmissionSessionOwnership": "f532f2eeda3f6c5d",
+    "backend/agents/quantize.md|backend/tests/integration/test_trades_validation_preview.py::TestTradePreview": "f8c2349570cd869d",
+    "backend/agents/quantize.md|backend/tests/unit/test_quantize.py::TestQuantizeNav": "40c70600aade6e25",
+    "backend/agents/quantize.md|backend/tests/unit/test_quantize.py::_FINANCIAL_ROUND_EXCEPTIONS": "67bdcd1f3c80825d",
+    "backend/agents/quantize.md|backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding": "1dc9290056accb91",
+    "backend/agents/share_change_event_service.md|backend/app/services/nav_lookup.py::get_exact_unit_price": "5c4f1293c0625f15",
     "backend/agents/snapshot_service.md|backend/app/utils/db_retry.py::retry_on_deadlock": "bd8fd246339d19b9",
     "docs/reference/business-constraints.md|backend/app/constants/share_change_events.py::CAPITAL_FREE_SHARE_EVENT_TYPES": "61057a55af8e2280",
     "docs/reference/business-constraints.md|backend/app/services/null_guard.py::reject_explicit_nulls": "005dca0342b25a87",
@@ -37,6 +37,6 @@
     "frontend/e2e/AGENTS.md|backend/tests/integration/test_seed_contract.py::TestE2EActiveContract": "2384e69b37c12dd1",
     "ir-cli/AGENTS.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06"
   },
-  "selfCheck": "d469547d30af728c",
+  "selfCheck": "48ed69630fef286e",
   "version": 1
 }
