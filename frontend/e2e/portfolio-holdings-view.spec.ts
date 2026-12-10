@@ -117,6 +117,16 @@ function platformHoldings(page: Page): Locator {
     .or(page.getByTestId('holding-platform-row'));
 }
 
+/** 列盒（列起点 x + 列宽），用于跨分组 / 在途行与产品账表的列轨同形断言 */
+function columnBoxes(cells: Locator): Promise<{ x: number; width: number }[]> {
+  return cells.evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { x: rect.x, width: rect.width };
+    }),
+  );
+}
+
 test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
   test('持仓明细读取失败 → 后端消息与重试入口，而非「暂无持仓记录」（#663③）', async ({ page }) => {
     // 只钉默认的按产品视图：按平台走同一个 activeQuery.isError 分支（同一段代码），
@@ -279,7 +289,56 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     }
   });
 
-  test('按产品视图：在途聚合卡渲染，全部卡行级占比加总 = 100.0（§4 最大余数法）', async ({
+  test('桌面按产品账表：不同分组共用固定列轨，移动端保持聚合卡列表', async ({
+    page,
+  }, testInfo) => {
+    const isMobile = testInfo.project.name === 'mobile';
+    if (!isMobile) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const tables = page.getByTestId('holding-product-table');
+    if (isMobile) {
+      await expect(page.getByTestId('holding-product-card').first()).toBeVisible();
+      await expect(tables).toHaveCount(0);
+      return;
+    }
+
+    await expect(tables.first()).toBeVisible({ timeout: 10_000 });
+    const tableCount = await tables.count();
+    expect(tableCount, '种子应至少有股票与现金两个产品分组').toBeGreaterThanOrEqual(2);
+    await expect(tables.nth(1).locator('tbody tr').first()).toBeVisible();
+    await expect(tables.first()).toHaveCSS('table-layout', 'fixed');
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    // 列宽 = 共享 colgroup：产品列吸收剩余宽度，四个数值列固定 176/112/160/192px
+    const expectedNumericWidths = [176, 112, 160, 192];
+    await expect.poll(async () => {
+      const geometries = await Promise.all(
+        Array.from({ length: tableCount }, (_, index) =>
+          columnBoxes(tables.nth(index).getByRole('columnheader')),
+        ),
+      );
+      const [reference] = geometries;
+      if (!reference || reference.length !== 5) return false;
+      const numericWidthsFixed = expectedNumericWidths.every(
+        (width, index) => Math.abs(reference[index + 1].width - width) <= 1,
+      );
+      const groupsAligned = geometries.every(
+        (columns) =>
+          columns.length === 5 &&
+          columns.every((column, index) => {
+            const sameStart = Math.abs(column.x - reference[index].x) <= 1;
+            const sameWidth = index === 0 || Math.abs(column.width - reference[index].width) <= 1;
+            return sameStart && sameWidth;
+          }),
+      );
+      return numericWidthsFixed && groupsAligned;
+    }, { message: '跨分组列轨须在字体与布局稳定后一致' }).toBe(true);
+  });
+
+  test('按产品视图：在途资金渲染，全部卡行级占比加总 = 100.0（§4 最大余数法）', async ({
     page,
   }, testInfo) => {
     const code = await setupInTransitPortfolio(page, testInfo);
@@ -293,11 +352,52 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
 
     const isMobile = testInfo.project.name === 'mobile';
     const productRows = page.getByTestId(isMobile ? 'holding-product-card' : 'holding-product-row');
-    const inTransitCard = page.getByTestId('holding-intransit-card');
+    const inTransit = page.getByTestId(isMobile ? 'holding-intransit-card' : 'holding-intransit-row');
     await expect(productRows.first()).toBeVisible({ timeout: 10_000 });
-    // T 日快照含 IN_TRANSIT_BUY 行 → 在途计市值、在途卡渲染（#636 评审补回）
-    await expect(inTransitCard).toBeVisible();
-    await expect(inTransitCard).toContainText('占比');
+    // T 日快照含 IN_TRANSIT_BUY 行 → 在途计市值；桌面落账表行，移动保留聚合卡。
+    await expect(inTransit).toBeVisible();
+    await expect(inTransit).toContainText(/\d+\.\d%/);
+
+    if (isMobile) {
+      await expect(inTransit).toContainText('占比');
+      await expect(page.getByTestId('holding-intransit-row')).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId('holding-intransit-card')).toHaveCount(0);
+      const inTransitTable = page.getByTestId('holding-intransit-table');
+      await expect(inTransitTable).toHaveAttribute('aria-label', '在途资金');
+      // 读屏可获列名：sr-only 列头与产品账表同五列语义
+      await expect(inTransitTable.getByRole('columnheader')).toHaveText([
+        '产品',
+        '市值',
+        '占比',
+        '累计收益',
+        '最新收益',
+      ]);
+      const productCells = page
+        .getByTestId('holding-product-table')
+        .first()
+        .locator('tbody tr')
+        .first()
+        .locator('td');
+      const inTransitCells = inTransit.locator('td');
+      await expect(productCells).toHaveCount(5);
+      await expect(inTransitCells).toHaveCount(5);
+      await expect.poll(async () => {
+        const [productBoxes, inTransitBoxes] = await Promise.all([
+          columnBoxes(productCells),
+          columnBoxes(inTransitCells),
+        ]);
+        return (
+          productBoxes.length === 5 &&
+          inTransitBoxes.length === 5 &&
+          inTransitBoxes.every(
+            (box, index) =>
+              Math.abs(box.x - productBoxes[index].x) <= 1 &&
+              Math.abs(box.width - productBoxes[index].width) <= 1,
+          )
+        );
+      }, { message: '在途资金须与产品账表同列轨' }).toBe(true);
+    }
 
     const extractPercents = async (locator: Locator, labeled: boolean): Promise<number[]> => {
       const texts = labeled ? await locator.allInnerTexts() : await locator.allTextContents();
@@ -310,10 +410,10 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     const productPercents = isMobile
       ? await extractPercents(productRows, true)
       : await extractPercents(productRows.getByTestId('holding-ratio-value'), false);
-    const all = [
-      ...productPercents,
-      ...(await extractPercents(inTransitCard, true)),
-    ];
+    const inTransitPercents = isMobile
+      ? await extractPercents(inTransit, true)
+      : await extractPercents(inTransit.getByTestId('holding-ratio-value'), false);
+    const all = [...productPercents, ...inTransitPercents];
     const sum = all.reduce((s, v) => s + v, 0);
     expect(Math.abs(sum - 100.0)).toBeLessThanOrEqual(0.05);
   });
