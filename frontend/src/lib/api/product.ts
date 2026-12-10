@@ -1,5 +1,5 @@
 import { request, ApiException } from "./client";
-import { Product, ProductCreate, ProductUpdate } from "@/types/product";
+import type { BatchProductTagsRequest, BatchProductTagsResponse, Product, ProductCreate, ProductUpdate, ProductReturnPeriod, ProductSort } from "@/types/product";
 import { PaginatedResponse } from "@/types/common";
 
 // --- #595 §5.3 产品详情页净值数据（步骤③-1 后端端点的前端契约） ---
@@ -27,12 +27,13 @@ export interface NavHistoryPage {
   page_size: number;
 }
 
-/** 六窗区间收益率（百分数 4dp；历史不足窗口期为 null，前端显示占位）。 */
+/** 区间收益率（百分数 4dp；历史不足窗口期为 null，前端显示占位）。 */
 export interface ProductIntervalReturns {
   m1: number | null;
   m3: number | null;
   m6: number | null;
   y1: number | null;
+  y3: number | null;
   ytd: number | null;
   all: number | null;
 }
@@ -43,11 +44,7 @@ export interface NavCurvePoint {
   accumulated_nav: number;
 }
 
-/**
- * 净值口径（#703）：`accumulated` = 累计净值（含分红再投资）；`unit` = 单位净值回退
- * 口径，该产品整段历史都没有累计净值时使用——收益率不含分红再投资，场内产品为市价
- * 涨跌。卡片标题与注记必须按它切换，不能把回退口径的数字标成累计净值。
- */
+/** 累计净值非空记录不足单位净值半数时回退 unit；两种比值都非严格分红再投资总回报。 */
 export type NavBasis = "accumulated" | "unit";
 
 export interface ProductNavAnalysis {
@@ -99,6 +96,9 @@ export interface ProductListParams {
   segment_code?: string;
   /** issue #327：后端默认排除虚拟产品（product_type 为 CASH/IN_TRANSIT），管理页传 true 展示全部 */
   include_virtual?: boolean;
+  include_metrics?: boolean;
+  return_period?: ProductReturnPeriod;
+  sort?: ProductSort;
 }
 
 export const productApi = {
@@ -129,6 +129,9 @@ export const productApi = {
       data,
     }),
 
+  batchSetTags: (data: BatchProductTagsRequest) =>
+    request<BatchProductTagsResponse>({ method: "POST", url: "/products/batch-tags", data }),
+
   syncHistory: (code: string, market?: string, data?: { start_date?: string; end_date?: string }) =>
     request<{ message: string; synced_count?: number; new_count?: number }>({
       method: "POST",
@@ -148,7 +151,7 @@ export const productApi = {
       params,
     }),
 
-  // #595 §5.3 产品详情页：区间累计净值曲线 + 六窗区间收益率
+  // #595 §5.3 产品详情页：区间累计净值曲线 + 区间收益率
   getNavAnalysis: (code: string, market: string, range: NavAnalysisRange) =>
     request<ProductNavAnalysis>({
       method: "GET",

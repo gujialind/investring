@@ -78,19 +78,13 @@ class ProductIntervalReturns(BaseModel):
     m3: Optional[float] = None
     m6: Optional[float] = None
     y1: Optional[float] = None
+    y3: Optional[float] = None
     ytd: Optional[float] = None
     all: Optional[float] = None
 
 
 class ProductNavAnalysis(BaseModel):
-    """产品净值分析：所选区间净值曲线 + 六窗区间收益率（同一份序列算，口径一致）。
-
-    `nav_basis`（#703）标明这批数字按哪一列算：`accumulated` = 累计净值（含分红再投资，
-    原口径）；`unit` = 单位净值，即累计净值覆盖不足单位净值半数时的回退口径（港互认
-    缺值/稀疏基金、场内行情源、存量未回补的增量同步），此时收益率**不含分红再投资**、
-    场内为市价涨跌，前端须明示。两者皆空时曲线为空、六窗全 None，`nav_basis` 仍报
-    `accumulated`（空态与口径无关）。
-    """
+    """曲线与收益共用序列；累计净值覆盖不足单位净值半数时回退 unit，两者皆非严格分红再投资总回报。"""
 
     curve: List[NavCurvePoint]
     interval_returns: ProductIntervalReturns

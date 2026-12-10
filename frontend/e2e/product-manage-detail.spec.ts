@@ -387,10 +387,10 @@ test.describe("产品行「更多」菜单与停用徽章（#856 块1/块2）", 
     const card = page.getByTestId("products-list-card");
     await expect(card).toBeVisible({ timeout: 15_000 });
 
-    // 净值型（ETF）与虚拟产品（CASH）行同形：行内唯一按钮即「更多操作」
+    // 净值型（ETF）与虚拟产品（CASH）行同形：唯一业务操作入口为「更多操作」，行情指标弹层不计入
     for (const name of ["沪深300ETF", "现金类资产"]) {
       const row = productRow(card, name);
-      await expect(row.getByRole("button")).toHaveCount(1);
+      await expect(row.getByRole("button", { name: "更多操作", exact: true })).toHaveCount(1);
       await row.getByRole("button", { name: "更多操作" }).click();
       const menu = page.getByRole("menu");
       await expect(menu.getByRole("menuitem")).toHaveCount(2);

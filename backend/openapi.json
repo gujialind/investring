@@ -1556,6 +1556,46 @@
             }
           },
           {
+            "name": "include_metrics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Metrics"
+            }
+          },
+          {
+            "name": "return_period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "m3",
+                "y1",
+                "y3"
+              ],
+              "type": "string",
+              "default": "y1",
+              "title": "Return Period"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "created",
+                "return_desc",
+                "return_asc"
+              ],
+              "type": "string",
+              "default": "created",
+              "title": "Sort"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -1683,6 +1723,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BatchDataSourceAccepted"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/products/batch-tags": {
+      "post": {
+        "tags": [
+          "产品管理"
+        ],
+        "summary": "Batch Set Product Tags",
+        "operationId": "batch_set_product_tags_api_products_batch_tags_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchProductTagsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchProductTagsResponse"
                 }
               }
             }
@@ -9982,6 +10068,60 @@
         "title": "BatchProductEntry",
         "description": "批量切换清单条目（#882）：显式 (code, market)，不做「按筛选全选」无界集合。\ncode/market 空值（含显式 null）由 service 统一拒为 INVALID_PARAM（#579 方向）。"
       },
+      "BatchProductTagsRequest": {
+        "properties": {
+          "products": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BatchProductEntry"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Products"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProductTagPatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BatchProductTagsRequest"
+      },
+      "BatchProductTagsResponse": {
+        "properties": {
+          "updated_count": {
+            "type": "integer",
+            "title": "Updated Count"
+          },
+          "unchanged_count": {
+            "type": "integer",
+            "title": "Unchanged Count"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "updated_count",
+          "unchanged_count",
+          "message"
+        ],
+        "title": "BatchProductTagsResponse"
+      },
       "CashFlowAction": {
         "properties": {
           "label": {
@@ -14888,6 +15028,17 @@
             ],
             "title": "Y1"
           },
+          "y3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y3"
+          },
           "ytd": {
             "anyOf": [
               {
@@ -14914,6 +15065,93 @@
         "type": "object",
         "title": "ProductIntervalReturns",
         "description": "区间收益率（百分数，4dp）。历史不足窗口期返回 None，前端显示占位。"
+      },
+      "ProductMarketSummary": {
+        "properties": {
+          "latest_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value"
+          },
+          "latest_value_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value Date"
+          },
+          "value_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unit",
+                  "price"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Basis"
+          },
+          "interval_returns": {
+            "$ref": "#/components/schemas/ProductSummaryReturns"
+          },
+          "return_reasons": {
+            "$ref": "#/components/schemas/ProductSummaryReturnReasons"
+          },
+          "return_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "accumulated",
+                  "unit",
+                  "price"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Basis"
+          },
+          "return_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return As Of"
+          }
+        },
+        "type": "object",
+        "required": [
+          "latest_value",
+          "latest_value_date",
+          "value_basis",
+          "interval_returns",
+          "return_reasons",
+          "return_basis",
+          "return_as_of"
+        ],
+        "title": "ProductMarketSummary"
       },
       "ProductNavAnalysis": {
         "properties": {
@@ -14943,7 +15181,7 @@
           "nav_basis"
         ],
         "title": "ProductNavAnalysis",
-        "description": "产品净值分析：所选区间净值曲线 + 六窗区间收益率（同一份序列算，口径一致）。\n\n`nav_basis`（#703）标明这批数字按哪一列算：`accumulated` = 累计净值（含分红再投资，\n原口径）；`unit` = 单位净值，即累计净值覆盖不足单位净值半数时的回退口径（港互认\n缺值/稀疏基金、场内行情源、存量未回补的增量同步），此时收益率**不含分红再投资**、\n场内为市价涨跌，前端须明示。两者皆空时曲线为空、六窗全 None，`nav_basis` 仍报\n`accumulated`（空态与口径无关）。"
+        "description": "曲线与收益共用序列；累计净值覆盖不足单位净值半数时回退 unit，两者皆非严格分红再投资总回报。"
       },
       "ProductResponse": {
         "properties": {
@@ -15051,6 +15289,16 @@
             ],
             "title": "Data Source"
           },
+          "market_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProductMarketSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active",
@@ -15150,6 +15398,174 @@
           "product_type"
         ],
         "title": "ProductResponse"
+      },
+      "ProductSummaryReturnReasons": {
+        "properties": {
+          "m3": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "history_insufficient",
+                  "not_applicable",
+                  "invalid_base"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "M3"
+          },
+          "y1": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "history_insufficient",
+                  "not_applicable",
+                  "invalid_base"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y1"
+          },
+          "y3": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "history_insufficient",
+                  "not_applicable",
+                  "invalid_base"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y3"
+          }
+        },
+        "type": "object",
+        "required": [
+          "m3",
+          "y1",
+          "y3"
+        ],
+        "title": "ProductSummaryReturnReasons"
+      },
+      "ProductSummaryReturns": {
+        "properties": {
+          "m3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "M3"
+          },
+          "y1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y1"
+          },
+          "y3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y3"
+          }
+        },
+        "type": "object",
+        "required": [
+          "m3",
+          "y1",
+          "y3"
+        ],
+        "title": "ProductSummaryReturns"
+      },
+      "ProductTagPatch": {
+        "properties": {
+          "asset_class_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Class Code"
+          },
+          "region_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region Code"
+          },
+          "style_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Style Code"
+          },
+          "size_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Code"
+          },
+          "segment_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Segment Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProductTagPatch"
       },
       "ProductUpdate": {
         "properties": {

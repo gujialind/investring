@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from "@playwright/test";
-import { collectPageErrors, openFilterPanelIfMobile, closeFilterPanelIfMobile, openPopover } from "./helpers";
+import { collectPageErrors, openPopover } from "./helpers";
 
 /**
  * #882 产品数据源批量切换（SPEC v1.1 Block 3 / V4）。
@@ -56,6 +56,8 @@ async function mockList(page: Page) {
 async function gotoProducts(page: Page) {
   await page.goto("/products");
   await expect(page.getByTestId("products-list-card")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("batch-row-checkbox")).toHaveCount(0);
+  await page.getByTestId("batch-mode-trigger").click();
 }
 
 function rowCheckbox(page: Page, name: string) {
@@ -116,7 +118,9 @@ test.describe("产品数据源批量切换（#882）", () => {
     await expect(page.getByTestId("batch-action-bar")).toContainText("已选 4 只");
     await expect(rowCheckbox(page, "现金类资产")).toBeDisabled();
     await page.getByRole("button", { name: "清空选择" }).click();
-    await expect(page.getByTestId("batch-action-bar")).toHaveCount(0);
+    await expect(page.getByTestId("batch-action-bar")).toContainText("已选 0 只");
+    await expect(page.getByTestId("batch-switch-button")).toBeDisabled();
+    await expect(page.getByTestId("batch-tags-button")).toBeDisabled();
   });
 
   test("提交批量切换：请求体含显式清单与目标源，终态 partial 失败清单可见", async ({ page }) => {
@@ -196,7 +200,7 @@ test.describe("产品数据源批量切换（#882）", () => {
 
   // ---- L2 6925267091 B2–B5 回归（可控延迟 / 故障注入，双端） ----
 
-  test("B2 列表请求在途：旧行禁选禁提交；新响应后清单/计数/预览一致且只提交新查询产品", async ({ page }, testInfo) => {
+  test("B2 列表请求在途：旧行禁选禁提交；新响应后清单/计数/预览一致且只提交新查询产品", async ({ page }) => {
     let listCalls = 0;
     let release: (() => void) | null = null;
     const gate = new Promise<void>((r) => { release = r; });
@@ -224,17 +228,13 @@ test.describe("产品数据源批量切换（#882）", () => {
     await rowCheckbox(page, "华夏成长混合").click();
     await expect(page.getByTestId("batch-action-bar")).toContainText("已选 1 只");
 
-    // 触发新查询（关键字防抖 300ms 后发 GET），第二次响应被闸门扣住；
-    // 移动端筛选栏默认折叠，先展开（#383 口径）
-    await openFilterPanelIfMobile(page, testInfo);
     await page.getByPlaceholder("搜索产品代码/名称").fill("沪深");
-    // 设完筛选回列表再断言行集（modal sheet 开着时表格外 aria-hidden，#904 P1b）
-    await closeFilterPanelIfMobile(page, testInfo);
     await expect.poll(() => listCalls).toBe(2);
-    // 在途窗口：旧行勾选/全选禁用；参数变化已清空选择 → 无批量提交入口（旧缓存不得确认新查询）
-    await expect(rowCheckbox(page, "华夏成长混合")).toBeDisabled();
+    await expect(rowCheckbox(page, "华夏成长混合").and(page.getByRole("checkbox", { disabled: false }))).toHaveCount(0);
     await expect(page.getByTestId("batch-select-all")).toBeDisabled();
-    await expect(page.getByTestId("batch-action-bar")).toHaveCount(0);
+    await expect(page.getByTestId("batch-action-bar")).toContainText("已选 0 只");
+    await expect(page.getByTestId("batch-switch-button")).toBeDisabled();
+    await expect(page.getByTestId("batch-tags-button")).toBeDisabled();
 
     release!();
     // #904 P1d：移动卡化后行=卡片，桌面仍表格行；.or 双形态单定位
@@ -252,7 +252,9 @@ test.describe("产品数据源批量切换（#882）", () => {
         ),
     ).toBeVisible();
     // 新响应后选择集清空（旧查询产品不会残留进清单）
-    await expect(page.getByTestId("batch-action-bar")).toHaveCount(0);
+    await expect(page.getByTestId("batch-action-bar")).toContainText("已选 0 只");
+    await expect(page.getByTestId("batch-switch-button")).toBeDisabled();
+    await expect(page.getByTestId("batch-tags-button")).toBeDisabled();
     await rowCheckbox(page, "沪深300ETF").click();
     await expect(page.getByTestId("batch-action-bar")).toContainText("已选 1 只");
     await page.getByTestId("batch-switch-button").click();
@@ -264,6 +266,47 @@ test.describe("产品数据源批量切换（#882）", () => {
     await dlg.getByTestId("batch-submit").click();
     await expect.poll(() => postBody).not.toBeNull();
     expect(postBody!.products).toEqual([{ code: "510300.SH", market: "CN_EXCHANGE" }]);
+  });
+
+  test("弹窗已打开后列表刷新在途：保留目标源但禁提交，刷新结束才能继续", async ({ page }) => {
+    await mockList(page);
+    await gotoProducts(page);
+    await rowCheckbox(page, "华夏成长混合").click();
+    await page.getByTestId("batch-switch-button").click();
+    const dlg = batchDialog(page);
+    await pickTarget(page, dlg, "akshare");
+    await expect(dlg.getByTestId("batch-submit")).toBeEnabled();
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let posts = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/api\/products\/batch-data-source/.test(request.url())) posts += 1;
+    });
+    await page.route(/\/api\/products(\?|$)/, async (route) => {
+      await gate;
+      return route.fulfill({ status: 200, json: LIST_BODY });
+    });
+    try {
+      const refresh = page.waitForRequest((request) => request.method() === "GET" && /\/api\/products(\?|$)/.test(request.url()));
+      await page.clock.setFixedTime(await page.evaluate(() => Date.now()) + 31_000);
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event("online"));
+      });
+      await refresh;
+      await expect(page.getByTestId("products-results")).toHaveAttribute("aria-busy", "true");
+      await expect(dlg.getByTestId("batch-target-source")).toHaveText("akshare");
+      await expect(dlg.getByTestId("batch-submit")).toBeDisabled();
+      await expect(dlg).toContainText("列表正在更新或选择已变化");
+      expect(posts).toBe(0);
+      release();
+      await expect(page.getByTestId("products-results")).toHaveAttribute("aria-busy", "false");
+      await expect(dlg.getByTestId("batch-submit")).toBeEnabled();
+      expect(posts).toBe(0);
+    } finally {
+      release();
+    }
   });
 
   test("B3 迟到受理回执不接管重开后的新会话，旧 job 不清新选择", async ({ page }) => {

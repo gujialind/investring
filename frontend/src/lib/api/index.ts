@@ -28,6 +28,7 @@ export type {
   ProductListParams,
   ProductNavAnalysis,
 } from "./product";
+export type { BatchProductTagsRequest, BatchProductTagsResponse, ProductMarketSummary, ProductReturnPeriod, ProductSort, ProductTags } from "@/types/product";
 export { assetClassificationApi } from "./asset-classification";
 export { platformApi } from "./platform";
 export { systemApi } from "./system";

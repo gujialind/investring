@@ -4,20 +4,20 @@ import { useEffect } from "react";
 import { useQuery, useMutation, useQueryClient, useQueries, keepPreviousData } from "@tanstack/react-query";
 import { productApi, getErrorMessage } from "@/lib/api";
 import type { NavAnalysisRange, NavHistoryItem, ProductListParams } from "@/lib/api";
-import { ProductCreate, ProductUpdate } from "@/types/product";
+import type { BatchProductTagsRequest, ProductCreate, ProductUpdate } from "@/types/product";
+import { queryKeys } from "@/lib/queryKeys";
 import { useUIStore } from "@/stores/uiStore";
 
 const PRODUCT_QUERY_KEY = "products";
 
 // 产品列表 Hook（参数全集见 ProductListParams，queryKey 带 params 自动按条件刷新）
-// placeholderData 保留旧数据：筛选/翻页局部刷新不闪烁（规范 §14，同 useTradeList）
 // options.enabled 供下拉组件懒加载（#165）：默认 true，不影响页面级调用方
 // #214：加载失败经 useEffect 监听 isError 弹全局 toast（v5 移除 useQuery onError 的官方等价写法），
 // 调用方须同时读 isError 区分「请求失败」与「真的为空」，不得把失败渲染成空态
 export function useProductList(params?: ProductListParams, options?: { enabled?: boolean }) {
   const addToast = useUIStore((state) => state.addToast);
   const query = useQuery({
-    queryKey: [PRODUCT_QUERY_KEY, "list", params],
+    queryKey: queryKeys.products.list(params),
     queryFn: () => productApi.list(params),
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
@@ -146,6 +146,18 @@ export function useBatchSetDataSource() {
   });
 }
 
+export function useBatchSetProductTags() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: BatchProductTagsRequest) => productApi.batchSetTags(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.products.root });
+      queryClient.invalidateQueries({ queryKey: queryKeys.positions.root });
+      queryClient.invalidateQueries({ queryKey: queryKeys.portfolios.root });
+    },
+  });
+}
+
 // 同步历史价格 Hook（#856：可选周期；无日期=成立以来全量、不发请求体）
 export function useSyncProductHistory() {
   const queryClient = useQueryClient();
@@ -179,9 +191,9 @@ export function useSyncProductHistory() {
 // --- #595 §5.3 产品详情页净值数据 hooks ---
 
 /**
- * 区间净值曲线 + 六窗区间收益率（口径随 nav_basis，仅 accumulated 下是累计净值，
+ * 区间净值曲线 + 各窗口区间收益率（口径随 nav_basis，仅 accumulated 下是累计净值，
  * 见 lib/navBasis.ts）；range 变化即换 key 重查。
- * keepPreviousData：切 Tab 只换曲线，六窗数值取自全量序列与 range 无关，
+ * keepPreviousData：切 Tab 只换曲线，各窗口数值取自全量序列与 range 无关，
  * 重查期间不闪占位（#638 L2 S5）。
  */
 export function useNavAnalysis(

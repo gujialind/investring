@@ -245,6 +245,7 @@ class TestNavAnalysis:
         assert returns["ytd"] == 15.2778
         # y1: 起点 2024-12-01（-1 年）→ 基准 12-02(3.56) → 16.5730%
         assert returns["y1"] == 16.573
+        assert returns["y3"] is None
         # all: 首条 2024-11-01(3.50) → 18.5714%
         assert returns["all"] == 18.5714
 
@@ -268,6 +269,7 @@ class TestNavAnalysis:
         assert returns["m3"] is None
         assert returns["m6"] is None
         assert returns["y1"] is None
+        assert returns["y3"] is None
         assert returns["ytd"] == 1.0
         assert returns["all"] == 1.0
 
@@ -282,7 +284,7 @@ class TestNavAnalysis:
         assert body["curve"] == []
         assert body["interval_returns"] == {
             "m1": None, "m3": None, "m6": None,
-            "y1": None, "ytd": None, "all": None,
+            "y1": None, "y3": None, "ytd": None, "all": None,
         }
         # 空态不给前端第三种 basis 取值（#703）：无数据与口径无关。
         assert body["nav_basis"] == "accumulated"
@@ -434,10 +436,31 @@ class TestNavAnalysis:
         # 「成立以来」按累计净值序列（跳过缺值行）：3.60/3.00-1 = 20.0%。
         assert body["interval_returns"]["all"] == 20.0
 
-    def test_invalid_range_422(self, client, viewer_headers):
+    @pytest.mark.parametrize("first_day, latest_day, expected", [
+        (date(2022, 12, 1), date(2025, 12, 1), 50.0),
+        (date(2021, 2, 28), date(2024, 2, 29), 50.0),
+        (date(2021, 3, 1), date(2024, 2, 29), None),
+    ])
+    def test_y3_is_a_fixed_window_without_extending_curve(
+        self, client, viewer_headers, test_db, first_day, latest_day, expected
+    ):
+        _seed_nav(test_db, [
+            (first_day, "1.0000", "2.0000", None),
+            (latest_day, "1.1000", "3.0000", None),
+        ])
+
+        body = self._analysis(client, viewer_headers, "1m")
+        assert body["interval_returns"]["y3"] == expected
+        assert body["curve"] == [{
+            "date": latest_day.isoformat(), "accumulated_nav": 3.0,
+        }]
+        assert body["nav_basis"] == "accumulated"
+
+    @pytest.mark.parametrize("range_code", ["5y", "3y", "y3"])
+    def test_invalid_range_422(self, client, viewer_headers, range_code):
         resp = client.get(
             f"/api/market-data/products/{_CODE}/{_MARKET}/nav-analysis",
-            params={"range": "5y"},
+            params={"range": range_code},
             headers=viewer_headers,
         )
         assert resp.status_code == 422

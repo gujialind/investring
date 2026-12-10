@@ -7,12 +7,12 @@ service 层只抛领域异常，不 commit。
 import logging
 from typing import Optional, Tuple
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.constants.asset_dimensions import RULE_DIMENSIONS, RULE_REQUIRED
-from app.constants.audit_actions import ACTION_DELETE, RESOURCE_PRODUCT
+from app.constants.audit_actions import ACTION_DELETE, ACTION_UPDATE, RESOURCE_PRODUCT
 from app.models.asset_classification import (
     AssetClassification,
     AssetClassDimensionRule,
@@ -158,6 +158,90 @@ def validate_dimension_tags(
                     "applicable_asset_classes": applicable,
                 },
             )
+
+
+def batch_update_product_tags(db: Session, *, products: list, tags: dict) -> dict:
+    if not products or len(products) > 50:
+        raise BusinessError("INVALID_PARAM", "请选择 1 至 50 只产品")
+    if not tags or set(tags) - set(DIMENSION_FIELDS):
+        raise BusinessError("INVALID_PARAM", "请仅提交需要修改的分类字段")
+
+    keys = []
+    for code, market in products:
+        if not code or not code.strip() or not market or not market.strip():
+            raise BusinessError("INVALID_PARAM", "每只产品必须指定代码和市场")
+        keys.append((code, market))
+    if len(set(keys)) != len(keys):
+        raise BusinessError("INVALID_PARAM", "产品清单不能重复")
+
+    rows = db.query(Product).filter(
+        tuple_(Product.code, Product.market).in_(keys)
+    ).order_by(Product.code, Product.market).with_for_update().all()
+    by_key = {(p.code, p.market): p for p in rows}
+    changes = []
+    for code, market in keys:
+        product = by_key.get((code, market))
+        if product is None:
+            raise BusinessError("INVALID_PARAM", f"产品 {code}({market}) 不存在")
+        if product.product_type in VIRTUAL_PRODUCT_TYPES:
+            raise BusinessError("INVALID_PARAM", f"系统虚拟产品 {code}({market}) 不支持批量修改分类")
+        merged = {field: tags.get(field, getattr(product, field)) for field in DIMENSION_FIELDS}
+        changed = {field for field in tags if tags[field] != getattr(product, field)}
+        try:
+            validate_dimension_tags(db, merged, changed_fields=changed)
+        except BusinessError as exc:
+            raise BusinessError(
+                exc.code,
+                f"产品 {code}({market})：{exc.message}",
+                http_status=exc.http_status,
+                details={**(exc.details or {}), "product_code": code, "market": market},
+            ) from exc
+        if changed:
+            changes.append((product, {field: getattr(product, field) for field in changed},
+                            {field: merged[field] for field in changed}))
+
+    for product, old_value, new_value in changes:
+        for field, value in new_value.items():
+            setattr(product, field, value)
+        record_audit(
+            db,
+            action=ACTION_UPDATE,
+            resource_type=RESOURCE_PRODUCT,
+            resource_id=f"{product.code}({product.market})",
+            resource_name=product.name,
+            old_value=old_value,
+            new_value=new_value,
+        )
+    return {
+        "updated_count": len(changes),
+        "unchanged_count": len(keys) - len(changes),
+        "message": f"已修改 {len(changes)} 只产品分类，{len(keys) - len(changes)} 只未变化",
+    }
+
+
+def get_product_page(db: Session, query, *, page: int, page_size: int,
+                     include_metrics: bool, sort: str, return_period: str):
+    from app.services.market_data_service import get_product_market_summaries
+
+    summaries = {}
+    if sort == "created":
+        items = query.order_by(
+            Product.created_at.desc(), Product.code.asc(), Product.market.asc()
+        ).offset((page - 1) * page_size).limit(page_size).all()
+        if include_metrics:
+            summaries = get_product_market_summaries(db, items)
+    else:
+        items = query.all()
+        summaries = get_product_market_summaries(db, items)
+
+        def sort_key(product):
+            value = summaries[(product.code, product.market)]["interval_returns"][return_period]
+            return (value is None, 0 if value is None else (-value if sort == "return_desc" else value),
+                    product.code, product.market)
+
+        items.sort(key=sort_key)
+        items = items[(page - 1) * page_size:page * page_size]
+    return items, summaries if include_metrics else {}
 
 
 def calculate_confirm_days(market: Optional[str], is_qdii: bool) -> int:

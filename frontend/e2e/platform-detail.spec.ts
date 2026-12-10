@@ -556,7 +556,7 @@ test.describe("平台-产品详情页", () => {
     // 硬凑数，这正是回退后该有的形态，不是回退失败）。ytd 是变长窗口（clip 到首条），
     // 种子跨年与否会改基准，按「不硬绑定快照日期」的既有约定不断言其数值。
     await expect(returns.getByTestId("return-all")).toContainText("+5.00%");
-    for (const field of ["m1", "m3", "m6", "y1"]) {
+    for (const field of ["m1", "m3", "m6", "y1", "y3"]) {
       await expect(returns.getByTestId(`return-${field}`)).toContainText("--");
     }
   });

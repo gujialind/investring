@@ -24,12 +24,13 @@ const NAV_RANGE_TABS: { key: NavAnalysisRange; label: string }[] = [
   { key: "1y", label: "近1年" },
 ];
 
-/** 六窗区间收益率展示序（label, 字段） */
-const RETURN_WINDOWS: { label: string; field: "m1" | "m3" | "m6" | "y1" | "ytd" | "all" }[] = [
+/** 各窗口区间收益率展示序（label, 字段） */
+const RETURN_WINDOWS: { label: string; field: "m1" | "m3" | "m6" | "y1" | "y3" | "ytd" | "all" }[] = [
   { label: "近1月", field: "m1" },
   { label: "近3月", field: "m3" },
   { label: "近6月", field: "m6" },
   { label: "近1年", field: "y1" },
+  { label: "近3年", field: "y3" },
   { label: "今年以来", field: "ytd" },
   { label: "成立以来", field: "all" },
 ];
@@ -49,7 +50,7 @@ interface ProductNavCardsProps {
  * （口径单点见 lib/navBasis.ts；#828 起平台页也改走本组件，testid 由 testIdPrefix 保持不串台）。
  * 三卡是纯 `(productCode, market)` 函数、无内部链接，故不依赖组合上下文与 basePath。
  * 现金产品无净值端点，调用方（!isCash）不渲染本组件即隐藏三卡。
- * 数据源：nav-analysis（曲线 + 六窗，#637）、nav-history 分页（首屏 5 行 + 查看更多）。
+ * 数据源：nav-analysis（曲线 + 各窗口，#637）、nav-history 分页（首屏 5 行 + 查看更多）。
  * 返回三卡的 Fragment，由调用方容器负责栅格与间距（桌面左栏 space-y-4、移动 space-y-3）。
  */
 export default function ProductNavCards({
@@ -71,8 +72,9 @@ export default function ProductNavCards({
     // 首屏在途为假（isPending 时 isRefetching=false），故不必再造派生谓词。
     isRefetching: analysisRevalidating,
   } = useNavAnalysis(productCode, market, range);
-  // #703：整段历史无累计净值时后端回退单位净值口径，标题与注记随 basis 变（单点见 lib/navBasis.ts）
   const navLabels = navBasisLabels(analysis?.nav_basis, market);
+  const hasAnalysis = (analysis?.curve.length ?? 0) > 0 ||
+    Object.values(analysis?.interval_returns ?? {}).some((value) => value != null);
 
   // 历史净值「首屏 5 行 + 查看更多」：按页并行查询后按页序拼接（见 useNavHistory）
   const [visiblePages, setVisiblePages] = useState(1);
@@ -95,7 +97,7 @@ export default function ProductNavCards({
       aria-busy={analysisRevalidating ? "true" : "false"}
     >
       <h3 className="text-base font-semibold leading-6">{navLabels.curveTitle}</h3>
-      {navLabels.note && (
+      {hasAnalysis && navLabels.note && (
         <p className="mt-1 text-xs text-muted-foreground" data-testid="nav-basis-note">
           {navLabels.note}
         </p>
@@ -146,7 +148,7 @@ export default function ProductNavCards({
       aria-busy={analysisRevalidating ? "true" : "false"}
     >
       <h3 className="text-base font-semibold leading-6">{navLabels.returnsTitle}</h3>
-      {navLabels.note && (
+      {hasAnalysis && navLabels.note && (
         <p className="mt-1 text-xs text-muted-foreground" data-testid="returns-basis-note">
           {navLabels.note}
         </p>
@@ -154,7 +156,7 @@ export default function ProductNavCards({
       {analysisRevalidating && (
         <Loader2 role="status" aria-label="更新中" className="absolute right-3 top-3 z-10 h-4 w-4 animate-spin text-muted-foreground" />
       )}
-      {/* 失败臂整块替换六窗（不是塞进 grid 子位）：失败时六个 return-<field> 都不存在，
+      {/* 失败臂整块替换各窗口（不是塞进 grid 子位）：失败时各个 return-<field> 都不存在，
           「全为 --」的形态随之消失，后端故障不再被读成「这些窗口没有净值」 */}
       {analysisError ? (
         <QueryErrorState error={analysisErr} onRetry={refetchAnalysis} className="mt-3" />
