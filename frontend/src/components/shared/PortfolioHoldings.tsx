@@ -13,7 +13,7 @@ import {
   useHoldingsByPlatform,
   useHoldingsByProduct,
 } from "@/hooks/usePosition";
-import { assetClassColor, otherColor } from "@/lib/colors";
+import { assetClassColor, inTransitColor, otherColor } from "@/lib/colors";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { CASH_PRODUCT_CODE, PSEUDO_IN_TRANSIT_CODE } from "@/lib/allocation";
 import {
@@ -104,6 +104,65 @@ export function cardGridClass(
   return layout === "product-rows" ? "divide-y divide-border" : "space-y-2.5";
 }
 
+const PRODUCT_TABLE_CLASS = "table-fixed min-w-[960px]";
+
+function HoldingTableColgroup() {
+  return (
+    <colgroup>
+      <col />
+      <col className="w-44" />
+      <col className="w-28" />
+      <col className="w-40" />
+      <col className="w-48" />
+    </colgroup>
+  );
+}
+
+/** 桌面在途资金只读行：与产品账表共用同一五列轨，收益两列留空。 */
+function DesktopInTransitRow({
+  marketValue,
+  percent,
+}: {
+  marketValue: number;
+  percent: number;
+}) {
+  const theme = useChartTheme();
+  return (
+    <Table
+      data-testid="holding-intransit-table"
+      aria-label="在途资金"
+      className={PRODUCT_TABLE_CLASS}
+      containerClassName="mt-3 lg:max-h-none"
+    >
+      <HoldingTableColgroup />
+      <TableBody>
+        <TableRow
+          data-testid="holding-intransit-row"
+          className="border-b-0 hover:bg-transparent"
+        >
+          <TableCell>
+            <span className="inline-flex items-center text-sm font-medium">
+              <span
+                className="mr-1.5 h-2 w-2 rounded-sm"
+                style={{ background: inTransitColor(theme) }}
+              />
+              在途资金
+            </span>
+          </TableCell>
+          <TableCell className="number-cell">
+            {formatCurrency(marketValue)}
+          </TableCell>
+          <TableCell data-testid="holding-ratio-value" className="number-cell">
+            {percent.toFixed(1)}%
+          </TableCell>
+          <TableCell />
+          <TableCell />
+        </TableRow>
+      </TableBody>
+    </Table>
+  );
+}
+
 /** 分区头下的子集切换 chip 行（#915 B2：快捷切换单维 + 页面直切子集，同一交互）。
  * 「默认」= 跟随组合配置/默认子集（清掉该大类 URL 覆盖）；维度 chip 默认态首击
  * 切换到该单维、覆盖态点击为勾选/取消（toggleSubDimOverride 单点持有语义）。
@@ -188,8 +247,10 @@ function DesktopProductTable({
   return (
     <Table
       data-testid="holding-product-table"
+      className={PRODUCT_TABLE_CLASS}
       containerClassName="lg:max-h-none"
     >
+      <HoldingTableColgroup />
       <TableHeader className="lg:static lg:bg-background">
         <TableRow>
           <TableHead>产品</TableHead>
@@ -562,6 +623,17 @@ export default function PortfolioHoldings({
 
   const productEmpty = sections.length === 0 && inTransitValue <= 0;
 
+  /** 在途资金呈现：桌面同列轨只读行，移动聚合卡；仅 inTransitValue > 0 时挂载 */
+  const inTransitPercent = productPercentMap?.get(PSEUDO_IN_TRANSIT_CODE) ?? 0;
+  const inTransitView =
+    variant === "desktop" ? (
+      <DesktopInTransitRow marketValue={inTransitValue} percent={inTransitPercent} />
+    ) : (
+      <div className={`mt-3 ${cardGridClass("mobile")}`}>
+        <HoldingInTransitCard marketValue={inTransitValue} percent={inTransitPercent} />
+      </div>
+    );
+
   return (
     <div className="space-y-1" data-testid="portfolio-holdings">
       <div className="flex items-center justify-between">
@@ -615,16 +687,7 @@ export default function PortfolioHoldings({
               subDimOverrides={subDimOverrides}
               onSubDimToggle={onSubDimToggle}
             />
-            {inTransitValue > 0 && (
-              <div className={`mt-3 ${cardGridClass(variant)}`}>
-                <HoldingInTransitCard
-                  marketValue={inTransitValue}
-                  percent={
-                    productPercentMap?.get(PSEUDO_IN_TRANSIT_CODE) ?? 0
-                  }
-                />
-              </div>
-            )}
+            {inTransitValue > 0 && inTransitView}
           </>
         )
       ) : platforms.length === 0 ? (
