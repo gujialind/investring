@@ -365,6 +365,14 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       await expect(page.getByTestId('holding-intransit-card')).toHaveCount(0);
       const inTransitTable = page.getByTestId('holding-intransit-table');
       await expect(inTransitTable).toHaveAttribute('aria-label', '在途资金');
+      // 读屏可获列名：sr-only 列头与产品账表同五列语义
+      await expect(inTransitTable.getByRole('columnheader')).toHaveText([
+        '产品',
+        '市值',
+        '占比',
+        '累计收益',
+        '最新收益',
+      ]);
       const productCells = page
         .getByTestId('holding-product-table')
         .first()

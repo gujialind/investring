@@ -135,6 +135,16 @@ function DesktopInTransitRow({
       containerClassName="mt-3 lg:max-h-none"
     >
       <HoldingTableColgroup />
+      {/* 视觉不新增表头；sr-only 列头仅提供读屏列语义，lg:absolute 抵消 TableHeader 的 sticky */}
+      <TableHeader className="sr-only lg:absolute">
+        <TableRow>
+          <TableHead scope="col">产品</TableHead>
+          <TableHead scope="col">市值</TableHead>
+          <TableHead scope="col">占比</TableHead>
+          <TableHead scope="col">累计收益</TableHead>
+          <TableHead scope="col">最新收益</TableHead>
+        </TableRow>
+      </TableHeader>
       <TableBody>
         <TableRow
           data-testid="holding-intransit-row"
