@@ -9,9 +9,9 @@ from datetime import date
 from decimal import Decimal
 from typing import List, Optional, Sequence, Tuple
 
-from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session
 
+from app.constants.return_periods import window_start
 from app.models.ledger_entry import LedgerEntry
 from app.models.ledger_flow import LedgerFlow
 from app.models.portfolio import Portfolio
@@ -255,13 +255,13 @@ def compute_ledger_performance(db: Session, code: str) -> dict:
         if rate is not None:
             result["mwr"] = float(quantize_nav(Decimal(str(rate)) * 100))
 
-    # 区间收益（Modified Dietz），锚点复用净值型 relativedelta 语义
-    result["return_1m"] = _float_or_none(_modified_dietz(db, code, D - relativedelta(months=1), D))
-    result["return_3m"] = _float_or_none(_modified_dietz(db, code, D - relativedelta(months=3), D))
-    result["return_6m"] = _float_or_none(_modified_dietz(db, code, D - relativedelta(months=6), D))
-    result["return_ytd"] = _float_or_none(_modified_dietz(db, code, date(D.year, 1, 1), D))
-    result["return_1y"] = _float_or_none(_modified_dietz(db, code, D - relativedelta(years=1), D))
-    result["return_3y"] = _float_or_none(_modified_dietz(db, code, D - relativedelta(years=3), D))
+    # 区间收益（Modified Dietz）：窗口锚点与产品级、净值型同源（app.constants.return_periods）
+    result["return_1m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m1"), D))
+    result["return_3m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m3"), D))
+    result["return_6m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m6"), D))
+    result["return_ytd"] = _float_or_none(_modified_dietz(db, code, window_start(D, "ytd"), D))
+    result["return_1y"] = _float_or_none(_modified_dietz(db, code, window_start(D, "y1"), D))
+    result["return_3y"] = _float_or_none(_modified_dietz(db, code, window_start(D, "y3"), D))
     return result
 
 

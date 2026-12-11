@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertTriangle, Info } from "lucide-react";
 import InfoTip from "@/components/shared/InfoTip";
 import { formatReturnRate, formatNav, getReturnColorClass } from "@/lib/utils";
+import { returnWindowLabel } from "@/lib/returnPeriods";
 import type { PortfolioPerformance } from "@/types/portfolio";
 
 interface PerformanceMetricsProps {
@@ -93,17 +94,17 @@ export default function PerformanceMetrics({ data, variant = "desktop" }: Perfor
 
         <div className={gridCls}>
           <Metric
-            label="近 6 月"
+            label={returnWindowLabel("m6")}
             value={data?.return_6m}
             hint="以 6 个月前当日或之后首个快照净值为基准；组合成立不足 6 个月时不展示"
           />
           <Metric
-            label="近 1 年"
+            label={returnWindowLabel("y1")}
             value={data?.return_1y}
             hint="以 1 年前当日或之后首个快照净值为基准；组合成立不足 1 年时不展示"
           />
           <Metric
-            label="近 3 年"
+            label={returnWindowLabel("y3")}
             value={data?.return_3y}
             hint="以 3 年前当日或之后首个快照净值为基准；组合成立不足 3 年时不展示"
           />

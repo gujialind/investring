@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Info } from "lucide-react";
 import { formatReturnRate, getReturnColorClass } from "@/lib/utils";
+import { returnWindowLabel } from "@/lib/returnPeriods";
 import type { PortfolioPerformance } from "@/types/portfolio";
 
 interface LedgerPerformanceProps {
@@ -87,12 +88,12 @@ export default function LedgerPerformance({ data, variant = "desktop" }: LedgerP
         )}
 
         <div className={gridCls}>
-          <Metric label="近 1 月" value={data?.return_1m} hint={DIETZ_HINT} />
-          <Metric label="近 3 月" value={data?.return_3m} hint={DIETZ_HINT} />
-          <Metric label="近 6 月" value={data?.return_6m} hint={DIETZ_HINT} />
-          <Metric label="今年以来" value={data?.return_ytd} hint={DIETZ_HINT} />
-          <Metric label="近 1 年" value={data?.return_1y} hint={DIETZ_HINT} />
-          <Metric label="近 3 年" value={data?.return_3y} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("m1")} value={data?.return_1m} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("m3")} value={data?.return_3m} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("m6")} value={data?.return_6m} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("ytd")} value={data?.return_ytd} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("y1")} value={data?.return_1y} hint={DIETZ_HINT} />
+          <Metric label={returnWindowLabel("y3")} value={data?.return_3y} hint={DIETZ_HINT} />
           <Metric
             label="MWR 年化"
             value={data?.mwr}
