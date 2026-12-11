@@ -36,7 +36,7 @@ const RULES = {
 };
 
 describe("默认子集表（#915 D3/D4）", () => {
-  it("与文档口径一致（backend/agents/data_model.md）：股票/债券 region,segment、商品 segment、现金平铺", () => {
+  it("与共享事实来源一致（frontend/src/lib/dimensions.ts）：股票/债券 region,segment、商品 segment、现金平铺", () => {
     expect(DEFAULT_SUB_DIMS_BY_CLASS).toEqual({
       ASSET_STOCK: ["region", "segment"],
       ASSET_BOND: ["region", "segment"],
