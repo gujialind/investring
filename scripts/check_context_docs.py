@@ -30,6 +30,7 @@ MANAGED_DOCS = (
     "docs/reference/frontend-component-contracts.md",
     "docs/runbooks/deploy-rollback.md",
     "docs/rules/rule-snapshot.md",
+    "docs/rules/rule-trading-day.md",
     "backend/agents/snapshot_service.md",
     "backend/agents/trade_service.md",
     "backend/agents/subscription_service.md",

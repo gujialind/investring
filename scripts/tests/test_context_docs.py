@@ -22,6 +22,17 @@ SLICE_FRONTMATTER = (
     "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
     "---\n\n"
 )
+RULE_SLICES = {
+    SLICE: SLICE_FRONTMATTER,
+    "docs/rules/rule-trading-day.md": (
+        "---\n"
+        "rule_id: rule-trading-day\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-trading-day\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+}
 
 
 @pytest.fixture
@@ -47,16 +58,18 @@ def doc_tree(tmp_path):
     contents["backend/AGENTS.md"] += f"[alpha](../{docs.BUSINESS_DOC}#rule-alpha)\n"
     contents["ir-cli/AGENTS.md"] += f"[beta](../{docs.BUSINESS_DOC}#rule-beta)\n"
     # 规则单元切片（#1061 Phase 2 试点）：入口锚点仍在 business-constraints.md，切片带机器字段并被入口链回。
-    contents[docs.BUSINESS_DOC] += '<a id="rule-snapshot"></a>\n'
-    contents[docs.BUSINESS_DOC] += "[rule slice](../rules/rule-snapshot.md)\n"
-    contents["backend/AGENTS.md"] += f"[snapshot](../{docs.BUSINESS_DOC}#rule-snapshot)\n"
+    for name, frontmatter in RULE_SLICES.items():
+        rule_id = frontmatter.split("rule_id: ", 1)[1].split("\n", 1)[0]
+        contents[docs.BUSINESS_DOC] += f'<a id="{rule_id}"></a>\n'
+        contents[docs.BUSINESS_DOC] += f"[rule slice](../rules/{Path(name).name})\n"
+        contents["backend/AGENTS.md"] += f"[{rule_id}](../{docs.BUSINESS_DOC}#{rule_id})\n"
+        contents[name] = frontmatter + "# Guide\n"
     # 服务切片（#1061 Phase 2 第 4 条试点 / #1071 通用保护）：必须被 backend/AGENTS.md 链到，否则判孤岛。
     for name in docs.MANAGED_DOCS:
         if not name.startswith(docs.SERVICE_DIR):
             continue
         relative = os.path.relpath(tmp_path / name, (tmp_path / "backend/AGENTS.md").parent)
         contents["backend/AGENTS.md"] += f"[service slice]({relative})\n"
-    contents[SLICE] = SLICE_FRONTMATTER + "# Guide\n"
     for name, text in contents.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
