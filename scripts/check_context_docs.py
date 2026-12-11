@@ -35,6 +35,7 @@ MANAGED_DOCS = (
     "backend/agents/subscription_service.md",
     "backend/agents/quantize.md",
     "backend/agents/share_change_event_service.md",
+    "backend/agents/data_model.md",
     "backend/agents/common.md",
 )
 SOURCE_REFERENCES = (
