@@ -85,3 +85,47 @@ class TestPerformanceKoujingA:
         perf = compute_ledger_performance(test_db, "P_PERF_D")
         assert perf["mwr"] is None
         assert perf["return_1m"] is None
+
+    def test_return_1m_anchor_is_30_natural_days(self, test_db, port, monkeypatch):
+        """1m 锚点 = 30 自然日（#1078 决策 B），不是 1 个日历月。
+
+        D=2026-03-10：30 自然日 → 2026-02-08，1 个日历月 → 2026-02-10。首条记录
+        2026-02-09 夹在两者之间——旧锚点有值、新锚点历史不足，断言 None 以钉住新锚点。
+        """
+        monkeypatch.setattr(lps, "business_today", lambda: date(2026, 3, 10))
+        _entry(test_db, date(2026, 2, 9), "1000")
+        _entry(test_db, date(2026, 3, 10), "1100")
+        perf = compute_ledger_performance(test_db, "P_PERF")
+        assert perf["return_1m"] is None
+
+    def test_return_1m_reaches_further_back_than_calendar_month(self, test_db, port, monkeypatch):
+        """D=2026-03-31：30 自然日 → 2026-03-01，1 个日历月 → 2026-02-28。
+
+        首条记录 2026-03-01 旧锚点判历史不足（界面 `--`），新锚点刚好覆盖 → 开始有值。
+        """
+        monkeypatch.setattr(lps, "business_today", lambda: date(2026, 3, 31))
+        _entry(test_db, date(2026, 3, 1), "1000")
+        _entry(test_db, date(2026, 3, 31), "1100")
+        perf = compute_ledger_performance(test_db, "P_PERF")
+        assert perf["return_1m"] == 10.0
+
+    def test_return_1m_value_with_flow_uses_30_day_window(self, test_db, port, monkeypatch):
+        """D=2026-01-31：30 自然日 → 2026-01-01，T=30、t_i=15、w=0.5，
+        denom=1000+50=1050，R=(1150-1000-100)/1050=4.7619%（旧 1 个日历月锚点为 4.7692%）。"""
+        monkeypatch.setattr(lps, "business_today", lambda: date(2026, 1, 31))
+        _entry(test_db, date(2025, 12, 31), "1000")
+        _entry(test_db, date(2026, 1, 31), "1150")
+        _flow(test_db, date(2026, 1, 16), "inflow", "100")
+        perf = compute_ledger_performance(test_db, "P_PERF")
+        assert perf["return_1m"] == 4.7619
+
+    def test_return_3m_anchor_is_90_natural_days(self, test_db, port, monkeypatch):
+        """D=2026-05-31：90 自然日 → 2026-03-02，3 个日历月 → 2026-02-28。
+
+        首条记录 2026-03-01 旧锚点判历史不足，新锚点覆盖 → 有值。
+        """
+        monkeypatch.setattr(lps, "business_today", lambda: date(2026, 5, 31))
+        _entry(test_db, date(2026, 3, 1), "1000")
+        _entry(test_db, date(2026, 5, 31), "1200")
+        perf = compute_ledger_performance(test_db, "P_PERF")
+        assert perf["return_3m"] == 20.0

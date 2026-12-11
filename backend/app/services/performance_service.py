@@ -16,11 +16,11 @@
 
 纯计算函数（_xirr / _max_drawdown 等）不依赖 ORM，便于单测。
 """
-from datetime import date, timedelta
+from datetime import date
 from typing import List, Optional, Sequence, Tuple
 
-from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session
+from app.constants.return_periods import window_start
 
 from app.models.portfolio_value_snapshot import PortfolioValueSnapshot
 from app.models.subscription import Subscription
@@ -299,13 +299,12 @@ def get_performance(db: Session, code: str) -> dict:
         "initial_nav": navs[0],
         "current_nav": navs[-1],
         "holding_days": holding_days,
-        "return_1m": _period_return(snapshots, latest_date - timedelta(days=30)),
-        "return_3m": _period_return(snapshots, latest_date - timedelta(days=90)),
-        # 6m/1y/3y 用 relativedelta 保证月份/年份锚点语义正确（如 1y 遇闰年）
-        "return_6m": _period_return(snapshots, latest_date - relativedelta(months=6)),
-        "return_ytd": _period_return(snapshots, date(latest_date.year, 1, 1)),
-        "return_1y": _period_return(snapshots, latest_date - relativedelta(years=1)),
-        "return_3y": _period_return(snapshots, latest_date - relativedelta(years=3)),
+        "return_1m": _period_return(snapshots, window_start(latest_date, "m1")),
+        "return_3m": _period_return(snapshots, window_start(latest_date, "m3")),
+        "return_6m": _period_return(snapshots, window_start(latest_date, "m6")),
+        "return_ytd": _period_return(snapshots, window_start(latest_date, "ytd")),
+        "return_1y": _period_return(snapshots, window_start(latest_date, "y1")),
+        "return_3y": _period_return(snapshots, window_start(latest_date, "y3")),
         **drawdown,
         "annualized_volatility": _annualized_volatility(navs),
         "cash_flow_count": mwr_result["cash_flow_count"],

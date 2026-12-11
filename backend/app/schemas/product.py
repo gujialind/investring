@@ -2,6 +2,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from typing import List, Literal, Optional
 from datetime import date, datetime
 
+from app.constants.return_periods import ReturnMissingReason
 from app.utils.product_code import display_code as _display_code
 
 
@@ -124,9 +125,6 @@ class ProductSummaryReturns(BaseModel):
     m3: Optional[float]
     y1: Optional[float]
     y3: Optional[float]
-
-
-ReturnMissingReason = Literal["missing", "history_insufficient", "not_applicable", "invalid_base"]
 
 
 class ProductSummaryReturnReasons(BaseModel):

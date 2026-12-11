@@ -4,14 +4,15 @@ import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DIMENSION_LABELS, RULE_DIMENSIONS } from "@/lib/dimensions";
 import { productReturnBasisLabel, productReturnReasonLabel } from "@/lib/navBasis";
+import { returnWindowLabel } from "@/lib/returnPeriods";
 import { cn, formatDate, formatNav, formatReturnRate, getNumberCellClass, getReturnColorClass } from "@/lib/utils";
 import type { AssetClassificationItem } from "@/types/asset-classification";
 import type { Product, ProductReturnPeriod } from "@/types/product";
 
 export const PRODUCT_RETURN_PERIODS: { value: ProductReturnPeriod; label: string }[] = [
-  { value: "m3", label: "近3月" },
-  { value: "y1", label: "近1年" },
-  { value: "y3", label: "近3年" },
+  { value: "m3", label: returnWindowLabel("m3") },
+  { value: "y1", label: returnWindowLabel("y1") },
+  { value: "y3", label: returnWindowLabel("y3") },
 ];
 
 export function ProductClassificationChips({ product, items }: {

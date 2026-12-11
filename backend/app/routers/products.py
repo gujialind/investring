@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import Literal, Optional
+from app.constants.return_periods import SummaryReturnPeriod
 from app.database import get_db
 from app.models.product import Product
 from app.schemas.product import (
@@ -48,7 +49,7 @@ def get_products(
     # 与其余过滤为 AND 关系（如 product_type=CASH 且默认排除时结果为空）
     include_virtual: bool = False,
     include_metrics: bool = False,
-    return_period: Literal["m3", "y1", "y3"] = "y1",
+    return_period: SummaryReturnPeriod = "y1",
     sort: Literal["created", "return_desc", "return_asc"] = "created",
     page: Optional[int] = 1,
     page_size: Optional[int] = 20,

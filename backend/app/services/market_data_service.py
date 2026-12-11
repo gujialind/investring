@@ -7,6 +7,16 @@ from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func, tuple_
 
+from app.constants.return_periods import (
+    FIXED_INTERVAL_KEYS,
+    NAV_CURVE_RANGE_MONTHS,
+    REASON_HISTORY_INSUFFICIENT,
+    REASON_INVALID_BASE,
+    REASON_MISSING,
+    REASON_NOT_APPLICABLE,
+    SUMMARY_INTERVAL_KEYS,
+    window_start,
+)
 from app.models.price_record import PriceRecord
 from app.models.product import Product
 from app.models.trading_calendar import TradingCalendar
@@ -110,32 +120,9 @@ def get_price_records(
 
 # --- #595 产品详情页净值数据（§5.3）：读侧统计，口径见各函数 docstring ---
 
-# 曲线区间 → 日历月数（曲线画什么，前端区间 Tab 的直观语义）。
-_NAV_CURVE_RANGE_MONTHS = {"1m": 1, "3m": 3, "6m": 6, "1y": 12}
-_FIXED_INTERVAL_FIELDS = ("m1", "m3", "m6", "y1", "y3")
-_SUMMARY_INTERVAL_FIELDS = ("m3", "y1", "y3")
 # 净值口径 → 取数列（#703）。键即响应字段 `nav_basis` 的取值，前端据此改标题与注记：
 # `unit` 在净值源上是单位净值（不含分红再投资）、在场内行情源上是收盘价（市价）。
 _NAV_COLUMN_BY_BASIS = {"accumulated": "accumulated_nav", "unit": "unit_price"}
-
-
-# 七窗区间收益率的窗口锚点：1m/3m 用 30/90 自然日、6m/1y/3y 用日历月/年，与
-# performance_service 组合级逐一对齐——产品详情页与组合绩效卡的四个固定窗口
-# 因此语义一致，同名数字可互相印证（#637 L2 S2）。#703 起产品级可能回退到单位净值
-# 口径（响应 `nav_basis="unit"`），那时这条互证不成立、组合级数字仍是原口径。
-# 注意曲线区间（_NAV_CURVE_RANGE_MONTHS）仍按日历月过滤，与同名窗口锚点不必相同
-# （评审 Nit1）；ytd 产品级 clip_to_first、组合级不 clip，分叉理由见 get_nav_analysis
-# （评审 S3 只落在产品级）——「与组合级一致」仅指 m1/m3/m6/y1 四窗。
-def _window_start(latest: date, field: str) -> date:
-    if field == "m1":
-        return latest - timedelta(days=30)
-    if field == "m3":
-        return latest - timedelta(days=90)
-    if field == "m6":
-        return latest - relativedelta(months=6)
-    if field in ("y1", "y3"):
-        return latest - relativedelta(years=1 if field == "y1" else 3)
-    raise ValueError(f"未知窗口: {field}")
 
 
 def get_nav_history_page(
@@ -189,28 +176,28 @@ def _nav_interval_return(
     S3：本年新成立产品的 ytd 不得显示占位）。
     """
     if not records:
-        return None, "missing"
+        return None, REASON_MISSING
     if len(records) < 2:
-        return None, "history_insufficient"
+        return None, REASON_HISTORY_INSUFFICIENT
     if records[0].price_date > start:
         if not clip_to_first:
-            return None, "history_insufficient"
+            return None, REASON_HISTORY_INSUFFICIENT
         base = records[0]
     else:
         base = next((r for r in records if r.price_date >= start), None)
     latest = records[-1]
     if base is None or base.price_date >= latest.price_date:
-        return None, "history_insufficient"
+        return None, REASON_HISTORY_INSUFFICIENT
     base_nav = float(getattr(base, column))
     if base_nav <= 0:
-        return None, "invalid_base"
+        return None, REASON_INVALID_BASE
     return round((float(getattr(latest, column)) / base_nav - 1) * 100, 4), None
 
 
 def _fixed_nav_returns(
     accumulated_records: Sequence,
     unit_records: Sequence,
-    fields: Sequence[str] = _FIXED_INTERVAL_FIELDS,
+    fields: Sequence[str] = FIXED_INTERVAL_KEYS,
 ) -> tuple:
     nav_basis = "accumulated"
     records = accumulated_records
@@ -223,10 +210,10 @@ def _fixed_nav_returns(
     for field in fields:
         if records:
             value, reason = _nav_interval_return(
-                records, _window_start(records[-1].price_date, field), column=column
+                records, window_start(records[-1].price_date, field), column=column
             )
         else:
-            value, reason = None, "missing"
+            value, reason = None, REASON_MISSING
         interval_returns[field] = value
         return_reasons[field] = reason
     return records, nav_basis, interval_returns, return_reasons
@@ -287,7 +274,7 @@ def get_nav_analysis(
 
     latest_date = records[-1].price_date
 
-    months = _NAV_CURVE_RANGE_MONTHS[range_code]
+    months = NAV_CURVE_RANGE_MONTHS[range_code]
     curve_start = latest_date - relativedelta(months=months)
     curve = [
         {"date": r.price_date, "accumulated_nav": float(getattr(r, column))}
@@ -298,7 +285,7 @@ def get_nav_analysis(
     # ytd 是变长窗口：历史全部落在本年时从首条记录起算（clip_to_first），
     # 本年新成立产品的「今年以来」== 「成立以来」，不得显示占位（#637 L2 评审 S3）
     interval_returns["ytd"], _ = _nav_interval_return(
-        records, date(latest_date.year, 1, 1), column=column, clip_to_first=True
+        records, window_start(latest_date, "ytd"), column=column, clip_to_first=True
     )
     # 成立以来 = 首条记录为基准
     interval_returns["all"], _ = _nav_interval_return(
@@ -323,9 +310,9 @@ def get_product_market_summaries(
             "latest_value": None,
             "latest_value_date": None,
             "value_basis": None,
-            "interval_returns": dict.fromkeys(_SUMMARY_INTERVAL_FIELDS),
+            "interval_returns": dict.fromkeys(SUMMARY_INTERVAL_KEYS),
             "return_reasons": dict.fromkeys(
-                _SUMMARY_INTERVAL_FIELDS, "not_applicable" if virtual else "missing"
+                SUMMARY_INTERVAL_KEYS, REASON_NOT_APPLICABLE if virtual else REASON_MISSING
             ),
             "return_basis": None,
             "return_as_of": None,
@@ -354,7 +341,7 @@ def get_product_market_summaries(
         unit_records = [row for row in product_rows if row.unit_price is not None]
         accumulated_records = [row for row in product_rows if row.accumulated_nav is not None]
         records, nav_basis, interval_returns, return_reasons = _fixed_nav_returns(
-            accumulated_records, unit_records, _SUMMARY_INTERVAL_FIELDS
+            accumulated_records, unit_records, SUMMARY_INTERVAL_KEYS
         )
         summary = summaries[key]
         value_basis = "price" if key[1] == "CN_EXCHANGE" else "unit"

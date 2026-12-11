@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import NavCurve from "@/components/charts/NavCurve";
 import { type NavAnalysisRange } from "@/lib/api";
 import { navBasisLabels } from "@/lib/navBasis";
+import { navRangeLabel, returnWindowLabel, type ReturnWindowKey } from "@/lib/returnPeriods";
 import {
   formatDate,
   formatNav,
@@ -18,21 +19,21 @@ import QueryErrorState from "./QueryErrorState";
 
 /** 净值曲线区间 Tab（M3/D3：近1月/近3月/近6月/近1年，默认近6月） */
 const NAV_RANGE_TABS: { key: NavAnalysisRange; label: string }[] = [
-  { key: "1m", label: "近1月" },
-  { key: "3m", label: "近3月" },
-  { key: "6m", label: "近6月" },
-  { key: "1y", label: "近1年" },
+  { key: "1m", label: navRangeLabel("1m") },
+  { key: "3m", label: navRangeLabel("3m") },
+  { key: "6m", label: navRangeLabel("6m") },
+  { key: "1y", label: navRangeLabel("1y") },
 ];
 
 /** 各窗口区间收益率展示序（label, 字段） */
-const RETURN_WINDOWS: { label: string; field: "m1" | "m3" | "m6" | "y1" | "y3" | "ytd" | "all" }[] = [
-  { label: "近1月", field: "m1" },
-  { label: "近3月", field: "m3" },
-  { label: "近6月", field: "m6" },
-  { label: "近1年", field: "y1" },
-  { label: "近3年", field: "y3" },
-  { label: "今年以来", field: "ytd" },
-  { label: "成立以来", field: "all" },
+const RETURN_WINDOWS: { label: string; field: ReturnWindowKey }[] = [
+  { field: "m1", label: returnWindowLabel("m1") },
+  { field: "m3", label: returnWindowLabel("m3") },
+  { field: "m6", label: returnWindowLabel("m6") },
+  { field: "y1", label: returnWindowLabel("y1") },
+  { field: "y3", label: returnWindowLabel("y3") },
+  { field: "ytd", label: returnWindowLabel("ytd") },
+  { field: "all", label: returnWindowLabel("all") },
 ];
 
 interface ProductNavCardsProps {

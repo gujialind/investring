@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List, Literal, Optional
+from typing import List, Optional
 from datetime import date
+from app.constants.return_periods import NavCurveRange
 from app.database import get_db
 from app.dependencies import get_current_user, get_current_admin
 from app.models.investor import Investor
@@ -103,7 +104,7 @@ def get_nav_history_endpoint(
 def get_nav_analysis_endpoint(
     code: str,
     market: str,
-    range_code: Literal["1m", "3m", "6m", "1y"] = Query(
+    range_code: NavCurveRange = Query(
         ..., alias="range", description="曲线区间：近1月/近3月/近6月/近1年"
     ),
     db: Session = Depends(get_db),
