@@ -31,6 +31,7 @@ MANAGED_DOCS = (
     "docs/runbooks/deploy-rollback.md",
     "docs/rules/rule-snapshot.md",
     "docs/rules/rule-trading-day.md",
+    "docs/rules/rule-product.md",
     "backend/agents/snapshot_service.md",
     "backend/agents/trade_service.md",
     "backend/agents/subscription_service.md",
