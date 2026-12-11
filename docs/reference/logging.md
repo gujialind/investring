@@ -103,7 +103,7 @@ NOT NULL 列，缺哨兵则后台路径（调度器、线程池）整条写不�
 - savepoint 前先 flush 调用方业务改动到外层，否则 ROLLBACK TO SAVEPOINT 会一并撤销它们而调用方收到成功；**flush 和建 savepoint 都在 try 内**，`sp = None` 哨兵（#422a），否则重算收尾埋点可能把承诺的 `200 + results[].errors` 变成 500。
 - 审计失败不外抛：回滚 savepoint、stdout ERROR，再用独立 SessionLocal 写 `error_type=AuditWriteFailure` 的 system_error_log；后者自身 best-effort，失败只记 stdout。守护覆盖 flush、建 savepoint、Core INSERT、回滚四段（#422）；回滚失败另记带 exc_info 的 ERROR，文案须按结果分支，不能宣称业务事务不受影响。
 - **`system_error_log` 的写入点有三类**，一律 best-effort 且走独立 session（业务事务不可信，写不进去只记 stdout，绝不掩盖原始异常）：① 审计写入失败；② **router 把未预期异常翻成 5xx 的兜底分支**（#553，统一入口 `app/error_reporting.py::report_unexpected`——那些分支抛的是 `HTTPException`，全局 handler 接不到，见[第 1 节](#logging-runtime)）；③ `main.py` 的全局未预期异常 handler。新加写入点走 `report_unexpected`，不要在各 router 里各写一套 `logger.error`。
-- request_path 在唯一写入路径按 `SYSTEM_ERROR_PATH_MAX`（绑定模型列宽 200）截断，完整值保留在 stdout，避免 MySQL 严格模式超宽丢整条记录。自由文本的 4 字节字符由全库 utf8mb4 解决（#427/#433），不采用写入侧转义清单；迁移兼容约束见[后端数据模型说明](../../backend/AGENTS.md#backend-models)。
+- request_path 在唯一写入路径按 `SYSTEM_ERROR_PATH_MAX`（绑定模型列宽 200）截断，完整值保留在 stdout，避免 MySQL 严格模式超宽丢整条记录。自由文本的 4 字节字符由全库 utf8mb4 解决（#427/#433），不采用写入侧转义清单；迁移兼容约束见[数据模型切片](../../backend/agents/data_model.md)。
 
 ### 载荷与去重边界
 
