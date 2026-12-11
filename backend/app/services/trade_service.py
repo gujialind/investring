@@ -445,7 +445,7 @@ def sync_transfer_group(
     # 「单条失败仍要继续循环」那条路径修的。旧注释担心的监听器冲突并非不存在，而是
     # 只发生在 `with db.begin_nested():` 形式（closed 事务仍是 _trans_context_manager，
     # 夹具的 after_transaction_end 补 savepoint 时撞 InvalidRequestError 掩盖根因）；
-    # 显式 begin/commit/rollback 形式不复现，详见 backend/AGENTS.md §1.3「可观测性」。
+    # 显式 begin/commit/rollback 形式不复现，详见 backend/agents/snapshot_service.md「可观测性」段。
     is_rebal_group = bool(trade.transfer_group) and trade.transfer_group.startswith("rebal_")
     mirror_amount = None
     if is_fund_leg:

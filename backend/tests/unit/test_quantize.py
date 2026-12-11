@@ -254,7 +254,7 @@ class TestAmountToSharesTwoStepQuantization:
 
 
 # 六个核心财务模块全域禁止直接 .quantize()、round() 默认禁止。守门范围、豁免边界与
-# 不覆盖形态的唯一正文见 backend/AGENTS.md「精度入口」节，此处只留扫描输入。
+# 不覆盖形态的唯一正文见 backend/agents/quantize.md「精度入口」切片，此处只留扫描输入。
 _FINANCIAL_GUARD_MODULES = (
     "app/services/subscription_service.py",
     "app/services/trade_service.py",
@@ -265,7 +265,7 @@ _FINANCIAL_GUARD_MODULES = (
 )
 
 # round() 读侧例外：统计/展示用途（float 序列化），非财务量化产生点。登记规则、豁免边界
-# 与不覆盖形态以 backend/AGENTS.md「精度入口」节为准，本处只持有「文件 + 限定函数」台账本身。
+# 与不覆盖形态以 backend/agents/quantize.md「精度入口」切片为准，本处只持有「文件 + 限定函数」台账本身。
 _FINANCIAL_ROUND_EXCEPTIONS = {
     "app/services/position_service.py": {
         "compute_daily_profits",            # 每日收益统计（float，读侧展示）
