@@ -5,10 +5,18 @@ tests/integration/test_market_data_nav.py 与 tests/unit/test_performance_servic
 """
 
 from datetime import date
+from typing import get_args
 
 import pytest
 
-from app.constants.return_periods import window_start
+from app.constants.return_periods import (
+    FIXED_INTERVAL_KEYS,
+    NAV_CURVE_RANGE_MONTHS,
+    SUMMARY_INTERVAL_KEYS,
+    NavCurveRange,
+    SummaryReturnPeriod,
+    window_start,
+)
 
 
 class TestWindowStart:
@@ -41,3 +49,19 @@ class TestWindowStart:
     def test_unknown_window_raises(self):
         with pytest.raises(ValueError):
             window_start(date(2026, 3, 31), "m2")
+
+
+class TestKeySetsStayInSync:
+    """路由枚举与消费侧键集合必须同批改：只改一边会静默缺口或 500。"""
+
+    def test_summary_enum_matches_summary_keys(self):
+        # 只改枚举 ⇒ return_period 接受该窗口但响应不给字段；只改键集合 ⇒ 枚举拒收、字段白给
+        assert set(get_args(SummaryReturnPeriod)) == set(SUMMARY_INTERVAL_KEYS)
+
+    def test_curve_range_enum_matches_curve_months(self):
+        # 只改枚举 ⇒ NAV_CURVE_RANGE_MONTHS[range_code] 抛 KeyError（500）
+        assert set(get_args(NavCurveRange)) == set(NAV_CURVE_RANGE_MONTHS)
+
+    def test_fixed_keys_all_have_anchors(self):
+        for key in FIXED_INTERVAL_KEYS:
+            assert window_start(date(2026, 3, 31), key) < date(2026, 3, 31)
