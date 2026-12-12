@@ -26,8 +26,8 @@
 
 ## 2. 错过窗口的后果
 
-- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」的分支，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[份额变动事件](../reference/business-constraints.md#rule-event)）。
-- **后续快照没有分红口径**：现金在途/再投资应收不会派生（`backend/app/services/reinvest_receivable.py`），`ex_date` 起的净值缺口不会被补齐；事件列表里也不会有这条记录（[份额变动事件](../reference/business-constraints.md#rule-event)）。
+- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」的分支，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[场外分红检测规则](../rules/rule-event-detect.md)）。
+- **后续快照没有分红口径**：现金在途/再投资应收不会派生（`backend/app/services/reinvest_receivable.py`），`ex_date` 起的净值缺口不会被补齐；事件列表里也不会有这条记录（[事件规则](../rules/rule-event.md)）。
 - **检测器不会自愈**：重跑 nav_sync 仍会命中同一跳过条件；错过窗口后只能人工补录。
 
 判定是否已错过（先排除「本来就不该建事件」的组合）：
@@ -39,11 +39,11 @@
 
 ## 3. 人工补救（需授权，生产操作前先确认可回退）
 
-补录事件要求 `ex_date` 晚于最新快照日（[份额变动事件·日期约束](../reference/business-constraints.md#rule-event)），所以必须先回退快照：
+补录事件要求 `ex_date` 晚于最新快照日（[事件日期规则·日期约束](../rules/rule-event-dates.md)），所以必须先回退快照：
 
 1. **停写**：确认没有并发的 nav_sync / snapshot 任务在跑（否则删除后又被重建）。
 2. **回退快照**：先 `DELETE /api/snapshots/{portfolio_code}/bulk/{from_date}?dry_run=true` 预览将删除的日期范围（零副作用），确认范围无误后再 `DELETE /api/snapshots/{portfolio_code}/bulk/{from_date}?confirm=true` 执行；`from_date = ex_date`（含当日），逐日删除并触发级联回退（`backend/app/routers/snapshots.py::delete_snapshots_bulk`）。
-3. **补录事件**：按公告手工创建分红事件（现金/再投/待定），`ex_date`、`entitlement_date`、`platform_code`、`div_cash` 须与公告一致；同日形态按[份额变动事件·同日登记/除息](../reference/business-constraints.md#rule-event)的口径把关。
+3. **补录事件**：按公告手工创建分红事件（现金/再投/待定），`ex_date`、`entitlement_date`、`platform_code`、`div_cash` 须与公告一致；同日形态按[事件日期规则·同日登记/除息](../rules/rule-event-dates.md)的口径把关。
 4. **重建快照**：从 `ex_date` 起逐日生成或重算；现金分红到账日、再投资份额确认日按事件口径落账。
 5. **复核**：事件列表出现该记录；`ex_date` 快照的 `in_transit_total` / 份额变动符合预期；总额与公告金额一致。
 

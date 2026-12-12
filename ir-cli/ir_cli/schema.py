@@ -114,7 +114,7 @@ WORKFLOWS = {
             "ir snapshot generate --portfolio-code <code> --target-date <ex_date>",
             "延期到账时继续逐交易日生成快照；非交易日到账由下一交易日快照消费",
         ],
-        "notes": "不带候选参数的 preview/confirm 沿用当前记录；待定分红见「待定分红选择」配方。cash_pay_date 仅 cash_dividend 可设，允许非交易日；share_confirm_date 仅 reinvest_dividend 可设。日期均为 YYYY-MM-DD，创建省略/null 默认除息日，update 省略不改；清空用 ir share-event update <id> --json '{\"cash_pay_date\":null}' 或 --json '{\"share_confirm_date\":null}'。update 不支持改 event_type；confirmed 须先按快照保护规则 unconfirm。MISSING_NAV 可在原确认命令上追加 --sync-nav，保留原 --event-type 及日期参数。完整日期、净值、在途与快照规则见 docs/reference/business-constraints.md#rule-event。",
+        "notes": "不带候选参数的 preview/confirm 沿用当前记录；待定分红见「待定分红选择」配方。cash_pay_date 仅 cash_dividend 可设，允许非交易日；share_confirm_date 仅 reinvest_dividend 可设。日期均为 YYYY-MM-DD，创建省略/null 默认除息日，update 省略不改；清空用 ir share-event update <id> --json '{\"cash_pay_date\":null}' 或 --json '{\"share_confirm_date\":null}'。update 不支持改 event_type；confirmed 须先按快照保护规则 unconfirm。MISSING_NAV 可在原确认命令上追加 --sync-nav，保留原 --event-type 及日期参数。完整日期、净值、在途与快照规则见 docs/rules/rule-event-dates.md、docs/rules/rule-event-dividend.md 与 docs/rules/rule-cash-transit.md（入口锚点 docs/reference/business-constraints.md#rule-event）。",
     },
     "待定分红选择": {
         "steps": [
@@ -123,7 +123,7 @@ WORKFLOWS = {
             "ir share-event confirm <id> --event-type cash_dividend [--cash-pay-date A] 或 ir share-event confirm <id> --event-type reinvest_dividend [--share-confirm-date S]（若已预览，携带相同候选）",
             "ir snapshot catch-up --portfolio-code <code> --to-date <目标日>（确认后继续推进）",
         ],
-        "notes": "dividend_pending 必须显式选方式，否则后端报 DIVIDEND_METHOD_REQUIRED；CLI 不预先 GET 探测，也不强制 preview。preview/confirm 带 --event-type 即完整候选，cash_pay_date/share_confirm_date 省略或 null 均默认除息日，不是局部修改；保留旧日期必须显式传入。没有 --event-type 不能单给日期。预览不保存选择，确认成功才落库；preview 外壳内的 event_type/cash_effective_date/share_effective_date 是本次结果，不从旧记录推断。完整业务边界见 docs/reference/business-constraints.md#rule-event。",
+        "notes": "dividend_pending 必须显式选方式，否则后端报 DIVIDEND_METHOD_REQUIRED；CLI 不预先 GET 探测，也不强制 preview。preview/confirm 带 --event-type 即完整候选，cash_pay_date/share_confirm_date 省略或 null 均默认除息日，不是局部修改；保留旧日期必须显式传入。没有 --event-type 不能单给日期。预览不保存选择，确认成功才落库；preview 外壳内的 event_type/cash_effective_date/share_effective_date 是本次结果，不从旧记录推断。完整业务边界见 docs/rules/rule-event-method.md 与 docs/rules/rule-event-dates.md（入口锚点 docs/reference/business-constraints.md#rule-event）。",
     },
     "快照追平": {
         "steps": [
