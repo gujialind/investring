@@ -79,18 +79,12 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-cumulative-profit"></a>
 ## 累计收益（全历史净流量口径）
 
-完整规则正文已切片到 [规则单元 rule-cumulative-profit](../rules/rule-cumulative-profit.md)；本节只保留导航与不可省略的摘要。
-
-- 独立读侧计算（#598），与持仓列表旧 `profit_loss` 并存、不替换；经组合详情聚合端点与投资人列表端点接入，两端口径与降级边界见切片。
-- 基金/CASH/投资人四粒度、再投资与 pending 分红应收、清仓保留历史、三粒度严格相加等口径见切片；与持仓收益（当前在手浮动盈亏）两口径并列，列头不得互换。
+完整规则正文见 [规则单元 rule-cumulative-profit](../rules/rule-cumulative-profit.md)；摘要：独立读侧（#598），与旧 `profit_loss` 并存。
 
 <a id="rule-subscription"></a>
 ## 申购赎回
 
-完整规则正文已切片到 [规则单元 rule-subscription](../rules/rule-subscription.md)；本节只保留导航与不可省略的摘要。
-
-- 申购输入金额、赎回输入份额，按申请日净值计价；确认日恒为申请日下一交易日（T+1）。
-- 首窗 1.0000、乱序补录、日期闸门、必填平台与录入防重等条件与错误码见切片。
+完整规则正文见 [规则单元 rule-subscription](../rules/rule-subscription.md)；摘要：申购按金额、赎回按份额，申请日净值计价、T+1 确认。
 
 <a id="rule-trade"></a>
 ## 调仓交易
