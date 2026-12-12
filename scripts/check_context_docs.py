@@ -44,6 +44,7 @@ MANAGED_DOCS = (
     "docs/rules/rule-trade.md",
     "docs/rules/rule-trade-leg.md",
     "docs/rules/rule-trade-read.md",
+    "docs/rules/rule-precision.md",
     "backend/agents/snapshot_service.md",
     "backend/agents/trade_service.md",
     "backend/agents/subscription_service.md",
