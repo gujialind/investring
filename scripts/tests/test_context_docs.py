@@ -40,6 +40,46 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-event.md": (
+        "---\n"
+        "rule_id: rule-event\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-event\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-event-dividend.md": (
+        "---\n"
+        "rule_id: rule-event-dividend\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-event-dividend\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-event-detect.md": (
+        "---\n"
+        "rule_id: rule-event-detect\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-event-detect\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-event-method.md": (
+        "---\n"
+        "rule_id: rule-event-method\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-event-method\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-event-dates.md": (
+        "---\n"
+        "rule_id: rule-event-dates\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-event-dates\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 
