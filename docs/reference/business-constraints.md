@@ -165,7 +165,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-auth"></a>
 ## 认证与代理凭证
 
-完整规则正文见 [规则单元 rule-auth](../rules/rule-auth.md)；摘要：人类与代理身份解耦、会话撤销以数据库为权威；代理 Key 默认永不过期（`snapshot:ops` 例外 ≤90 天）、按用户权限 ∩ 路由白名单授权。
+完整规则正文见 [规则单元 rule-auth](../rules/rule-auth.md)。
 
 ## 错误码总表
 
