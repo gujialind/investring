@@ -167,12 +167,10 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-portfolio"></a>
 ## 组合管理
 
-完整规则正文已切片到 [规则单元 rule-portfolio](../rules/rule-portfolio.md)；本节只保留导航摘要，条件、理由、例外与决策来源随正文迁往切片。
+完整规则见 [rule-portfolio](../rules/rule-portfolio.md)；本节仅保留导航摘要。
 
-- 创建为 draft，首次申购确认置 active；active 可 close 为 closed，closed 可 reactivate；close 只对 active 开放（#820）。
-- 空壳（draft/closed 且依赖计数为 0）可物理删除；active 拒绝，不软删、不级联。
-- `started_at` 为现存 confirmed 申购的最小 `confirm_date`；组合无份额列，总份额只在每日快照。
-- `kind` 创建后不可改；台账型必填 `owner_investor_code`、经 activate 手动激活，净值型写入口由 `assert_nav_portfolio` 拒绝。
+- 生命周期：创建为 draft，首次申购确认置 active；active 可 close 为 closed，closed 可 reactivate；close 仅对 active 开放（#820）。空壳（draft/closed 且依赖计数 0）可物理删除；active 拒绝，不软删不级联。
+- `started_at`/`kind` 是跨服务边界（生效事实与类型闸门），细则进切片。
 
 <a id="rule-ledger-portfolio"></a>
 ## 台账型组合（平台市值台账）
