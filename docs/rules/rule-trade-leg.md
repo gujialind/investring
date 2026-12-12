@@ -7,19 +7,19 @@ invariants_test: backend/tests/integration/test_trades_in_transit_lifecycle.py::
 
 # 规则单元：调仓配对现金腿与生命周期（rule-trade-leg）
 
-> 本切片持有 `rule-trade-leg` 完整正文（#1061 Phase 2）。入口锚点仍在 [business-constraints.md](../reference/business-constraints.md#rule-trade-leg)；frontmatter 机器字段由 `scripts/check_context_docs.py` 校验，语义覆盖仍需审查。
+> 入口锚点：[business-constraints.md](../reference/business-constraints.md#rule-trade-leg)。
 
-* **跨平台现金转移**（#787/#788）：复用 trade 表。当天完成时两腿直接 confirmed、confirm_date=transfer_date；跨天时转出腿当日 confirmed、转入腿 pending 且 confirm_date=下一交易日。非对称状态保证转出当日净值不因在途虚跌；在途不计入目标平台可用现金。读侧 `cross_day` 按「buy 腿确认日 > 转移日」派生、与腿状态解耦（已取消的当天转移不被误标跨天）。撤销走专用端点（admin），两腿置 cancelled 保留行 + 审计：已取消组幂等拒绝 `TRANSFER_ALREADY_CANCELLED`，状态混合保守拒绝 `INVALID_STATUS`；组级快照保护 `SNAPSHOT_DEPENDENCY` 与「买入腿 confirmed 时转入平台可用现金不足 `INSUFFICIENT_CASH`」照旧。
+* **跨平台现金转移**（#787/#788）：复用 trade 表。当天完成时两腿直接 confirmed、confirm_date=transfer_date；跨天时转出腿当日 confirmed、转入腿 pending 且 confirm_date=下一交易日。非对称状态保证转出当日净值不虚跌；在途不计入目标平台可用现金。读侧 `cross_day` 按「buy 腿确认日 > 转移日」派生、与腿状态解耦（已取消的当天转移不误标）。撤销走专用端点（admin），两腿置 cancelled 保留行 + 审计：已取消组幂等拒绝 `TRANSFER_ALREADY_CANCELLED`，状态混合保守拒绝 `INVALID_STATUS`；组级快照保护 `SNAPSHOT_DEPENDENCY` 与「买入腿 confirmed 时转入平台可用现金不足 `INSUFFICIENT_CASH`」照旧。
 
 * **调仓不参与 auto_confirm**（#493 决策 6 / #471）：自动任务、追平和重算均不确认调仓基金腿，跨天转移自动确认排除 rebal_ 组；到期 pending 调仓阻断快照，须人工确认。申赎、事件和跨天现金转移的自动确认不变。
 
 * **跨平台现金腿**（#91，#493 起按方向分时机）：基金买可传 `cash_platform_code`（扣款平台，缺省同基金腿），免去前置平台转移；基金卖**创建时不接受到账信息**，到账平台与到账日一律在 confirm/preview 传（缺省 = 基金腿平台 / 本次有效确认日 C），创建期传入报 `CASH_PLATFORM_NOT_ALLOWED` / `CASH_CONFIRM_DATE_NOT_ALLOWED`。买入扣款日固定为下单日 T（`cash_confirm_date` 只接受等于 T），确认期不允许改扣款平台/日期。
 
-* **买入创建即扣款**（#493）：创建买入时配对 CASH sell 腿直接 confirmed、两个日期同为 T（基金腿仍 pending）——快照不再被 pending 校验阻断，现金当日实扣并等额记在途（IN_TRANSIT_BUY）。确认时核验该腿状态/金额：不一致且扣款日未被快照消费时校正，已被消费则 `SNAPSHOT_DEPENDENCY` 拒绝（决策 5，不静默改写历史）。
+* **买入创建即扣款**（#493）：创建买入时配对 CASH sell 腿直接 confirmed、两个日期同为 T（基金腿仍 pending）——下单日 T 的快照不再被该 pending 基金腿阻断，现金当日实扣并等额记在途（IN_TRANSIT_BUY）。确认时核验该腿状态/金额：不一致且扣款日未被快照消费时校正，已被消费则 `SNAPSHOT_DEPENDENCY` 拒绝（决策 5，不静默改写历史）。
 
 * **卖出确认时建到账腿**（#493）：创建只建基金腿（组号照常 `rebal_` 前缀）；确认按确认后净额新建 CASH buy 腿（confirmed、`trade_date` = C、`confirm_date` = A，缺省 A=C）。C ≤ D < A 的快照记等额在途（IN_TRANSIT_SELL），A 日起转 CASH。
 
-* **配对 CASH 腿的日期闸门**（#493）：买入扣款腿两日期同为 T；卖出到账腿 `trade_date` = C、`confirm_date` = A，且 `A >= C`、A 须为交易日（违反报 `INVALID_DATE_ORDER` / `NON_TRADING_DAY`；创建期不接受到账信息）。**闸门有两处实现，改日期闸门须同改两处**：确认与预览共用 `resolve_cash_leg_plan`，PUT 修正 confirmed 卖出的到账日是第二处（`_update_confirmed_sell_arrival_date`，内联校验、不经 plan，参照日期与快照守卫亦不同）。跨家族不变量「任一 CASH 腿恒有 `trade_date <= confirm_date`」见[现金账本](../reference/business-constraints.md#rule-cash)。到账腿日期形态决定读侧两口径何时重合：可用现金流出按 `trade_date` 收口、快照现金增量与在途按 `confirm_date` 收口，只有两者相等才同时点（推理见 `position_service.py::calculate_available_cash` 的 docstring）。存量旧模型可能有不满足「买入扣款腿两日期同为 T」的残留行（基金确认日被传播进扣款腿），盘点与处置见 [#493 切换 runbook](../runbooks/493-model-cutover.md) 的 #581 补盘记录。
+* **配对 CASH 腿的日期闸门**（#493）：买入扣款腿两日期同为 T；卖出到账腿 `trade_date` = C、`confirm_date` = A，且 `A >= C`、A 须为交易日（违反报 `INVALID_DATE_ORDER` / `NON_TRADING_DAY`；创建期不接受到账信息）。**闸门有两处实现，改日期闸门须同改两处**：确认与预览共用 `resolve_cash_leg_plan`，PUT 修正 confirmed 卖出的到账日是第二处（`_update_confirmed_sell_arrival_date`，内联校验、不经 plan，参照日期与快照守卫亦不同）。跨家族不变量「任一 CASH 腿恒有 `trade_date <= confirm_date`」见[现金账本](../reference/business-constraints.md#rule-cash)。到账腿日期形态决定读侧两口径何时重合：可用现金流出按 `trade_date` 收口、快照现金增量与在途按 `confirm_date` 收口，只有两者相等才同时点（推理见 `position_service.py::calculate_available_cash` 的 docstring）。存量脏行盘点见 [#493 切换 runbook](../runbooks/493-model-cutover.md) 的 #581 记录。
 
 * **整组生命周期口径**（#493）：cancelled 整组回退（含 CASH 腿）；删除基金腿级联删除 CASH 腿。unconfirm 买入组保留 CASH 扣款腿 confirmed（扣款既成事实，日期金额不动），卖出组删除 CASH 腿、回到未创建态，再确认沿用原组号重建。扣款生效锚定下单日 T，不向 CASH 腿传播基金 confirm_date。**组级快照保护**：组内任一腿确认日（缺省下单日）及之后已有快照 → 拒绝 update/cancel/delete/unconfirm（`SNAPSHOT_DEPENDENCY`，`details.from_date` 给起始日）；改日期时新值一并纳入保护。调仓 CASH 腿只能由基金腿驱动，直接 confirm/unconfirm/cancel/delete 或 PUT 改财务字段报 `CASH_TRADE_FORBIDDEN`（notes 例外）。
 
