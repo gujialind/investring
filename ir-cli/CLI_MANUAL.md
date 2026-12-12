@@ -875,7 +875,7 @@ ir trade update <ID> --cash-confirm-date YYYY-MM-DD [--notes <备注>]
 
 ### 4.7 `ir share-event` — 份额变动事件管理
 
-管理分红、再投资、拆合股等份额变动事件。自动发现的 `dividend_pending` 表示“分红方式待定”，用 `preview` / `confirm` 的候选参数选择现金或再投资（#775）；人工 `create` 仍使用下表六种类型。完整业务规则由[份额变动事件](../docs/reference/business-constraints.md#rule-event)持有。
+管理分红、再投资、拆合股等份额变动事件。自动发现的 `dividend_pending` 表示“分红方式待定”，用 `preview` / `confirm` 的候选参数选择现金或再投资（#775）；人工 `create` 仍使用下表六种类型。完整业务规则见[份额变动事件切片](../docs/rules/rule-event.md)（入口锚点 [business-constraints.md#rule-event](../docs/reference/business-constraints.md#rule-event)；日期与同日形态另见[事件日期规则](../docs/rules/rule-event-dates.md)）。
 
 #### `ir share-event list`
 
@@ -916,7 +916,7 @@ ir share-event create \
 | `--shares-change` | 否 | 变动份额 |
 | `--shares-after` | 否 | 变动后份额 |
 | `--ratio` | 否 | 比例（拆合股用） |
-| `--div-cash` | 否 | 每份分红金额（> 0，仅 `cash_dividend` / `reinvest_dividend`；其他类型不校验）；0/负数 `INVALID_PARAM`（`details.field = "div_cash"`）；省略（NULL）放行，但折算侧按 0 处理 ⇒ 会产出「0 现金 / 0 份额」的空事件，见[业务规则·份额变动事件](../docs/reference/business-constraints.md#rule-event) |
+| `--div-cash` | 否 | 每份分红金额（> 0，仅 `cash_dividend` / `reinvest_dividend`；其他类型不校验）；0/负数 `INVALID_PARAM`（`details.field = "div_cash"`）；省略（NULL）放行，但折算侧按 0 处理 ⇒ 会产出「0 现金 / 0 份额」的空事件，见[业务规则·分红计算与免成本份额](../docs/rules/rule-event-dividend.md) |
 | `--reinvest-nav` | 否 | 再投资净值（> 0，仅 `reinvest_dividend`）；省略则确认时取除息日数据源净值，填写仅作一致性校验（不一致 `PRICE_NAV_MISMATCH`）；0/负数 `INVALID_PARAM` |
 | `--cash-change` | 否 | 现金变动 |
 | `--event-source` | 否 | 事件来源 |
@@ -965,7 +965,7 @@ ir share-event update <ID> --json '{"reinvest_nav":null}'
 ir share-event update <ID> --json '{"div_cash":null}'
 ```
 
-> `--cash-pay-date` 仅用于现金分红，允许非交易日，须不早于除息日；省略不修改原值。`--share-confirm-date` 仅用于红利再投资，**必须为产品市场日历的交易日**（HK_MUTUAL 按 HKEX，其余按 SSE，#784）且晚于除息日，设置后才允许权益登记日 = 除息日；省略不修改原值，清空同样走 `--json` 显式 `null`，没有专用清空选项。`--div-cash` 省略不修改原值，按**合并后值**校验（> 0，仅 `cash_dividend` / `reinvest_dividend`），清空同样只能走 `--json` 显式 `null`；清空后确认会折出「0 现金 / 0 份额」的空事件，NULL 放行的后果边界见[业务规则](../docs/reference/business-constraints.md#rule-event)。pending 事件的再投资应收若已计入 ex_date 及之后的快照，修改（仅改备注除外）、取消、删除会被拒绝（`SNAPSHOT_DEPENDENCY`，须先删除该日及之后快照）。两者均无逐命令清空参数；已确认事件仍禁止直接修改，须先按原有快照保护规则取消确认。完整日期与现金生效规则见[业务规则](../docs/reference/business-constraints.md#rule-event)。
+> `--cash-pay-date` 仅用于现金分红，允许非交易日，须不早于除息日；省略不修改原值。`--share-confirm-date` 仅用于红利再投资，**必须为产品市场日历的交易日**（HK_MUTUAL 按 HKEX，其余按 SSE，#784）且晚于除息日，设置后才允许权益登记日 = 除息日；省略不修改原值，清空同样走 `--json` 显式 `null`，没有专用清空选项。`--div-cash` 省略不修改原值，按**合并后值**校验（> 0，仅 `cash_dividend` / `reinvest_dividend`），清空同样只能走 `--json` 显式 `null`；清空后确认会折出「0 现金 / 0 份额」的空事件，NULL 放行的后果边界见[分红规则](../docs/rules/rule-event-dividend.md)。pending 事件的再投资应收若已计入 ex_date 及之后的快照，修改（仅改备注除外）、取消、删除会被拒绝（`SNAPSHOT_DEPENDENCY`，须先删除该日及之后快照）。两者均无逐命令清空参数；已确认事件仍禁止直接修改，须先按原有快照保护规则取消确认。完整日期与现金生效规则见[事件日期规则](../docs/rules/rule-event-dates.md)。
 
 #### `ir share-event delete`
 
@@ -1018,7 +1018,7 @@ ir share-event confirm <ID> [--event-type <方式>] \
 
 不带候选保持原来的无 body POST；带候选以 JSON body 提交，`--sync-nav` 仍为 query 参数。选择仅在确认成功时保存。发生 `MISSING_NAV` 后，在原确认命令上追加 `--sync-nav`，或按错误中的产品与日期执行 `ir market sync` 回补；重试须保留原 `--event-type` 及日期参数，不能把待定分红改成无方式重试。
 
-仅 `pending` 可确认，已确认事件改选须先按快照保护规则 `unconfirm`；日期、净值、在途及快照校验均由后端处理，详见[业务规则](../docs/reference/business-constraints.md#rule-event)。
+仅 `pending` 可确认，已确认事件改选须先按快照保护规则 `unconfirm`；日期、净值、在途及快照校验均由后端处理，详见[事件日期规则](../docs/rules/rule-event-dates.md)与[分红规则](../docs/rules/rule-event-dividend.md)。
 
 #### `ir share-event cancel`
 
@@ -2053,7 +2053,7 @@ ir snapshot generate --portfolio-code PORT001 --target-date 2026-06-05
 ir snapshot generate-next --portfolio-code PORT001
 ```
 
-`--cash-pay-date` 可选，格式为 YYYY-MM-DD；创建省略或 JSON `null` 时默认除息日到账。更新时省略不改，清空用 `ir share-event update <ID> --json '{"cash_pay_date":null}'`（须在未确认状态，已确认先按快照保护规则取消确认）。到账只改变现金可用时间，不再确认一次分红收益；业务口径见[份额变动事件](../docs/reference/business-constraints.md#rule-event)与[现金账本](../docs/reference/business-constraints.md#rule-cash)。
+`--cash-pay-date` 可选，格式为 YYYY-MM-DD；创建省略或 JSON `null` 时默认除息日到账。更新时省略不改，清空用 `ir share-event update <ID> --json '{"cash_pay_date":null}'`（须在未确认状态，已确认先按快照保护规则取消确认）。到账只改变现金可用时间，不再确认一次分红收益；业务口径见[份额变动事件](../docs/rules/rule-event.md)与[现金账本](../docs/rules/rule-cash.md)。
 
 **自动发现的待定分红**（#775）：用 `ir share-event list --portfolio-code PORT001` 找到 `event_type=dividend_pending` 的事件 ID，再从下面两种方式中选一种。预览可跳过；若预览，确认须带相同候选。候选省略日期默认除息日，保留旧日期须显式传入，详见 §4.7。
 
@@ -2070,7 +2070,7 @@ ir share-event confirm <ID> --event-type reinvest_dividend --share-confirm-date 
 # 若 MISSING_NAV，保留上述候选参数，在原 confirm 命令上追加 --sync-nav
 ```
 
-待定分红阻塞快照时，先选择方式并成功确认，再执行 `ir snapshot catch-up --portfolio-code PORT001 --to-date <目标日>` 继续推进；不要通过 PUT 改方式或删除事件来绕过。完整阻塞与恢复边界见[业务规则](../docs/reference/business-constraints.md#rule-event)。
+待定分红阻塞快照时，先选择方式并成功确认，再执行 `ir snapshot catch-up --portfolio-code PORT001 --to-date <目标日>` 继续推进；不要通过 PUT 改方式或删除事件来绕过。完整阻塞与恢复边界见[事件日期规则](../docs/rules/rule-event-dates.md)与[事件规则](../docs/rules/rule-event.md)。
 
 ### 5.3 日常运维
 

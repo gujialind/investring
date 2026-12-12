@@ -15,7 +15,7 @@ invariants_test: backend/tests/unit/test_quantize.py::TestQuantizeNav, backend/t
 
 * **金额产生点**（`quantize_amount`）：卖出与赎回确认 `shares×nav`、买入金额与手续费的用户输入、申赎金额、现金分红 `cash_change`、`forced_adjustment` 用户填写、`manual_market_value` 写入、现金转移金额、trade PUT 直改。
 
-* **净值/估值产生点**（`quantize_nav`，#428/#673/#696）：快照 `total_value` / `unit_price` / `unit_price_change_pct` / `in_transit_total`；产品持仓 `cost_price`（无本金额事件摊薄，#673，见[份额变动事件](../reference/business-constraints.md#rule-event)）与买入加权平均 `cost_price`、`market_value = 份额 × 净值`（#691）；投资人持仓 `cost_per_share` / `market_value` / `total_cost` / `profit`（#696，`total_cost` 由落库 `cost_per_share` 派生、`profit` 为两收口值之差）；场外传入价与 T 日净值两边归一到 4 位后精确比较（`PRICE_NAV_MISMATCH`，无容差）。
+* **净值/估值产生点**（`quantize_nav`，#428/#673/#696）：快照 `total_value` / `unit_price` / `unit_price_change_pct` / `in_transit_total`；产品持仓 `cost_price`（无本金额事件摊薄，#673，见[分红规则](rule-event-dividend.md)）与买入加权平均 `cost_price`、`market_value = 份额 × 净值`（#691）；投资人持仓 `cost_per_share` / `market_value` / `total_cost` / `profit`（#696，`total_cost` 由落库 `cost_per_share` 派生、`profit` 为两收口值之差）；场外传入价与 T 日净值两边归一到 4 位后精确比较（`PRICE_NAV_MISMATCH`，无容差）。
 
 * **行情日涨跌产生点**（`quantize_nav`，#692）：`price_record.pct_change` 是**百分数**（1.2195 即 1.2195%），与快照 `unit_price_change_pct` 同 helper 同标度但**语义不同**（后者是组合净值日变动），两列不得互拷。收口覆盖场内 `pct_chg`、akshare 场外「日增长率」、港互认 `NAVCHGRT` 与 tushare `CN_OTC` 的累计净值就地推导（基准取更早最近一条累计净值非空行，刻意不引交易日历）。缺值、坏值与平盘 `0.0` 必须可区分：无基准或基准非正保持 NULL，**不伪造 `0.00%`**；平盘落 `0.0000`。净负涨跌是真实下跌，单价/累计净值判正与 `pct_change` 只判可用性**各用各的判据**（#701，口径正文见[快照](../reference/business-constraints.md#rule-snapshot)）。`market_data_service` 暂不在 `TestFinancialQuantizationGuard` 清单内（维护者决定）。
 
