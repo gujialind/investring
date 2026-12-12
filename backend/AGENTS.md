@@ -49,7 +49,7 @@
 
 * **`dashboard_service.py`**（#944）：`GET /api/dashboard/summary` 只读汇总 active 组合（draft/closed 除外）；nav 复用 `_nav_list_aggregates`（latest/first）与 `_nav_totals`，ledger 复用 `compute_ledger_totals_batch`，外部流与期末值均走固定批量 IN 查询，逐行 MWR 与既有绩效同源。聚合 XIRR 仅在每个有外部流的组合都有可用正期末值时，将全部 active 组合的外部现金流与各自期末市值并集后单次 `_xirr`，不平均、不用 CAGR；任一组合缺正期末值则整体 `insufficient_flows` 且不求解，无外部流的空组合不阻塞；无解与短历史分别返回显式 reason，service 不 commit。
 
-* **精度入口 [quantize.py](app/utils/quantize.py)**：完整实现说明已切片到 [服务切片 quantize](agents/quantize.md)（守门测试清单与四位边界、HALF_UP/HALF_EVEN 区分、AST 守卫与豁免台账、已知逃逸面）；规则与产生点统一见[数值口径](../docs/reference/business-constraints.md#rule-precision)。入口为 `quantize_amount`、`quantize_shares`、`quantize_nav`。
+* **精度入口 [quantize.py](app/utils/quantize.py)**：完整实现说明已切片到 [服务切片 quantize](agents/quantize.md)（守门测试清单与四位边界、HALF_UP/HALF_EVEN 区分、AST 守卫与豁免台账、已知逃逸面）；规则与产生点统一见[rule-precision](../docs/rules/rule-precision.md)（入口锚点仍在[数值口径](../docs/reference/business-constraints.md#rule-precision)）。入口为 `quantize_amount`、`quantize_shares`、`quantize_nav`。
 
 * **份额变动事件：计算单点、预览复用**（#424/#425）：完整实现说明已切片到 [服务切片 share_change_event_service](agents/share_change_event_service.md)（计算单点与写回分离、forced_adjustment 语义、分红方式候选、前置校验/权益份额/再投资净值同点、应收在途派生与快照保护、preview 口径、div_cash 三道出口）；业务正文见[事件](../docs/reference/business-constraints.md#rule-event)（细分：[分红计算与免成本份额](../docs/reference/business-constraints.md#rule-event-dividend)、[场外分红检测](../docs/reference/business-constraints.md#rule-event-detect)、[分红方式配置层](../docs/reference/business-constraints.md#rule-event-method)、[事件日期与同日形态](../docs/reference/business-constraints.md#rule-event-dates)）与[现金账本](../docs/reference/business-constraints.md#rule-cash)。入口为 `compute_event_fields`、`apply_event_fields`、`resolve_entitlement_shares`、`resolve_reinvest_nav`、`_prepare_confirmation_event`。
 

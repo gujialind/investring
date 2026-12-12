@@ -29,7 +29,7 @@
   `_normalize_raw` 收口上游透传值、`_derive_otc_pct_change` 收口 tushare 场外推导）。
   以上均按列标度 4 位；场外确认时传入价与 T 日净值的对账比较。落库列的标度
   **不是**收口点：MySQL 按 `DECIMAL` 标度舍入、SQLite 存二进制 float 后按标度读回，
-  两侧可差一个末位，口径正文见 business-constraints.md 的「列标度不是收口点」。
+  两侧可差一个末位，口径正文见 docs/rules/rule-precision.md 的「列标度不是收口点」。
 
 **「金额 → 份额」的转换必须先量化金额到分**（#425）：`reinvest_dividend`（分红再投资）
 是全系统唯一此类场景——先 `quantize_amount(权益份额 × div_cash)` 定出应得红利，再除以

@@ -345,7 +345,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 完整规则正文已切片到 [规则单元 rule-precision](../rules/rule-precision.md)；本节只保留导航摘要，条件、理由、例外与决策来源随正文迁往切片。
 
 - 份额与金额 2 位、净值/市值/成本价 4 位，统一 ROUND_HALF_UP、负数对称；量化只发生在产生点，读取/累加不量化，可用量闸门先量化再精确比较。
-- 每个精度各有唯一 helper，禁止 `Decimal` 字面量与缺省 HALF_EVEN；列标度不是收口点，写入路径须自行量化。
+- 每个精度各有唯一 helper；不得绕过 helper 自行量化或另写 `0.01/0.0001` 标度，`.quantize()` 不得依赖缺省 HALF_EVEN；零值、`AMOUNT_MISMATCH` 等业务容差及其他非量化字面量不在此列。列标度不是收口点，写入路径须自行量化。
 
 <a id="rule-trading-day"></a>
 ## 交易日
