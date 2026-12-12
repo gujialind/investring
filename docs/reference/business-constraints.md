@@ -155,12 +155,12 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-ledger-portfolio"></a>
 ## 台账型组合（平台市值台账）
 
-完整规则正文见 [规则单元 rule-ledger-portfolio](../rules/rule-ledger-portfolio.md)；摘要：台账表与净值化账本完全隔离，不参与可用现金/在途/流水；收益 = 当前市值 − 净入金，绩效只给 MWR 与区间收益。
+完整规则正文见 [规则单元 rule-ledger-portfolio](../rules/rule-ledger-portfolio.md)；摘要：独立台账表，与净值化账本隔离，收益 = 市值 − 净入金。
 
 <a id="rule-lifecycle"></a>
 ## 生命周期通用错误码
 
-完整规则正文见 [规则单元 rule-lifecycle](../rules/rule-lifecycle.md)；摘要：交易/申赎/事件共用三态，confirmed 不可直接改删；现金转移组撤销、快照保护与状态门错误码见切片。
+完整规则正文见 [规则单元 rule-lifecycle](../rules/rule-lifecycle.md)；摘要：交易/申赎/事件共用三态，confirmed 不可直接改删。
 
 <a id="rule-auth"></a>
 ## 认证与代理凭证
