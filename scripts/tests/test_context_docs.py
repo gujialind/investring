@@ -80,6 +80,38 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-cash.md": (
+        "---\n"
+        "rule_id: rule-cash\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-cash\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-cash-override.md": (
+        "---\n"
+        "rule_id: rule-cash-override\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-cash-override\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-cash-transit.md": (
+        "---\n"
+        "rule_id: rule-cash-transit\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-cash-transit\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-cash-flow.md": (
+        "---\n"
+        "rule_id: rule-cash-flow\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-cash-flow\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 

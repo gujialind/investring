@@ -9,7 +9,7 @@
 4. 手动现金重估（`manual_market_value`，`product_code="CASH"`）——**绝对替换**语义，
    金额是绝对值不是增量，不参与任何求和。
 
-口径正文见 docs/reference/business-constraints.md#rule-cash 的「现金流水读侧口径」：
+口径正文见 docs/rules/rule-cash-flow.md：
 锚点日（卖出锚 `trade_date`、买入锚 `confirm_date`，与
 `position_service.calculate_available_cash` 逐字同源）、已生效/在途判据、
 流入流出的两级排除规则。余额按去重键批量计算，并以标量引擎作逐键 oracle；
