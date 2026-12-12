@@ -42,7 +42,7 @@ def test_backend_path_reports_entry_guides_rules_and_candidates():
     rules = {entry["rule"] for entry in report["must_read"]["rules"]}
     assert {"rule-snapshot", "rule-precision", "rule-auth"} <= rules
     assert all(entry["link"].startswith("docs/reference/business-constraints.md#rule-") for entry in report["must_read"]["rules"])
-    assert any(entry["doc"] == "AGENTS.md" for entry in report["must_read"]["documents"])
+    assert any(entry["doc"] == "docs/rules/rule-snapshot.md" for entry in report["must_read"]["documents"])
     assert any(entry["path"] == "backend/tests/unit/test_snapshot_service.py" for entry in report["local_test_candidates"])
 
 
