@@ -155,35 +155,12 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-ledger-portfolio"></a>
 ## 台账型组合（平台市值台账）
 
-台账型（`kind='ledger'`）组合用独立台账表记平台市值与本金进出，与净值化双层账本完全隔离（#905 PR2）。
-
-- **两表**：`ledger_entry`（平台市值台账，每平台每日一行绝对市值，唯一键 `(portfolio_code, platform_code, value_date)`，`asset_kind ∈ {cash, non_cash}` 展示分类）；`ledger_flow`（本金进出流水，`direction ∈ {inflow, outflow}`，`amount>0`，同平台同日可多笔，无唯一约束）。两表可 update/delete（D5），每次写入经 `record_audit` 留痕（old/new），无 ORM 禁改 hook。
-- **隔离（D1）**：`ledger_entry`/`ledger_flow` **不被** `calculate_available_cash`、`compute_cash_balance`、快照在途、`cash_flow_service` 消费——台账现金类记录不进可用现金/在途口径（守门 `test_ledger_cash_isolation`）。
-- **写侧闸门**：仅 `kind='ledger'` 且 `active` 可写（draft 拒 `PORTFOLIO_NOT_ACTIVE` 并提示先激活，S3）；净值型调台账端点拒 `PORTFOLIO_KIND_NOT_ALLOWED`。市值 ≥0、金额闸门同 `manual_market_value`（`INVALID_AMOUNT`）；`value_date`/`flow_date` 允许任意自然日（D3，不校交易日）。
-- **收益（D2）**：`ledger_profit_service.compute_ledger_totals`——当前市值 = Σ_platform（`value_date ≤ D` 最近一条市值，step-forward）；净入金 = Σ inflow − Σ outflow（`flow_date ≤ D`）；累计收益 = 当前市值 − 净入金。draft → None；active 无记录 → 0。净入金为负允许录入 + 告警（S4，不硬拒不静默）。读侧分流：`_derive_portfolio_totals`/`get_cash_flow` 台账型走台账口径，净值型逐字不变。
-- **绩效（P1=口径A）**：`compute_ledger_performance` 只给 `mwr`（XIRR，复用 `performance_service._xirr`，inflow 负流/outflow 正流 + 期末市值正流，`when=flow_date`）与区间收益 `return_1m/3m/6m/ytd/1y/3y`（Modified Dietz：`R=(EMV−BMV−CF)/(BMV+Σw_i·CF_i)`，`w_i=(T−t_i)/T`，BMV/EMV step-forward）；`twr`、波动率、回撤、nav 类恒 None（台账无净值序列，不硬算），不新增 `data_sparse` 字段，披露沿用 `annualization_reliable`（holding_days<90→False）。区间起点无记录（BMV=0）或不足窗口 → None。窗口锚点与产品级、净值型同名窗口同源（#1078）：`1m/3m` = 30/90 自然日、`6m/1y/3y` = 日历月/年、`ytd` = 当年 1 月 1 日；锚点改用 30/90 自然日后（#1078 决策 B，此前台账型用 `relativedelta(months=1/3)`），首条记录落在两锚点之间的组合会在「有值」与「历史不足」之间变化，属口径修正而非回归。
-- **列表与仪表盘聚合（R8，#905 PR3）**：`list_portfolios` 按 `kind` 分流——净值型 `total_value`/`total_profit` 与详情 `_derive_portfolio_totals` 同源（列表走 `_nav_list_aggregates` + `_nav_totals`，详情走 `_nav_totals_from_latest` → `_nav_totals`），`cumulative_return`/`investor_count` 沿用快照口径逐字不变；台账型走 `ledger_profit_service.compute_ledger_totals_batch`（固定 3 查询批量覆盖本页全部台账组合，非逐组合 N+1，与 `compute_ledger_totals` 同源），`cumulative_return=None`/`investor_count=0`。`list_portfolios` 的平均收益率仍只在净值型集合计算（台账无净值序列、收益率语义不同，不纳入平均以免无定义量，UI 标「不含台账型」）。缺失值显式定义：nav 无快照→None；台账 draft→None、active/closed 无记录→0（同详情）。`GET /api/dashboard/summary` 只读汇总 active 组合（draft/closed 除外）：总资产/总收益跨口径合并且 None 按 0；逐行 nav/ledger MWR 与既有绩效口径同源，台账 `cumulative_return=None`。聚合 XIRR 将全部 active 组合的外部现金流与各组合自身期末市值（nav 最新快照；ledger `business_today` step-forward）按日期并集后单次求解，不取逐组合平均、不用 CAGR；仅当所有有外部流的组合均有可用正期末值时并入期末值并求解，否则整体返回 `insufficient_flows` 且不求解，无外部流的空组合不阻塞；无解→`no_solution`，跨度<90→`short_history` 并保留诊断值。前端台账视图见 `frontend/src/components/shared/LedgerContent.tsx`（绩效口径A 渲染 `LedgerPerformance.tsx`，写入口按 isAdmin 隐藏 S8）；CLI `ir ledger` 命令组与 REST 同口径。
+完整规则正文见 [规则单元 rule-ledger-portfolio](../rules/rule-ledger-portfolio.md)；摘要：台账表与净值化账本完全隔离，不参与可用现金/在途/流水；收益 = 当前市值 − 净入金，绩效只给 MWR 与区间收益。
 
 <a id="rule-lifecycle"></a>
 ## 生命周期通用错误码
 
-交易、申赎、事件共用 pending / confirmed / cancelled：confirm 计算待定量并生成配对记录；unconfirm 回到 pending；cancel 仅允许 pending，confirmed 不可直接改删、须先 unconfirm。**唯一例外**（#788）：跨平台现金转移组经专用 `cancel_cash_transfer` 端点可撤销 confirmed 两腿——转错平台/金额填错/重复转移的正式撤销通道，逻辑取消（两腿置 cancelled、保留 trade 行、记审计）而非物理删除，组级快照保护与转入平台现金守卫（撤销后金额从转入平台可用现金减回，不足 `INSUFFICIENT_CASH` 阻断）照旧。
-
-- **配对腿并非无条件同状态或同 trade_date**（#493）；调仓组级操作矩阵、日期与备注例外见[调仓规则](#rule-trade-leg)。申赎 unconfirm 物理删除配对 CASH 腿。
-- **净值稳定性**：申购、赎回、现金分红、份额拆分/合并不改变净值，调仓可能改变净值。
-- **负现金两道防线**：unconfirm 不设前置现金守卫；消费点由赎回确认校验平台可用现金、快照生成拒绝负 CASH 余额（`NEGATIVE_CASH`）。
-
-* 已 confirmed 的 trade/subscription 直接 PUT → `CANNOT_MODIFY_CONFIRMED`；直接 DELETE → `CANNOT_DELETE_CONFIRMED`（须先 unconfirm）。#493 的两个窄例外：**notes-only** 对 pending/confirmed 一律放行（非会计更新）；**confirmed 卖出**额外只开放 `cash_confirm_date`（见「调仓交易」节）。
-
-* **三态状态门的通用拒绝码 `INVALID_STATUS`**（与上条是同一次 dispatch 的兄弟分支）：confirm 与确认预览要求 `pending`、cancel 要求 `pending`、unconfirm 要求 `confirmed`、PUT 拒绝 `cancelled`。**不对称点**：份额变动事件的 PUT 只拒 `confirmed`（`cancelled` 事件放行），与调仓/申赎不同。**确认预览的三条路径同码不同层**（#424）：申赎 preview 走子类 `InvalidStatusError`、调仓 preview 在 router 抛 `HTTPException`、事件 preview 由 service 抛同码 `BusinessError`（与事件 confirm 共用同一句常量消息）。逐站点触发条件见下文错误码总表。
-
-* 场内 trade cancel → `CANNOT_CANCEL_EXCHANGE`。
-
-* **快照保护**（#493 起为**组级**口径）：unconfirm/cancel/delete/update 时，**组内任一腿**的会计生效日（`confirm_date`，缺省 `trade_date`）及之后已有该组合快照 → `SNAPSHOT_DEPENDENCY`（`details.from_date` = 需删除的起始日）；申赎仍按自身确认日（事件按 `ex_date`）。#743 扩展：设了 `share_confirm_date` 的 pending 再投资事件，其派生应收一旦进入快照（`ex_date` ≤ 最新快照日），改（豁免判据为**实际变更的字段**：仅改 notes、或整对象重提交而值未变，均不影响派生应收）/取消/删除同样拒绝，处置形态与组级口径一致（先删快照）。**#765 同款守卫扩展到 pending 现金分红**：其派生在途进入快照（`ex_date` ≤ 最新快照日）后同样冻结改/取消/删除（不带到账日的现金分红没有在途区间、pending 闸门自 `ex_date` 阻断快照，守卫对其天然不可达）。confirm 侧保护**有效基金确认日 C**（C 及之后有快照即拒）；买入待校正的扣款腿则保护其扣款日。
-
-* 要求交易日的业务日期落在非交易日 → `NON_TRADING_DAY`（事件权益登记日/除息日/再投资份额确认日使用各自专用码，#743）；现金分红 `cash_pay_date` 允许非交易日，见[交易日例外](#rule-trading-day)。
-
-* 快照生成对 CASH `cash_amount < 0` 硬阻断 → `NEGATIVE_CASH`。
+完整规则正文见 [规则单元 rule-lifecycle](../rules/rule-lifecycle.md)；摘要：交易/申赎/事件共用三态，confirmed 不可直接改删；现金转移组撤销、快照保护与状态门错误码见切片。
 
 <a id="rule-auth"></a>
 ## 认证与代理凭证

@@ -48,6 +48,8 @@ MANAGED_DOCS = (
     "docs/rules/rule-portfolio.md",
     "docs/rules/rule-cumulative-profit.md",
     "docs/rules/rule-subscription.md",
+    "docs/rules/rule-ledger-portfolio.md",
+    "docs/rules/rule-lifecycle.md",
     "backend/agents/snapshot_service.md",
     "backend/agents/trade_service.md",
     "backend/agents/subscription_service.md",

@@ -152,6 +152,14 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-ledger-portfolio.md": (
+        "---\n"
+        "rule_id: rule-ledger-portfolio\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-ledger-portfolio\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
     "docs/rules/rule-portfolio.md": (
         "---\n"
         "rule_id: rule-portfolio\n"
@@ -164,6 +172,14 @@ RULE_SLICES = {
         "---\n"
         "rule_id: rule-subscription\n"
         f"authority: {docs.BUSINESS_DOC}#rule-subscription\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-lifecycle.md": (
+        "---\n"
+        "rule_id: rule-lifecycle\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-lifecycle\n"
         "load_when: backend/app/services/snapshot_service.py\n"
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
