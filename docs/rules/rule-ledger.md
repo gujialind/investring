@@ -2,7 +2,7 @@
 rule_id: rule-ledger
 authority: docs/reference/business-constraints.md#rule-ledger
 load_when: backend/app/models/investor_holding.py, backend/app/models/portfolio_value_snapshot.py, backend/app/models/portfolio_position.py, backend/app/services/snapshot_service.py, backend/app/services/subscription_service.py, backend/app/services/trade_service.py
-invariants_test: backend/tests/integration/test_trades_in_transit_lifecycle.py::TestConservationWithFee, backend/tests/integration/test_subscriptions_create.py::TestUnconfirmSubscriptionSnapshotProtection
+invariants_test: backend/tests/integration/test_trades_in_transit_lifecycle.py::TestConservationWithFee, backend/tests/integration/test_subscriptions_create.py::TestUnconfirmSubscriptionSnapshotProtection, backend/tests/integration/test_cash_transfers_cancel.py::TestLedgerShareInvariance
 ---
 
 # 规则单元：双层账本（rule-ledger）
@@ -23,4 +23,4 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 
 核心实体：组合是每日净值化记账主体（初始净值 1.0000、初始份额 0）；投资人持有组合份额，申赎是资金进出组合的唯一通道；产品是组合内部资产，价格来自外部数据源或显式流水；平台是券商/基金销售渠道，持仓与现金按平台分账而组合净值不分平台；快照将每日持仓、市值净值和投资人份额定格，作为估值与可用量基线。
 
-行为守门：含费调仓保持组合与投资人份额不变；申赎确认、回退、再确认与确认日单次入账（测试见 frontmatter `invariants_test`）。
+行为守门：含费调仓保持组合与投资人份额不变；现金转移只动资产层、不改组合与投资人份额；申赎确认、回退、再确认与确认日单次入账（测试见 frontmatter `invariants_test`）。
