@@ -385,7 +385,7 @@ ORDER BY t.confirm_date, t.id;
 
 09-19 与 09-20 两天无任何 CASH 腿写入（`updated_at` 最大值仍为 09-18T23:09:08）→ 盲区关闭。
 
-**防复发**：④/④b 已并入 §2.2 作为常规盘点项；「任一 CASH 腿恒有 `trade_date <= confirm_date`」作为读侧可依赖的**数据不变量**已写入[现金账本](../reference/business-constraints.md#rule-cash)（调仓侧日期闸门的两处实现见[调仓规则](../reference/business-constraints.md#rule-trade)）；结构性守卫（同一形态的自动检测）属 #538 范围，不在本 runbook。
+**防复发**：④/④b 已并入 §2.2 作为常规盘点项；「任一 CASH 腿恒有 `trade_date <= confirm_date`」作为读侧可依赖的**数据不变量**已写入[现金账本](../reference/business-constraints.md#rule-cash)（调仓侧日期闸门的两处实现见[调仓规则](../reference/business-constraints.md#rule-trade-leg)）；结构性守卫（同一形态的自动检测）属 #538 范围，不在本 runbook。
 
 ---
 
