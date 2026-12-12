@@ -2053,7 +2053,7 @@ ir snapshot generate --portfolio-code PORT001 --target-date 2026-06-05
 ir snapshot generate-next --portfolio-code PORT001
 ```
 
-`--cash-pay-date` 可选，格式为 YYYY-MM-DD；创建省略或 JSON `null` 时默认除息日到账。更新时省略不改，清空用 `ir share-event update <ID> --json '{"cash_pay_date":null}'`（须在未确认状态，已确认先按快照保护规则取消确认）。到账只改变现金可用时间，不再确认一次分红收益；业务口径见[份额变动事件](../docs/rules/rule-event.md)与[现金账本](../docs/rules/rule-cash.md)。
+`--cash-pay-date` 可选，格式为 YYYY-MM-DD；创建省略或 JSON `null` 时默认除息日到账。更新时省略不改，清空用 `ir share-event update <ID> --json '{"cash_pay_date":null}'`（须在未确认状态，已确认先按快照保护规则取消确认）。到账只改变现金可用时间，不再确认一次分红收益；业务口径见[份额变动事件](../docs/rules/rule-event.md)、[事件现金与在途](../docs/rules/rule-cash-transit.md)与[现金账本](../docs/rules/rule-cash.md)。
 
 **自动发现的待定分红**（#775）：用 `ir share-event list --portfolio-code PORT001` 找到 `event_type=dividend_pending` 的事件 ID，再从下面两种方式中选一种。预览可跳过；若预览，确认须带相同候选。候选省略日期默认除息日，保留旧日期须显式传入，详见 §4.7。
 
