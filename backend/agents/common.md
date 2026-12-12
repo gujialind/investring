@@ -34,4 +34,4 @@ service 抛 `app/services/exceptions.py::BusinessError`（携 `code`/`message`/`
 
 ## 认证与代理凭证
 
-登录失败锁定、持久化会话撤销与滚动续期、独立代理 API Key。改密撤销目标用户的密码会话，不撤销 Key；生命周期与权限边界见[认证规则](../../docs/reference/business-constraints.md#rule-auth)，参数见 `config.py`。
+登录失败锁定、持久化会话撤销与滚动续期、独立代理 API Key。改密撤销目标用户的密码会话，不撤销 Key；生命周期与权限边界见[认证规则](../../docs/rules/rule-auth.md)，参数见 `config.py`。
