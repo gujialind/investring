@@ -273,6 +273,14 @@ def test_repository_links_and_entries():
     assert docs.check() == []
 
 
+def test_every_rule_slice_on_disk_is_registered():
+    """#1087 S5：登记表由 MANAGED_DOCS 派生，删掉一条登记仍会全绿；用磁盘现状钉住完整性。"""
+    root = SCRIPT.parent.parent
+    on_disk = {path.relative_to(root).as_posix() for path in (root / "docs/rules").glob("*.md")}
+    registered = {name for name in docs.MANAGED_DOCS if name.startswith(docs.RULE_DIR)}
+    assert on_disk == registered
+
+
 def test_missing_managed_file(doc_tree):
     (doc_tree / "CLAUDE.md").unlink()
     assert "CLAUDE.md:1: missing managed file" in docs.check(doc_tree)

@@ -11,7 +11,7 @@
 
 * `trading_calendar` 双市场日历（#777）：唯一键 `(calendar_date, exchange)`，`exchange` 缺省 `SSE`。**所有 TradingCalendar 查询必须带 exchange 过滤**——同一日期有两行，漏过滤会随机命中另一市场、`limit` 窗口被稀释（helper 缺省与完整口径见 [`trading_utils`](../app/services/trading_utils.py) 模块 docstring）。产品市场→日历的单点映射是 `trading_utils.exchange_for_market`；存量由迁移 0023 收敛（完整可逆，分支见其 docstring）。测试种 HKEX 行经 [`calendar_helpers.py`](../tests/integration/calendar_helpers.py) 镜像生成、用后必须删除（共享库契约）。业务边界见[交易日规则](../../docs/reference/business-constraints.md#rule-trading-day)。
 
-* `share_change_event` 日期分工（#743/#765）：`entitlement_date` 为权益登记基数日、`ex_date` 为除息日；**份额应用日与现金到账日的单一口径是 hybrid property `share_effective_date` / `cash_effective_date`**（Python/SQL 两侧同口径）——快照份额窗口、pending 闸门与非现金分红 auto_confirm 按前者判键，现金分红不动份额、闸门改按后者。日期约束（默认 `ex_date > entitlement_date` 且均为产品市场交易日；reinvest 设 `share_confirm_date`、cash_dividend 带严格晚于除息日的 `cash_pay_date` 两类放宽为 `>=`）与两个可空日期字段的清除语义见[事件正文](../../docs/reference/business-constraints.md#rule-event)；属性文档见 [`share_change_event.py`](../app/models/share_change_event.py)。`parent_event_id` 为拆分子记录自引用。
+* `share_change_event` 日期分工（#743/#765）：`entitlement_date` 为权益登记基数日、`ex_date` 为除息日；**份额应用日与现金到账日的单一口径是 hybrid property `share_effective_date` / `cash_effective_date`**（Python/SQL 两侧同口径）——快照份额窗口、pending 闸门与非现金分红 auto_confirm 按前者判键，现金分红不动份额、闸门改按后者。日期约束（默认 `ex_date > entitlement_date` 且均为产品市场交易日；reinvest 设 `share_confirm_date`、cash_dividend 带严格晚于除息日的 `cash_pay_date` 两类放宽为 `>=`）与两个可空日期字段的清除语义见[事件日期规则](../../docs/rules/rule-event-dates.md)；属性文档见 [`share_change_event.py`](../app/models/share_change_event.py)。`parent_event_id` 为拆分子记录自引用。
 
 * 外键删除行为均为 **RESTRICT**：生命周期经业务流程（关闭/停用）管理，保留历史数据。
 

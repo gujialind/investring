@@ -40,6 +40,13 @@ PROBES = [
     # #1061 Phase 2 迁移保护：规则正文从 business-constraints.md 切到 docs/rules/ 后，单独改切片
     # 必须仍点亮 backend（否则 backend-test / cli-contract-check 静默消失而 CI 全绿）。
     ("docs/rules/rule-snapshot.md", "backend"),
+    # #1061 Phase 2 / #1087 S5：rule-event 五个切片逐片单路径探针，防 docs/rules/ 前缀映射
+    # 回退后切片失去 backend 保护而 CI 仍全绿（迁移保护「CI 全绿≠保护有效」）。
+    ("docs/rules/rule-event.md", "backend"),
+    ("docs/rules/rule-event-dates.md", "backend"),
+    ("docs/rules/rule-event-detect.md", "backend"),
+    ("docs/rules/rule-event-dividend.md", "backend"),
+    ("docs/rules/rule-event-method.md", "backend"),
     # 硬约束：docs/ prefix→[] 必须保留——docs/ 下的非 .md 数据文件（如复盘明细 jsonl）删掉该
     # 规则会使其 unmapped→保守点亮四栈（回归）；路径为合成探针，仓库现已不建批次存档目录
     # （见 docs/reference/documentation.md 正文归属条），探针只钉住前缀映射本身。

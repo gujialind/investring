@@ -603,6 +603,7 @@ class TestShareEventDividendChoiceParity:
             "DIVIDEND_METHOD_REQUIRED", "保留原 `--event-type` 及日期参数",
         ):
             assert text in section
+        assert "../docs/rules/rule-event.md" in section
         assert "../docs/reference/business-constraints.md#rule-event" in section
 
 
