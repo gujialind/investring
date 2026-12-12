@@ -1,6 +1,6 @@
 # InvestRing 前端视觉规范（visual-spec）
 
-> 轻量活规范（issue #127）：**代码与 E2E 是现状事实来源**——语义 token 见 `frontend/src/app/globals.css`（light 33 token 由 `e2e/theme.spec.ts` 金值钉死），图表色板见 `frontend/src/lib/colors.ts`，状态映射见 `getStatusBadgeVariant()`，逐页列结构/字段/testid 见组件与 `frontend/e2e/`。**本文不复制这些现值、类名串、组件路径与量测数字**，只记录读代码拿不到的决策与理由、使用边界、例外和验收判据；二者冲突时列差异、不默默以文档改实现。配色方案 v1 的改动顺序：先改 token 与本规范口径，再改组件。
+> 轻量活规范（issue #127）：**代码与 E2E 是现状事实来源**——语义 token 见 `frontend/src/app/globals.css`（light 33 token 由 `e2e/theme.spec.ts` 金值钉死），图表色板见 `frontend/src/lib/colors.ts`，状态映射见 `getStatusBadgeVariant()`，逐页列结构/字段/testid 见组件与 `frontend/e2e/`。**本文不复制这些现值、类名串、组件路径与量测数字**，只记录读代码拿不到的决策与理由、使用边界、例外和验收判据；通用分工与冲突处理见[文档规范](../reference/documentation.md#doc-ownership)。配色方案 v1 的改动顺序：先改 token 与本规范口径，再改组件。
 
 > **持有范围**：本文件持有前端视觉/交互口径与验收判据；**不持有**组件实现细节、临时设计稿，以及与本文件重复的业务规则（业务规则归 [业务规则](../reference/business-constraints.md)，实现事实以源码为准）。
 

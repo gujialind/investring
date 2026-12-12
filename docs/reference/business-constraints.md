@@ -1,6 +1,6 @@
 # 业务规则、约束与边界
 
-> 本文件是完整领域规则的唯一正文；[根指南](../../AGENTS.md) 只提供导航和摘要。错误码的「码名 ↔ 触发条件 ↔ HTTP 状态」穷尽清单见[错误码总表](#错误码总表)，由 `backend/tests/unit/test_error_codes_doc_sync.py` 守门。源码说明实现事实，本文说明业务意图、边界和理由；冲突处理遵循[文档规范](documentation.md#doc-ownership)。
+> 本文件是完整领域规则的唯一正文；[根指南](../../AGENTS.md) 只提供导航和摘要。错误码的「码名 ↔ 触发条件 ↔ HTTP 状态」穷尽清单见[错误码总表](#错误码总表)，由 `backend/tests/unit/test_error_codes_doc_sync.py` 守门。本文件持有业务意图、边界和理由；与源码的分工及冲突处理见[文档规范](documentation.md#doc-ownership)。
 
 <a id="rule-ledger"></a>
 ## 双层账本
