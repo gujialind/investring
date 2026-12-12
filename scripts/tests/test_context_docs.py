@@ -184,6 +184,14 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-auth.md": (
+        "---\n"
+        "rule_id: rule-auth\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-auth\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 
