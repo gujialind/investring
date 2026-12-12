@@ -3,7 +3,7 @@
 全部字段为**读侧派生**，不落库：行集由 CASH 腿 / 平台级现金事件 / 现金重估三类来源
 在 `cash_flow_service` 内合并派生。金额一律 `Decimal` 4 位原值直出（JSON 序列化为
 字符串），后端不做展示量化——2 位呈现由前端 `formatCurrency` 承担
-（见 docs/reference/business-constraints.md#rule-cash 的读侧口径）。
+（见 docs/rules/rule-cash-flow.md 的读侧口径）。
 """
 from datetime import date
 from decimal import Decimal

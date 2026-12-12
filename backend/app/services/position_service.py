@@ -1050,7 +1050,7 @@ def calculate_cash_reference(
     定义：截至 value_date、假设 (组合, 平台, value_date) 的更新不存在时的可用现金。
     基线取严格早于 value_date 的最新快照日，D 当日更新 baked 在 D 及之后的快照里，
     取更早基线即天然排除。响应字段与 blocked_reason 优先级见
-    docs/reference/business-constraints.md#rule-cash。
+    docs/rules/rule-cash-override.md。
     """
     portfolio = db.query(Portfolio).filter(Portfolio.code == portfolio_code).first()
     if not portfolio:
