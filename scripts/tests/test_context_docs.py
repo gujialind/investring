@@ -192,6 +192,22 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-ledger.md": (
+        "---\n"
+        "rule_id: rule-ledger\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-ledger\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-investor.md": (
+        "---\n"
+        "rule_id: rule-investor\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-investor\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 

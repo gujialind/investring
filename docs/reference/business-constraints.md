@@ -5,30 +5,12 @@
 <a id="rule-ledger"></a>
 ## 双层账本
 
-InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份额，组合内部再配置具体产品。**两层账本各记各的，由每日组合净值唯一连接**：
-
-```text
-投资人层：investor_holding（份额 / 成本价 / 市值）
-    ↕ 只由申购、赎回驱动组合份额变化
-枢纽：portfolio_value_snapshot（unit_price = total_value / total_shares）
-    ↕ 资产构成和市值由调仓、份额事件、手动更新可用现金驱动
-资产层：portfolio_position（净值型持仓 + 现金 + 在途）
-```
-
-只动资产层的调仓、份额事件、现金更新不改组合份额，可能改净值；**申赎同时动两层**：按净值改组合份额，经配对 CASH 腿改资产层现金，但不改净值。**净值只在快照生成时定义**：没有当日快照就没有当日净值，依赖净值的操作须先有快照；快照日及之前的事实不可再改，须先删快照重算。
-
-核心实体：组合是每日净值化记账主体（初始净值 1.0000、初始份额 0）；投资人持有组合份额，申赎是资金进出组合的唯一通道；产品是组合内部资产，价格来自外部数据源或显式流水；平台是券商/基金销售渠道，持仓与现金按平台分账而组合净值不分平台；快照将每日持仓、市值净值和投资人份额定格，作为估值与可用量基线。
-
-行为守门见 [test_trades_in_transit_lifecycle.py](../../backend/tests/integration/test_trades_in_transit_lifecycle.py) 的 `TestConservationWithFee`（含费调仓保持组合与投资人份额不变）及 [test_subscriptions_create.py](../../backend/tests/integration/test_subscriptions_create.py) 的 `TestUnconfirmSubscriptionSnapshotProtection`（申赎确认、回退、再确认与确认日单次入账）。
+完整规则正文见 [规则单元 rule-ledger](../rules/rule-ledger.md)；本节只保留导航与摘要。摘要：投资人份额与资产层持仓分账，由每日组合净值唯一连接；仅申赎同时改两层，净值只在快照生成时定义。
 
 <a id="rule-investor"></a>
 ## 投资人与份额
 
-- 份额记在 `investor_holding`，唯一约束 `(portfolio, investor, snapshot_date)`；**投资人份额不分平台**，平台只决定现金归属，确认后与投资人不再关联。
-- 份额只因申赎变化；产品/平台维度的份额事件不并入投资人账本，分红再投资只改成分基金份额。
-- 市值 = 份额 × 组合净值。投资人成本价 `investor_holding.cost_per_share` 首次取组合净值，后续为 `(old×cost + new×price)/(old + new)`；产品持仓的 `portfolio_position.cost_price` 是另一套口径，见[份额变动事件](#rule-event)。
-- 可用份额必须实时计算（#277），不能只读快照冻结份额，见[可用量口径](#可用量口径)。份额为 0 才能删除投资人，不支持强制物理删除。
-- `investor_holding.profit` 读作「持仓收益」（当前在手份额浮动盈亏，赎回时成本价不变、总成本随份额等比缩小，已落袋盈亏不含在内），与 #598「累计收益」（全历史净流量，投资人粒度见[累计收益](#rule-cumulative-profit)）两口径并列展示、列头用词不得互换；未计算（历史 NULL）显示 `--`。
+完整规则正文见 [规则单元 rule-investor](../rules/rule-investor.md)；本节只保留导航与摘要。摘要：份额记在 `investor_holding`、不分平台，只因申赎变化；可用份额实时计算，成本价与「持仓收益」口径见切片。
 
 <a id="rule-product"></a>
 ## 产品与市场
