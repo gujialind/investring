@@ -2025,7 +2025,7 @@ def list_trades(
       同组剩余腿则整组带上（一页最多 `page_size + 组大小 - 1` 行），下一页从该组之后
       开始，故同组两腿恒同页、页间不重叠。`transfer_group` 为空串的行各自独立成组
       （singleton），不聚成一个退化组。完整口径由 docs/reference/business-constraints.md
-      的 #rule-trade 单点持有，此处不复述。
+      的 #rule-trade-read 单点持有，此处不复述。
     - trades 无 viewer 过滤（组合级操作，保持现状语义，不在本 PR 引入权限变化）。
 
     Returns:
@@ -2093,7 +2093,7 @@ def list_trades(
     # 组锚点排序（#734）：卖出组两腿 trade_date 天然分叉（现金腿 = 基金腿确认日，
     # attach_paired_cash_leg），按行自身日期分档会拆散同组；锚点取组内 max(trade_date)。
     # 分组键 (portfolio_code, transfer_group) 与读侧 build_paired_leg_map 同口径。count 在
-    # join 前执行，total 行数语义不变。完整业务口径见 business-constraints #rule-trade。
+    # join 前执行，total 行数语义不变。完整业务口径见 business-constraints #rule-trade-read。
     # 子查询按 portfolio_code 收窄（传了才过滤）：join 本就按组合等值，过滤不改变结果，只把
     # 「每次列表请求全表 GROUP BY」缩到当前组合。刻意不下推日期谓词——锚点语义是「组内
     # max(trade_date)、与筛选区间解耦」，下推会静默改排序语义而现有测试全绿，由

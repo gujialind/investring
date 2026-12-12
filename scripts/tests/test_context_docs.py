@@ -112,6 +112,30 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-trade.md": (
+        "---\n"
+        "rule_id: rule-trade\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-trade\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-trade-leg.md": (
+        "---\n"
+        "rule_id: rule-trade-leg\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-trade-leg\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-trade-read.md": (
+        "---\n"
+        "rule_id: rule-trade-read\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-trade-read\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 

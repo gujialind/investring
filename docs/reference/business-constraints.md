@@ -109,43 +109,13 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 <a id="rule-trade"></a>
 ## 调仓交易
 
-调仓是组合内部资产互换，不改组合份额、可能改净值。每条基金腿最终都有等额 CASH 腿，金额恒等基金腿 actual_amount；#493 起状态与生效日可以不同，卖出确认前只有基金腿是刻意的半成品组，不是数据缺失。
+完整规则正文已切片为 3 个规则单元；本节只保留导航摘要，条件、理由、例外与决策来源见切片。
 
-* **跨平台现金转移**复用 trade 表：当天完成时 sell/buy 两腿直接 confirmed、confirm_date=transfer_date；跨天时转出腿当日 confirmed，转入腿 pending 且 confirm_date=下一交易日。非对称状态保证转出当日净值不因在途虚跌；在途不计入目标平台可用现金。读侧 `cross_day` 派生（#787）按「buy 腿确认日 > 转移日」判定，与腿状态解耦——已取消的当天转移两腿 confirm_date=transfer_date，不再被误标「跨天到账」。**撤销**（#788）：走专用 `POST /{portfolio_code}/cash-transfer/{transfer_group}/cancel`（admin），两腿逻辑置 cancelled 保留行 + 审计；已取消组幂等拒绝（`TRANSFER_ALREADY_CANCELLED`），两腿状态混合保守拒绝（`INVALID_STATUS`），组级快照保护（`SNAPSHOT_DEPENDENCY`）与「买入腿 confirmed 时转入平台可用现金不足则 `INSUFFICIENT_CASH` 阻断」照旧生效。
-* **调仓不参与 auto_confirm**（#493 决策 6 / #471）：自动任务、追平和重算均不确认调仓基金腿，跨天转移自动确认排除 rebal_ 组；到期 pending 调仓阻断快照，须人工确认。申赎、事件和跨天现金转移的自动确认不变。
+- 调仓是组合内部资产互换，基金腿恒有等额 CASH 腿；买入创建即扣款、卖出确认时建到账腿，跨天转移两腿非对称，cancelled 整组回退。
+- 完整正文：[调仓核心](../rules/rule-trade.md)、[配对现金腿与生命周期](../rules/rule-trade-leg.md)、[交易列表读侧](../rules/rule-trade-read.md)。
 
-* 金额：买入 `amount = actual_amount − fee`、`shares = amount/price`；卖出 `amount = actual_amount + fee`。**卖出金额为纯派生量**（#190）：有价格时 `amount = quantize(shares × price)`、`actual_amount = amount − fee`；创建时显式传入的 amount/actual\_amount（两参同义、`actual_amount` 优先）仅作一致性校验（差值超 0.01 报 `AMOUNT_MISMATCH`），落库恒用推导值——金额即 shares/price/fee 的「校验和」，用于对账；无价格（场外未传价）时创建期占位，确认按 T 日净值重算。
-
-* **PUT 直改与创建同口径**（#182）：编辑 pending 交易时 buy 的 amount/actual\_amount 视为含费现金支出（`actual_amount` 优先），service 层联动重算净额列并镜像 CASH 腿；buy 的 `shares` 同为纯派生量（#565）：price/amount/fee 任一变动即按**终值** `(actual\_amount − fee) / price` 重算，显式传 `shares` 时以输入为准，无价格（场外未传价）占位 0 待确认按净值自愈；sell 有价格时与创建同口径（#190）：按新 shares/price/fee 重推导、显式金额仅作对账（场内超差拒绝、场外静默），无价格占位单仍输入为准；改金额/份额/日期实时校验可用量（加回自身 pending 旧值）、非交易日直接拒绝不静默滚交易日、自然键防重排除自身（无 `allow_duplicate`）；CASH 腿仅 notes 放行；校验全部通过前零写入。
-
-* **确认的计划与写入分离**（#493）：`compute_confirm_plan`（NAV/份额/金额 + 现金腿计划）供 confirm 与 preview 共用，**纯只读**；confirm 在全部校验通过后才 setattr，配对腿校正的前置校验也在 setattr 之前（拒绝即零写入）。preview 不构腿、不改 ORM、不写审计，`sync_nav` 只属于 confirm。
-
-* **跨平台现金腿**（#91，#493 起按方向分时机）：基金买可传 `cash_platform_code`（= 扣款平台，缺省同基金腿），免去前置平台间转移；基金卖**创建时不接受到账信息**，到账平台与到账日一律在 **confirm/preview** 传 `cash_platform_code` / `cash_confirm_date`（缺省 = 基金腿平台 / 本次有效确认日 C），创建期传入报 `CASH_PLATFORM_NOT_ALLOWED` / `CASH_CONFIRM_DATE_NOT_ALLOWED`。买入的扣款日固定为下单日 T（`cash_confirm_date` 只接受等于 T），确认期不允许借机改扣款平台/日期。
-
-* **买入创建即扣款**（#493）：创建买入时配对 CASH sell 腿直接 `confirmed`、`trade_date = confirm_date = T`（基金腿仍 pending）——D 日快照不再被 pending 校验阻断，现金当日实扣并等额记在途（IN\_TRANSIT\_BUY）。确认时**核验**该腿状态/金额：不一致且扣款日**未被快照消费**时校正到一致，已被消费则 `SNAPSHOT_DEPENDENCY` 拒绝（决策 5，不静默改写历史）。
-
-* **卖出确认时建到账腿**（#493）：创建只建基金腿（组号照常分配，`rebal_` 前缀）；确认按本次**确认后净额**新建 CASH buy 腿（`status=confirmed`、`trade_date` = 基金确认日 C、`confirm_date` = 到账日 A，缺省 A=C）。C ≤ D < A 的快照记等额在途（IN\_TRANSIT\_SELL），A 日起转 CASH。
-
-* **配对 CASH 腿的日期闸门**（#493）：买入扣款腿两个日期同为下单日 T；卖出到账腿 `trade_date = C`、`confirm_date = A`，且 **`A >= C`**、**`A` 须为交易日**（违反分别报 `INVALID_DATE_ORDER` / `NON_TRADING_DAY`；创建期则一律不接受到账信息）。**闸门有两处实现，改日期闸门须同改两处**：确认与预览共用 `resolve_cash_leg_plan`；PUT 修正 confirmed 卖出的到账日是同口径的**第二处实现**（`_update_confirmed_sell_arrival_date`：内联校验、不经 plan，参照日期与快照守卫亦不同）。跨家族的数据不变量「任一 CASH 腿恒有 `trade_date <= confirm_date`」见[现金账本](#rule-cash)。到账腿的日期形态决定读侧两口径何时重合：可用现金的流出按 `trade_date` 收口，而快照的现金增量与在途按 `confirm_date` 收口，只有 `trade_date == confirm_date` 时两者同时点（推理正文见 `position_service.py::calculate_available_cash` 的 docstring）。存量旧模型数据中可能存在不满足「买入扣款腿两日期同为 T」的残留行（基金确认日被传播进了扣款腿），盘点与处置结论见 [#493 切换 runbook](../runbooks/493-model-cutover.md) 的 #581 补盘记录。
-
-* **整组生命周期口径**（#493）：cancelled 整组回退（含 CASH 腿）；删除基金腿级联删除 CASH 腿。unconfirm 买入组**保留 CASH 扣款腿 confirmed**（扣款既成事实，日期金额不动），卖出组删除 CASH 腿、回到未创建态，再确认沿用原组号重建。扣款生效锚定下单日 T，不向 CASH 腿传播基金 confirm_date。**组级快照保护**：组内任一腿确认日（缺省下单日）及之后已有快照 → 拒绝 update/cancel/delete/unconfirm（`SNAPSHOT_DEPENDENCY`，`details.from_date` 给出需删除的起始日）；改日期时**新值**一并纳入保护。调仓 CASH 腿只能由基金腿驱动，直接对其 confirm/unconfirm/cancel/delete 或用 PUT 改财务字段报 `CASH_TRADE_FORBIDDEN`（**notes 例外**）。
-
-* **confirmed 卖出的到账日窄例外**（#493）：PUT 只额外开放 `cash_confirm_date`（只同步配对 CASH 腿的 `confirm_date`，不调用基金金额重算）；**不传即保持、显式 null 报 `INVALID_PARAM`、混入任何其他字段整体拒绝**（`CANNOT_MODIFY_CONFIRMED`）。pending 交易传 `cash_confirm_date` 同样 `INVALID_PARAM`。**notes-only 是非会计更新**：pending/confirmed 均可改，不重算金额、不镜像配对腿、不触发快照保护（cancelled 仍拒）。
-
-* **可用现金时点口径**：pending 卖出不增加可用现金；买入按扣款平台校验可用现金（[现金账本](#rule-cash)），确认时不足同样拒绝（卖出确认对称校验份额；`skip_available_check` 仅限 auto\_confirm 路径）。现金转移按 `transfer_date` 验资、available-cash 接口按当天时点（#493，`calculate_available_cash(as_of_date=…)`）。
-
-* **确认取价**：`confirm_date` 创建时即按 `product.confirm_days` 设定（`confirm` 可传参覆盖，补录用）；场内用成交价（录入时必填）、场外严格用 T 日净值（含 QDII；未同步则拒绝，禁止向前查找；可传 `sync_nav`/`--sync-nav` 在 MISSING\_NAV 时自动回填净值并重试一次，#90）。场外确认可选传入价格，仅与 T 日净值做一致性校验（不一致 `PRICE_NAV_MISMATCH`），不覆盖净值。快照估值侧与此正交：按产品 `nav_lag_days` 取价（`0`=当日、`N`=前第 N 个交易日），详见[快照规则](#rule-snapshot)。**HK_MUTUAL 的下单日校验与确认间隔推算在 HKEX 日历上进行（#777）**：港股休市日基金暂停申赎且当日净值永不发布，下单直接拒 `NON_TRADING_DAY`；卖出到账日与现金腿日期仍按 SSE 校验（现金在内地平台清算），HK_MUTUAL 的确认日落入「SSE 休市、港股开市」日时，缺省到账日 = 确认日会被 SSE 校验拒绝，须显式传 SSE 交易日的到账日。
-
-* 防重：同组合/产品/市场/平台/方向/交易日且金额（买）或份额（卖）相同的 pending/confirmed 交易，未传 `allow_duplicate` 报 `DUPLICATE_TRADE`（cancelled 不算）。
-
-* 仅给 product\_code 且一码多市场（LOF）须显式指定 market（`MARKET_AMBIGUOUS`，`details.available_markets` 列可选项）；场内 trade 不可 cancel。
-
-* `trade.transfer_group` NOT NULL；REST 直接创建 `product_code="CASH"` 的交易 → `CASH_TRADE_FORBIDDEN`。
-
-* **配对腿的读侧口径**（#719）：**补信息，不补行**。交易列表给每行挂一个只读派生对象 `paired_leg` = 同 `(portfolio_code, transfer_group)` 内的**另一条腿**（方向不限：基金腿↔现金腿、跨平台转移的两条现金腿互指），界面据此在锚点行下合成配对子行。它是视图概念而非数据概念：`items` 行数、`total`、分页与排序键与不带该字段时逐字一致（排序键口径见下条），被筛选条件（产品/平台/状态/分页）挡掉的对手腿照样回填（整页一次批量查询，不随行数产生 N+1），因此「按产品筛选后看不见现金腿」不需要靠放宽筛选解决。三档恒为 `null`：`sub_` 申赎腿（对手方是 subscription 记录、不是 trade 行，界面保持指向申赎页而不补对手信息）、`transfer_group` 为空串的行（模型 NOT NULL，历史 NULL 已由迁移 `0003_trade_transfer_group_not_null` 回填为 `legacy_{id}`，正常写入路径不产生，读侧对空串仍按「凑不出恰好两腿」处理）、组内行数 ≠ 2 的异常组（**宁可不补也不猜**对手腿）。对手腿**已作为真实行出现在结果集内时以真实行为准**，同一组现金信息只出现一次。填充时机同 `product_name` / `display_code`：`GET /api/trades` 与单对象 `GET /api/trades/{id}` 产出（#789 起单对象与列表同形；单对象须携带 `portfolio_code` 做 `(id, portfolio_code)` 归属校验，跨组合与不存在的 id 同返 404，不泄露跨组合存在性），preview 恒 `null`。该字段不回写任何列，也不改变[生命周期](#rule-lifecycle)的现金腿写侧门控（直接对 `rebal_` 组 CASH 腿 confirm/unconfirm/cancel/delete 或 PUT 改财务字段仍 `CASH_TRADE_FORBIDDEN`，**notes 例外**）。与 #493 的平铺字段 `cash_platform_code` / `cash_confirm_date` 并存不互写：那两个只讲基金腿→现金腿这一个方向的平台与日期。
-
-* **调仓列表的排序键**（2026-10-20，#734）：`组锚点日期 desc, transfer_group, id desc`，锚点 = 同 `(portfolio_code, transfer_group)` 内的 `max(trade_date)`，独占组（组内只有它自己）锚点即自身日期。卖出组两腿的 `trade_date` 天然分叉（基金腿 = 下单日 T、CASH 腿 = 基金确认日 C，见[平台与现金账本](../rules/rule-cash.md)的 CASH 腿日期表），按行自身日期分档会把同组两腿拆到不同页、界面上同一笔卖出以派生形态重复出现两次；锚点让同组共用一个日期档、**结果集内恒相邻**；#752 起分页按组边界切分，同组两腿进一步**恒同页**（见下条）。锚点取**全组** `max(trade_date)`、与筛选区间**解耦**：子查询刻意不下推 `trade_date_*`，故筛选下可见行可能不按自身 `trade_date` 单调（组内到账腿被 `trade_date_end` 挡掉时，该组仍按较晚锚点排序）；同一解耦也让产品/平台筛选与 Top-N 短列表（产品页/平台页「最近 5 条」、仪表盘取前 100 行）的**窗口成员**而非仅顺序发生变化——自身日期很旧、但所在组锚点较新的腿可能挤进窗口，顶掉一条较新的单腿行。该取舍由 `test_anchor_decoupled_from_date_filter` 钉住。
-* **调仓列表的分页（按组切，不拆组）**（2026-10-22，#752）：分页单位仍是**行**（`page` / `page_size` 语义不变），但页边界不得落进组内——装满 `page_size` 行时若下一行是同组剩余腿，**整组一起带上**，下一页从该组之后开始，故页间不重叠、不漏行。两条可见后果：一页可能比 `page_size` **多出行**（上界 = `page_size + 组大小 - 1`，两腿组即 +1 行），末页可能**短于** `page_size`。该上界同样作用于 **Top-N 短列表**：产品页 / 平台页 / 平台产品页的「交易记录」卡都取 `page: 1, page_size: 5`，故最多渲染 **6 行**；调用点**刻意不截断**——截掉多出的那一行等于在界面上把同组两腿拆开，正是本条要消灭的形态（仪表盘那处 `page_size: 100` 只喂 `pendingTrades` 计数并 `slice(0, 3)`，行数上界不可见）；窗口**成员**的变化见上条 #734。`total` 保持**行数**语义（改成组数会让 `ir trade list --all` 的 `len(items) >= meta.total` 收尾条件静默少取行），组口径另以响应新增的 `total_groups` / `total_pages` 给出：总页数不再等于 `ceil(total / page_size)`，前端分页条与任何判页数的消费方一律用 `total_pages`；筛选后无匹配行（或 `page_size <= 0`）时 `total_pages` 为 **0** 而不是行口径「至少 1 页」，分页条在页数 `<= 1` 时本就不渲染，故无用户可见差异。`transfer_group` 为空串的行**各自独立成组**（singleton）——它们是「无对手腿」的退化形态（`paired_leg` 恒 null），若按 `(portfolio_code, transfer_group)` 聚成一个共享锚点的退化组，整批空组号行会被当成一块不可拆的行、页边界算术随之失真。同页契约成立后，`paired_leg`（#719）从「跨页拼一笔卖出」的必需兜底退为**筛选把对手腿挡在结果集外时**的防御层。守门：`test_trades_list.py::TestListGroupPagination` 与 `test_trade_group_paging.py`（页窗口首尾相接、恰好铺满 `[0, total)`）。
+<a id="rule-trade-leg"></a>
+<a id="rule-trade-read"></a>
 
 <a id="rule-event"></a>
 ## 份额变动事件
@@ -227,7 +197,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 
 交易、申赎、事件共用 pending / confirmed / cancelled：confirm 计算待定量并生成配对记录；unconfirm 回到 pending；cancel 仅允许 pending，confirmed 不可直接改删、须先 unconfirm。**唯一例外**（#788）：跨平台现金转移组经专用 `cancel_cash_transfer` 端点可撤销 confirmed 两腿——转错平台/金额填错/重复转移的正式撤销通道，逻辑取消（两腿置 cancelled、保留 trade 行、记审计）而非物理删除，组级快照保护与转入平台现金守卫（撤销后金额从转入平台可用现金减回，不足 `INSUFFICIENT_CASH` 阻断）照旧。
 
-- **配对腿并非无条件同状态或同 trade_date**（#493）；调仓组级操作矩阵、日期与备注例外见[调仓规则](#rule-trade)。申赎 unconfirm 物理删除配对 CASH 腿。
+- **配对腿并非无条件同状态或同 trade_date**（#493）；调仓组级操作矩阵、日期与备注例外见[调仓规则](#rule-trade-leg)。申赎 unconfirm 物理删除配对 CASH 腿。
 - **净值稳定性**：申购、赎回、现金分红、份额拆分/合并不改变净值，调仓可能改变净值。
 - **负现金两道防线**：unconfirm 不设前置现金守卫；消费点由赎回确认校验平台可用现金、快照生成拒绝负 CASH 余额（`NEGATIVE_CASH`）。
 
@@ -302,7 +272,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 | `INVALID_CONFIRM_DAYS` | 422 | 产品 `confirm_days` 非法（`validate_confirm_days`）：显式传 null、< 0，或场内（`CN_EXCHANGE`）不为 0。create 仅在显式传入时校验（未传按 market+is_qdii 推导）；update 对合并后终态**无条件**校验——即使本次没改该字段，存量脏值（NULL/负数）也会在任何 PUT 上被拦 | services/product_service.py::validate_confirm_days |
 | `INVALID_CREDENTIALS` | 401 | 登录：`code` 查无该投资人，或 `verify_password` 对 password_hash 校验不通过（两种情形同一分支、不区分用户是否存在），且账户进入时未被锁定、本次失败也未新触发锁定（锁定态一律 403 `ACCOUNT_LOCKED`） | routers/auth.py::login |
 | `INVALID_DATA_SOURCE` | 422 | 产品数据源非法（#880，`validate_data_source`，create/update 共用单一实现）：值不在枚举（tushare/akshare）、虚拟产品（CASH/IN_TRANSIT）或空市场设置数据源、港互认（HK_MUTUAL）选 tushare（取数不支持，硬拦防静默不同步）；另含切 tushare 但 token 未配置（reason=token_missing，先于探测）。显式 null 由 null_guard 归 `INVALID_PARAM`，不在本码 | services/product_service.py::validate_data_source; services/data_source_probe.py::probe_data_source |
-| `INVALID_DATE_ORDER` | 422 | 份额变动事件 `ex_date <= entitlement_date`（除息日必须严格晚于权益登记日；设了非空 `share_confirm_date` 的再投资、或 `cash_dividend` 时放宽为仅 `ex_date < entitlement_date` 拒绝，文案改按 `ex_date >= entitlement_date` 要求，#743/#765），现金分红的非空 `cash_pay_date < ex_date`（#522，到账日不能早于除息日）、**同日现金分红 `cash_pay_date == ex_date`**（#765，同日到账日须严格晚于除息日），或再投资的非空 `share_confirm_date <= ex_date`（#743，份额确认日必须晚于除息日）；创建与 PUT 改日期（按合并后生效值重跑）共用 `_validate_event_dates`（权益登记日/除息日）、`_validate_cash_pay_date`（分红到账日）与 `_validate_share_confirm_date`（再投资份额确认日）。**调仓 CASH 腿日期闸门（#493）**：确认日 C 早于下单日 T、到账日 A 早于基金确认日 C（见[调仓](#rule-trade)的配对 CASH 腿日期不变量）——确认/预览共用 `resolve_cash_leg_plan`，PUT 修正 confirmed 卖出的到账日同口径 | services/share_change_event_service.py::_validate_event_dates; ::_validate_cash_pay_date; ::_validate_share_confirm_date; services/trade_service.py::resolve_cash_leg_plan; ::_update_confirmed_sell_arrival_date |
+| `INVALID_DATE_ORDER` | 422 | 份额变动事件 `ex_date <= entitlement_date`（除息日必须严格晚于权益登记日；设了非空 `share_confirm_date` 的再投资、或 `cash_dividend` 时放宽为仅 `ex_date < entitlement_date` 拒绝，文案改按 `ex_date >= entitlement_date` 要求，#743/#765），现金分红的非空 `cash_pay_date < ex_date`（#522，到账日不能早于除息日）、**同日现金分红 `cash_pay_date == ex_date`**（#765，同日到账日须严格晚于除息日），或再投资的非空 `share_confirm_date <= ex_date`（#743，份额确认日必须晚于除息日）；创建与 PUT 改日期（按合并后生效值重跑）共用 `_validate_event_dates`（权益登记日/除息日）、`_validate_cash_pay_date`（分红到账日）与 `_validate_share_confirm_date`（再投资份额确认日）。**调仓 CASH 腿日期闸门（#493）**：确认日 C 早于下单日 T、到账日 A 早于基金确认日 C（见[调仓](#rule-trade-leg)的配对 CASH 腿日期不变量）——确认/预览共用 `resolve_cash_leg_plan`，PUT 修正 confirmed 卖出的到账日同口径 | services/share_change_event_service.py::_validate_event_dates; ::_validate_cash_pay_date; ::_validate_share_confirm_date; services/trade_service.py::resolve_cash_leg_plan; ::_update_confirmed_sell_arrival_date |
 | `INVALID_DATE_RANGE` | 422 | 区间查询同一组日期参数 start > end：调仓列表 trade_date 组与 confirm_date 组、申赎列表 apply_date 组与 confirm_date 组、快照历史 start/end（两参可选，均传才比）、净值覆盖 `get_nav_coverage` start/end（两参必填、无 None 短路）、事件列表 ex_date_start/ex_date_end（唯一在 router 内直接抛 `BusinessError` 的站点）、现金流水 from_date/to_date（#725，两参可选、均传才比） | services/trade_service.py::list_trades; routers/share_change_events.py::get_share_change_events; services/cash_flow_service.py::list_cash_flows |
 | `INVALID_DIMENSION_TAGS` | 422 | 产品五维标签校验（`validate_dimension_tags`）四层任一不过：维度值不存在或 `dimension` 与字段不匹配；值 `is_active=False`（create 全查，update 只查实际变化字段）；`asset_class_code` 为空却填了其余维度；大类规则矩阵 required 维度缺失、或无规则行（= forbidden）的维度有值；所选值未在 `asset_dimension_applicability` 关联该 asset_class | services/product_service.py::validate_dimension_tags |
 | `INVALID_DISPLAY_CONFIG` | 422 | 组合 `display_config`（持仓明细二级组合键维度子集覆盖，#915）非法：不是 dict；key 不是字典中 `dimension=asset_class` 的维度值（不校验 is_active）；value 非字符串/空串/纯空白/拆分后为空（不支持强制平铺）；拆分项含未知维度名（限 region/style/size/segment）、未在该大类 `asset_class_dimension_rule` 登记（无规则行的大类如 ASSET_CASH 任何配置均拒）、或重复项。合法子集按全序归一入库。create 恒校验；update 仅在非 UNSET 哨兵时校验，null/{} 归一为清空、不触发校验 | services/portfolio_service.py::validate_display_config |
@@ -366,7 +336,7 @@ InvestRing 是净值化记账系统：投资人按净值申购/赎回组合份�
 | `SYSTEM_PRODUCT_PROTECTED` | 422 | `update_product` 的系统虚拟产品守卫，两类触发：① **身份字段**——产品 code ∈ (CASH, IN_TRANSIT_BUY, IN_TRANSIT_SELL, IN_TRANSIT_DIVIDEND) 且本次更新**实际改变** `product_type` 或 `market` 的值（显式传原值不进门禁，`_validate_identity_change`）；② **停用**——`product_type ∈ (CASH, IN_TRANSIT)` 且传 `is_active=false`（#856，虚拟产品份额只由业务流程生成、不走 create_trade，停用会造成「已停用却仍在记账」误读） | services/product_service.py::_validate_identity_change; ::update_product |
 | `TRANSFER_ALREADY_CANCELLED` | 422 | `cancel_cash_transfer`（#788）：转移组两腿均已 cancelled 时再调撤销——幂等拒绝、零写入、无第二次审计 | services/cash_transfer_service.py::cancel_cash_transfer |
 | `TRANSFER_NOT_FOUND` | 404 | `confirm_cash_transfer`：按 (portfolio_code, transfer_group) 查不到 `product_code=CASH` 且 `status=pending` 的腿——组不存在或组内两腿已全部 confirmed（`NotFoundError` → 404）；`cancel_cash_transfer`（#788）：组不存在、两腿结构异常、或 `transfer_group` 以 `rebal_`/`sub_` 开头（调仓/申赎组不走转移撤销端点） | services/cash_transfer_service.py::confirm_cash_transfer; ::cancel_cash_transfer |
-| `TRANSFER_NOT_READY` | 422 | `confirm_cash_transfer`：存在 pending CASH 腿，但其生效确认日（首条腿的 `confirm_date`，为空则取该腿 `trade_date` 的下一交易日）晚于今天——跨天转移尚未到账日，不允许提前确认（[现金转移的非对称状态](#rule-trade)） | services/cash_transfer_service.py::confirm_cash_transfer |
+| `TRANSFER_NOT_READY` | 422 | `confirm_cash_transfer`：存在 pending CASH 腿，但其生效确认日（首条腿的 `confirm_date`，为空则取该腿 `trade_date` 的下一交易日）晚于今天——跨天转移尚未到账日，不允许提前确认（[现金转移的非对称状态](#rule-trade-leg)） | services/cash_transfer_service.py::confirm_cash_transfer |
 | `VALIDATION_FAILED` | 422（router 包装 ValueError）；逐日条目形态为 200 | 两形态同名：① generate / recalculate / generate-next 端点把下游 ValueError 翻成 422——组合不存在或非 active（`_validate_portfolio`）、目标日非交易日、依赖校验有 failed 项（纯 price_data 缺失走 `MISSING_NAV`、不落本码）、重算整区间静态预校验失败；② recalculate 逐日循环里 `validate_snapshot_dependencies` 出现 failed 项时写入 `results[].errors` 的 code（响应 200，随后 break、整体 rollback） | routers/snapshots.py::generate_snapshot; services/snapshot_service.py::recalculate_snapshots |
 
 <a id="rule-precision"></a>
