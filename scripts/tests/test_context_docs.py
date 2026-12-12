@@ -136,6 +136,14 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-precision.md": (
+        "---\n"
+        "rule_id: rule-precision\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-precision\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
 }
 
 

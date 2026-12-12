@@ -1874,7 +1874,7 @@ def _generate_investor_holding(
         )
         
         # 派生字段（#40 改进1）：三列在产生点收口，不把 4 位舍入外包给方言（#696；
-        # 分叉机制见 business-constraints.md「列标度不是收口点」）。total_cost 用
+        # 分叉机制见 docs/rules/rule-precision.md「列标度不是收口点」）。total_cost 用
         # 落库口径的 cost_q 派生，行内自洽 total_cost == quantize_nav(份额×成本价)
         # （模型注释即此语义）；profit 为两个精确 4 位值之差，本身精确 4 位，无需再量化。
         cost_q = quantize_nav(prev_cost) if prev_cost > 0 else Decimal("0")
