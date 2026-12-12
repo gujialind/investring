@@ -144,10 +144,26 @@ RULE_SLICES = {
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
     ),
+    "docs/rules/rule-cumulative-profit.md": (
+        "---\n"
+        "rule_id: rule-cumulative-profit\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-cumulative-profit\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
     "docs/rules/rule-portfolio.md": (
         "---\n"
         "rule_id: rule-portfolio\n"
         f"authority: {docs.BUSINESS_DOC}#rule-portfolio\n"
+        "load_when: backend/app/services/snapshot_service.py\n"
+        "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
+        "---\n\n"
+    ),
+    "docs/rules/rule-subscription.md": (
+        "---\n"
+        "rule_id: rule-subscription\n"
+        f"authority: {docs.BUSINESS_DOC}#rule-subscription\n"
         "load_when: backend/app/services/snapshot_service.py\n"
         "invariants_test: backend/tests/unit/test_snapshot_service.py::TestValueSnapshotFourDecimalRounding\n"
         "---\n\n"
