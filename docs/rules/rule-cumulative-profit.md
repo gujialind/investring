@@ -9,7 +9,7 @@ invariants_test: backend/tests/integration/test_cumulative_profits.py::TestInves
 
 > 入口锚点：[business-constraints.md](../reference/business-constraints.md#rule-cumulative-profit)。
 
-独立读侧计算（#598），与持仓列表旧 `profit_loss` 并存、不替换；经 #595 聚合端点与 #694 投资人端点（`cumulative_profit` 字段）接入，降级/404 一致但**缺省日期来源不同**：投资人端点取 `investor_holding` 最新快照日，聚合端点取 `portfolio_position` max。服务仅接受显式快照日（无组合市值快照报 `NOT_FOUND`；confirmed 交易缺 `actual_amount`、申赎缺 `amount` 报 `INVALID_AMOUNT`，属存量数据问题，见[错误码总表](../reference/business-constraints.md#错误码总表)）。聚合端点 `snapshot_date` 可选（#672）：不传 = 最新**持仓**快照日（与市值快照日不同），无组合市值快照则降级为 None；显式传入严格校验、不降级，无持仓或组合市值快照均报 `NOT_FOUND`（含组合代码与日期）。
+独立读侧计算（#598），与持仓列表旧 `profit_loss` 并存、不替换；经 #595 聚合端点与 #694 投资人端点接入，降级/404 一致但**缺省日期来源不同**：投资人端点取 `investor_holding` 最新快照日，聚合端点取 `portfolio_position` max。服务仅接受显式快照日（无组合市值快照报 `NOT_FOUND`；存量数据缺 `actual_amount`/`amount` 报 `INVALID_AMOUNT`，见[错误码总表](../reference/business-constraints.md#错误码总表)）。聚合端点 `snapshot_date` 可选（#672）：不传 = 最新**持仓**快照日（与市值快照日不同），无组合市值快照则降级为 None；显式传入严格校验、不降级，无持仓或组合市值快照均报 `NOT_FOUND`（含组合代码与日期）。
 
 - **基金（平台-产品键）**＝ D 日市值 ＋ confirmed 卖出腿实际到手（`actual_amount`）－ confirmed 买入腿含费支出 ＋ confirmed 平台/子记录事件现金净额（按 `ex_date` 应计）。强制调整份额由市值体现，**不虚构本金投入抵消**；再投资/拆分/合并不另计外部投入、不重复分红。**再投资应收（#743）**：`ex_date <= D < share_confirm_date` 时把除权应收 R 加回基金键（CASH 侧不动）；持仓读侧成对流水（`+R`@除息、`−R`@确认）只并入事件收益行、**不进事件现金流**。**pending 现金分红同口径（#837）**：pending 期按成对流水加回基金键，`profit_flows` 无日期维度，**必须按 leg 日期 ≤ D 过滤**，未来 `−R@pay` 不得提前抵消 `+R`；confirmed 后由现金腿同额接管、不双计。
 - **CASH**＝ D 日现金 － confirmed CASH 腿净流入 － 基金事件**已到账**现金（有效现金日 ≤ D，#522）；强制现金调整与手动更新差额留在现金损益、不伪装成本金；转移与买卖回款不再赚一次收益，基金与 CASH 不双计；在途（含分红）不产生独立收益。
