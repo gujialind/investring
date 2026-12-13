@@ -216,7 +216,7 @@ Token 集合（值以实现为准）：gain / loss / success / warning / destruc
 
 | 单点 | 职责与不得漂移的约束 |
 |---|---|
-| `PageHeader` | 面包屑/标题+badge/meta/操作四槽；标题走 §5 页面标题档、展开折叠一致；三类产品详情只传短标题「产品详情」、不传 badge/meta/actions（折叠后只剩返回 + 标题，产品身份随正文滚走是已确认取舍），完整身份由 `ProductIdentity` 承载；操作权重 ghost 链接 → outline → filled 最右；sticky 折叠时面包屑/meta 隐去、标题不改字号、不做尺寸动画 |
+| `PageHeader` | 面包屑/标题+badge/meta/操作四槽；标题走 §5 页面标题档、展开折叠一致；三类产品详情只传短标题「产品详情」、不传 badge/meta/actions（折叠后只剩返回 + 标题，产品身份随正文滚走是已确认取舍），完整身份由 `ProductIdentity` 承载；操作权重 ghost 链接 → outline → filled 最右；sticky 折叠时面包屑/meta 隐去、标题不改字号、不做尺寸动画；**折叠只改外观不改占位（#1114）**：折叠态外层保留展开态实测高度（`min-height`，不硬编码像素），背景/内边距/`border-b` 落在绘制层，正文在文档中的位置不因折叠变化——否则流内高度骤减会触发浏览器滚动锚定补偿，与折叠状态形成 `31↔64` 往返；折叠态外层 `pointer-events: none`、绘制层 `auto`，等高的透明占位区不得挡住下方内容的点击与悬停 |
 | `PortfolioActionButtons` | 组合详情操作组双端 `variant` 分流，不再由独立管理卡承载导航；桌面 Dropdown（悬停打开、指针可移入，点击固定，键盘可开可选，Escape 关闭并归还焦点），移动底部 Sheet（44px 行高）；主操作唯一、危险操作分区；admin/ viewer /draft /台账各自的菜单项以组件为准 |
 | `PortfolioInfoCard` | 只展示成立日期、类型、状态、代码；成立日期取 `started_at`，缺失 `--`，不拿创建/快照时间冒充，也不在页头重复；无编辑或管理入口 |
 | `InfoTip` | 只收起已批准的解释文案；真实 button 承载图标，`aria-expanded` / `aria-controls` / `aria-describedby`，桌面悬停或聚焦打开、指针可移入，移动点按、点外部关闭，Escape 关闭；复用 Popover，不绑 SVG hover、不写原生 title |

@@ -1420,20 +1420,19 @@ export async function expectNavRangeLayout(
   };
 }
 
-/** A3：从真实 pointer/touch 坐标点击空白、网格与曲线。 */
-export async function expectNavCurvePointerInteraction(
-  page: Page,
-  card: Locator,
-  input: 'mouse' | 'touch',
-  label: string,
-): Promise<string[]> {
-  const curve = navCurveInCard(card);
-  await curve.scrollIntoViewIfNeeded();
-  const line = curve.locator('.recharts-line-curve');
-  await expect(line).toBeVisible();
-  // Recharts 入场动画期间交互状态会重提交，等主线完整绘制后再采样坐标。
-  await expect.poll(() => line.getAttribute('stroke-dasharray')).toBeNull();
-  const points = await curve.evaluate((svg) => {
+/** 净值图绘图区三类真实点击坐标（空白 / 网格 / 曲线）。 */
+export interface NavCurveProbePoint {
+  name: 'blank' | 'grid' | 'curve';
+  x: number;
+  y: number;
+}
+
+/**
+ * 坐标在位移前量测，故调用方须先等入场动画结束（见 expectNavCurvePointerInteraction）。
+ * #1114 的页头稳定性用例复用同一份坐标，防两处点击口径漂移。
+ */
+export async function navCurveProbePoints(curve: Locator): Promise<NavCurveProbePoint[]> {
+  return curve.evaluate((svg) => {
     const box = (el: Element) => {
       const r = el.getBoundingClientRect();
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
@@ -1451,12 +1450,29 @@ export async function expectNavCurvePointerInteraction(
     const matrix = path.getScreenCTM();
     if (!matrix) throw new Error('曲线缺少屏幕变换矩阵');
     const curvePoint = new DOMPoint(mid.x, mid.y).matrixTransform(matrix);
-    return [
+    const points: NavCurveProbePoint[] = [
       { name: 'blank', x: yLine.left + (xLine.right - yLine.left) * 0.15, y: yLine.top + 8 },
       { name: 'grid', x: (gridBox.left + gridBox.right) / 2, y: (gridBox.top + gridBox.bottom) / 2 },
       { name: 'curve', x: curvePoint.x, y: curvePoint.y },
     ];
+    return points;
   });
+}
+
+/** A3：从真实 pointer/touch 坐标点击空白、网格与曲线。 */
+export async function expectNavCurvePointerInteraction(
+  page: Page,
+  card: Locator,
+  input: 'mouse' | 'touch',
+  label: string,
+): Promise<string[]> {
+  const curve = navCurveInCard(card);
+  await curve.scrollIntoViewIfNeeded();
+  const line = curve.locator('.recharts-line-curve');
+  await expect(line).toBeVisible();
+  // Recharts 入场动画期间交互状态会重提交，等主线完整绘制后再采样坐标。
+  await expect.poll(() => line.getAttribute('stroke-dasharray')).toBeNull();
+  const points = await navCurveProbePoints(curve);
   const focusedTags: string[] = [];
   for (const point of points) {
     if (input === 'mouse') await page.mouse.click(point.x, point.y);
