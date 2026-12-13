@@ -11,6 +11,7 @@
 | --- | --- |
 | 业务规则、公开契约、配置、运行前提、测试数据契约或操作流程变化 | [同步与替换](#doc-sync)，无论是否重构文档均适用 |
 | 编写、更新或迁移规则 | 持有正文的专题及其入口、引用方；核心流程覆盖一般维护，不必加载无关专项 |
+| 承接新任务 / 开工前 | [需求准入与复述](#doc-intake)（S/A/B 分档 + 四段复述） |
 | 制定/承接方案、同步 issue/PR 进展或跨设备交接 | [方案承载与开工复核](#doc-issue-spec)；交接内容与动作边界见该节「跨设备交接」 |
 | 新增/修改引用、章节标题、源码定位或错误码总表 | [稳定引用](#doc-references) |
 | 使用截图、上传图片或调整设计定稿 | [截图与设计定稿](#doc-images) |
@@ -113,6 +114,33 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 - **规则可达性（#1061 Phase 1 / #1039）**：检查器扫描 [business-constraints.md](business-constraints.md) 的**全部显式 `rule-*` ID**（普通标题不算规则），要求每条至少被一份入口指南（根、`backend/`、`frontend/`、`ir-cli/` 的 AGENTS.md）以 `business-constraints.md#rule-x` 链接到；根指南只要求链接到该文档本身，**不要求逐条枚举每条规则**。新增规则 ID 而无入口链接即判红并点名 ID 与所在行；`REQUIRED_REFERENCES` 不再硬编码规则清单。
 - **手工清单的三选一结论（#1041 / #1061 Phase 1）**：迁移可逆性速查表（`docs/runbooks/deploy-rollback.md` §4.3）与版本同步矩阵（[versioning.md](versioning.md)）选择「加测试守门」——`scripts/tests/test_doc_lists.py` 双向对账 revision 集合与发布脚本写入的文件集合，只判集合一致性、不判语义；覆盖率分母高水位与组件复用台账计数选择「删副本只留引用」——数值只留在 `ci.yml`、`scripts/tests/test_ci_frontend_coverage.py` 与 issue #683 正文，文档不复制易变数值，只保留作用域与理由。清单或受管集合的评估结论记在本节，不另建台账。
 - **源码锚点（#1048 / #1061 Phase 1）**：受管文档里 `` `路径::符号` `` 形态的引用由检查器守门。**Tier1 判红**：路径按「仓库根 → 所在文档模块根候选表」解析，禁止 basename 兜底——解析不到报 `missing anchor target`，命中多处报 `ambiguous anchor target`；Python 目标还要求符号存在（模块级函数/类/常量与 `Class.member`），否则报 `dead source anchor`；续行锚点 `` `::符号` `` 在同一行的完整锚点文件里按符号存在性唯一定位，0 或多处命中报 `unresolvable continuation anchor`，不猜。**Tier2 只 warning**：符号子树归一化指纹（丢弃行号、列号、注释与空白，并剔除 `ast.dump` 的版本差异字段——3.12 起 `FunctionDef`/`AsyncFunctionDef`/`ClassDef` 恒带空 `type_params=[]`，不剔除则同一源码在 3.11/3.12 下指纹不同、基线不可跨版本复现；非空 `type_params` 仍参与哈希）与仓库根 `context-anchors.lock.json` 比对，变化时出 `::warning::` 点名需复核的锚点，退出码不变；锚点后紧跟 `（不绑指纹）` 只豁免 Tier2。第一阶段明确排除 `docs/design/visual-spec.md`（TS/TSX 锚点待 #1036）与 [错误码总表](business-constraints.md#错误码总表)整节（唯一正文由 `backend/tests/unit/test_error_codes_doc_sync.py` 持有）；非 Python 目标只判文件存在性。**升级判据（写死）**：观察期内每条 Tier2 warning 复核为「真漂移 / 假红」，假红为 0 时同批升级为判红并回填 #1048；存在假红则先修归一化规则，禁止靠扩大豁免清单变绿。已知缺口：条件块（`if TYPE_CHECKING`）内声明、动态派发与字符串名不可静态判定，指向它们的锚点按 dead 判红交人工；续行锚点 `` `::符号` `` 只在同行的 **Python** 完整锚点文件里定位，跟在非 Python 目标后会报 `unresolvable continuation anchor`（#1036 收口 TS/TSX 前仓内无此形态）。
+
+<a id="doc-intake"></a>
+### 需求准入与复述（#1059）
+
+开工前按仓库自身不变量判定需求档位；判不准时升档，命中多条取最高档。分档是「有疑问就升档」，不是「能省就降档」。
+
+| 档位 | 命中条件 | AI 必须做什么 |
+| --- | --- | --- |
+| **S 档 · 必须先对齐** | ① 触及 `business-constraints.md` 的 `rule-ledger` / `rule-cash` / `rule-snapshot` / `rule-subscription` / `rule-trade` / `rule-event` / `rule-precision` / `rule-trading-day`；② DB 迁移 / Alembic；③ backend↔frontend↔ir-cli 公开契约（`openapi.json`、CLI 响应字段）；④ 鉴权、会话、登录锁定（`backend/AGENTS.md` §1.5）；⑤ issue「验收断言」为空或不可判（缺「执行 X → 得到 Y」） | 输出四段复述 + 待确认问题清单；未获答复前不动受影响部分 |
+| **A 档 · 先复述再动手** | 既有架构上的业务逻辑增改、状态流转；跨模块但同仓的改动；涉及单测 / E2E 契约调整 | 输出四段复述，不等待确认（除非复述过程中冒出待确认问题） |
+| **B 档 · 直接做** | 文案与术语、纯视觉与交互调整、根因明确的局部 bug、补测试、文档同步、与现行规范无冲突的小 chore | 不打断，直接开工，PR 说明里回填 |
+
+#### 四段复述
+
+1. **我要达成什么**——可观察的结果，不是「改 X 文件」。
+2. **我不做 / 不碰什么**——范围边界，必写，不允许留空。
+3. **怎么算做完**——指向 issue「验收断言」条目，或具体命令 / 测试 / 目检判据。
+4. **我自己补的假设**——issue 没写、我按 X 处理的地方；未获签认一律标「待确认」，禁止臆造填充。
+
+#### 待确认问题清单（六列，一次问全）
+
+| # | 类别 | 问题 | 为什么必须现在定 | 候选答案 | 不定会怎样 |
+| --- | --- | --- | --- | --- | --- |
+
+类别沿用「产品口径 / 技术选型」两分；每条必须写「为什么必须现在定」与「不定会怎样」，防止清单被无关问题撑大。答复后按[根指南正文同步规则](../../AGENTS.md#ai-agent-rules)回填 issue 正文，评论只作补充。
+
+**明确不做**：不做可行性打分、不建独立评审 Agent、不加 CI 强制（避免过度检查）；B 档不要求复述，不要求提需求者写更长的 issue；不新建需求库 / 准入台账；判据只做索引，指向 `rule-*` 锚点，不复制业务规则正文。
 
 <a id="doc-issue-spec"></a>
 ### 方案承载与开工复核（#929）
