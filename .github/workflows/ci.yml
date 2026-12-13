@@ -490,8 +490,9 @@ jobs:
       # diff-cover 只忠实汇报拿到的那部分——实测把 include 收到只剩一个文件时 SF=1、
       # 四项覆盖全 100%、门禁 exit 0，即「门禁变松 + 数字变好」，其余守卫全部无感。
       # 只有「分母文件数」这把尺能看见，故此处按数量设下限（只增不减，与全局阈值同款
-      # 棘轮）。改 coverage.include 必须同批改 LCOV_SF_MIN（连带 frontend/AGENTS.md §3
-      # 与 scripts/tests/test_ci_frontend_coverage.py 的期望值）。
+      # 棘轮）。改 coverage.include 必须同批改 LCOV_SF_MIN 与
+      # scripts/tests/test_ci_frontend_coverage.py 的期望值（两处是同一机器事实的
+      # 联动源；frontend/AGENTS.md 只留判据与持有者指针、不复述数值，无需同批改）。
       - name: Assert lcov data source (PR)
         if: github.event_name == 'pull_request'
         working-directory: .

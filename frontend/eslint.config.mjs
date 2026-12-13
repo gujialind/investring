@@ -161,8 +161,9 @@ const eslintConfig = [
       "@next/next/no-location-assign-relative-destination": "off",
       // 2026-09-10（issue #407）：禁裸 console.*，日志一律走 src/lib/logger.ts。
       // 作用域限定 src/**：src 内存量命中数为 0（加规则零待修），而 src 之外的
-      // frontend/scripts/visual-shot.mjs 有 8 处 console.*（截图脚本的正常进度输出），
-      // 不限作用域会立刻多出 8 个待修文件。唯一豁免见下方 logger.ts 块。
+      // frontend/scripts/visual-shot.mjs 有 23 处 console.*（截图脚本的正常进度输出，
+      // 2026-12-14 实测 grep -c），不限作用域会立刻多出 23 处待修命中。唯一豁免见下方
+      // logger.ts 块。
       "no-console": "error",
       "no-restricted-syntax": [
         "error",

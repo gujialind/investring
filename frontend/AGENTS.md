@@ -23,7 +23,7 @@
 
 * **主题（#872 PR2）**：主题偏好通道的唯一正文在 [visual-spec](../docs/design/visual-spec.md) §17（偏好只经 `next-themes`，不进 zustand、不与 #68 水合门耦合）；实现参数以 `src/app/providers.tsx::ThemeProvider` 为准，本条不复述。组件取图表色经 `hooks/useChartTheme` → `lib/colors.ts` theme 访问器（默认 light）；浮层/Tooltip 表面走 popover/border token——recharts 默认轴色 `#666` 与白底 Tooltip 是库默认值，grep 抓不到，须显式主题化（[visual-spec](../docs/design/visual-spec.md) §2）。light 33 token 逐字节不变由 `e2e/theme.spec.ts` golden 守卫钉住；改 light 值须先走口径决策。
 
-* **`basePath` 是「前缀不带尾斜杠」，类型为 `"" | "/m"`**（#658）：数据里的路径自带前导 `/`，`${basePath}${href}` 若 `basePath="/" ` 会拼成 `"//dashboard"`——浏览器按**协议相对 URL** 解析成名为 `dashboard` 的 host，链接离开本站、`pathname === href` 的激活判定也恒假。这类错误 lint/tsc/build/E2E 四层都碰不到（chromium project 固定 1280 宽、该导航 `lg:hidden`；mobile project 走 `/m` 拼接恰好正确），故把契约写进**类型**而不是注释，并在 `e2e/regression.spec.ts` 的「桌面窄屏底部导航」用例里以 900px 视口钉住。新增分端前缀时沿用 `"" | "/m"`，不要接受任意字符串。
+* **`basePath` 是「前缀不带尾斜杠」，类型为 `"" | "/m"`**（#658）：数据里的路径自带前导 `/`，`${basePath}${href}` 若 `basePath="/" ` 会拼成 `"//dashboard"`——浏览器按**协议相对 URL** 解析成名为 `dashboard` 的 host，链接离开本站、`pathname === href` 的激活判定也恒假。这类错误 lint/tsc/build/E2E 四层都碰不到（chromium project 固定 1280 宽、该导航 `lg:hidden`；mobile project 走 `/m` 拼接恰好正确），故把契约写进**类型**（`"" | "/m"` 让这类错误在编译期不可表示；缘由与机制见 `src/components/shared/BottomNav.tsx::BottomNavProps` 注释），并在 `e2e/regression.spec.ts` 的「桌面窄屏底部导航」用例里以 900px 视口钉住。新增分端前缀时沿用 `"" | "/m"`，不要接受任意字符串。
 
 * API 层 `src/lib/api/` 按域拆分、经 `index.ts` barrel 统一导出（`@/lib/api`）；`next.config.js` 将 `/api/:path*` rewrite 到 `API_BASE_URL`（默认 localhost:8000）。
 
