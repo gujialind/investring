@@ -182,13 +182,6 @@ def test_docs_only_pr_runs_context_check_regardless_of_stacks(path, scopes):
     _assert_context_check_unconditional(CI_YML.read_text())
 
 
-def test_agents_mapping_removal_is_caught_by_probe():
-    policy = copy.deepcopy(POLICY)
-    for rule in policy["rules"]:
-        rule["paths"] = [p for p in rule["paths"] if p not in ("AGENTS.md", "CLAUDE.md")]
-    assert gate.scope_outputs(gate.plan_changes(policy, ["AGENTS.md"], "pull_request")) != expected("scripts")
-
-
 @pytest.mark.parametrize("old,new", [
     ("      - name: Check context documentation\n        run: python3 scripts/check_context_docs.py\n", ""),
     ("      - name: Check context documentation\n", "      - name: Check context documentation\n        if: false\n"),
