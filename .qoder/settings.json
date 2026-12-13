@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"${QODER_PROJECT_DIR}\"/.qoder/hooks/ir_hook.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 \"${QODER_PROJECT_DIR}\"/.qoder/hooks/ir_hook.py",
+            "if": "Read(**/backend/**)",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

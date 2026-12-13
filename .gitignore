@@ -42,7 +42,12 @@ yarn.lock
 
 # AI IDE
 .trae/
-.qoder/
+# .qoder/ 只入库项目级共享 hook 薄适配（#1071）：settings.json + hooks/；
+# sessions/、indexes/、memory/、tmp/、worktrees/、projects/、hook-state/、
+# .session-context.*、settings.local.json 等运行态产物继续忽略。
+.qoder/*
+!.qoder/settings.json
+!.qoder/hooks/
 .claude/
 
 # Agent worktree lifecycle (scripts/agent-spin worktrees + port ledger)
