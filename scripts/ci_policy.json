@@ -4,6 +4,7 @@
     {"kind": "prefix", "paths": ["backend/"], "scopes": ["backend"], "reason": "backend"},
     {"kind": "exact", "paths": ["docs/reference/business-constraints.md", "docs/reference/error-codes.md"], "scopes": ["backend"], "reason": "error-code doc-sync assertion inputs: error-codes.md holds A/C table and anchors; business-constraints.md holds B prose (#1108)"},
     {"kind": "exact", "paths": ["docs/runbooks/deploy-rollback.md", "docs/reference/versioning.md"], "scopes": ["scripts"], "reason": "hand-maintained list guard inputs (scripts/tests/test_doc_lists.py)"},
+    {"kind": "exact", "paths": ["AGENTS.md", "CLAUDE.md"], "scopes": ["scripts"], "reason": "root agent guides are inputs to scripts/tests/test_impact.py route-table guard (#1070)"},
     {"kind": "prefix", "paths": ["docs/rules/"], "scopes": ["backend"], "reason": "rule slices hold business-rule text moved out of docs/reference/business-constraints.md; keep backend + doc-sync protection from shrinking (#1061 Phase 2)"},
     {"kind": "prefix", "paths": ["docs/"], "scopes": [], "reason": "docs outside affected stacks (keep mapped; unmapped falls back to full)"},
     {"kind": "prefix", "paths": ["frontend/"], "scopes": ["frontend"], "reason": "frontend"},
