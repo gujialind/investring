@@ -23,8 +23,9 @@
 # 对 docs/ 的断言依赖与 E2E 种子文件对 frontend 的依赖。
 #
 # 注：文档并非与 CI 完全无关——`backend/tests/unit/test_error_codes_doc_sync.py`（#418）
-#     以 `docs/reference/business-constraints.md` 为断言输入。该测试在 PR 侧照常运行
-#     （验证发生在合入前），main 侧纯文档合入不再复跑属预期，不是缺口。
+#     以 `docs/reference/error-codes.md`（A/C：码表与锚点）和
+#     `docs/reference/business-constraints.md`（B：表外正文）为断言输入。该测试在 PR 侧
+#     照常运行（验证发生在合入前），main 侧纯文档合入不再复跑属预期，不是缺口。
 # 测试数据库：
 #   - SQLite（conftest.py 默认模式，快速反馈）
 #   - MySQL 8.4 service 容器（对齐生产 RDS，覆盖方言差异 + 迁移链验证）
@@ -921,7 +922,7 @@ jobs:
       - name: Check context documentation
         run: python3 scripts/check_context_docs.py
 
-      # docs/ 是错误码契约输入，种子同时影响后端与 E2E；映射见 ci_policy.json。
+      # 两份错误码守门输入均触发 backend；种子同时影响后端与 E2E；映射见 ci_policy.json。
       # #467：workflow 变化只强制四栈，不额外触发两轮形态对比。
       - id: detect
         run: |

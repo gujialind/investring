@@ -1,7 +1,7 @@
 """
 错误码 → 补救指引映射
 
-后端业务错误码是稳定契约（全量清单见 docs/reference/business-constraints.md「错误码总表」，AST 守门测试保证同步），此表将常见错误码映射为
+后端业务错误码是稳定契约（全量清单见 docs/reference/error-codes.md，AST 守门测试保证同步），此表将常见错误码映射为
 下一步可直接执行的 ir 命令或操作指引，随错误 JSON 一并输出（error.hints），
 帮助 AI agent 一次失败即收敛到正确路径，无需反复试错。
 

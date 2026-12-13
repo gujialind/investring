@@ -111,7 +111,7 @@ ir schema trade              # 仅输出指定命令组
 
 ### 3.3 错误码一览
 
-`error.code` 有两个来源：**后端业务码**（响应体 `detail.error` 的结构化 code，绝大部分场景）与 **CLI 客户端码**（后端未带结构化 code 时由 CLI 生成）。后端码全量清单（触发条件 + HTTP 状态）见 `docs/reference/business-constraints.md`「错误码总表」，由后端 AST 守门测试保证与代码同步；一般 CLI 报错先查总表，只有总表查无此码时才是下表前半部分的 CLI 客户端码。
+`error.code` 有两个来源：**后端业务码**（响应体 `detail.error` 的结构化 code，绝大部分场景）与 **CLI 客户端码**（后端未带结构化 code 时由 CLI 生成）。后端码全量清单（触发条件 + HTTP 状态）见 [`docs/reference/error-codes.md`](../docs/reference/error-codes.md)「错误码总表」，由后端 AST 守门测试保证与代码同步；一般 CLI 报错先查总表，只有总表查无此码时才是下表前半部分的 CLI 客户端码。
 
 **CLI 客户端码**（来源 `ir_cli/`：HTTP 状态兜底映射、本地参数校验、网络层；后端带码时一律优先后端码，`FORBIDDEN`/`NOT_FOUND` 等与后端同名）：
 
