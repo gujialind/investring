@@ -17,7 +17,7 @@ import json
 from datetime import date
 from decimal import Decimal
 
-from app.models import AuditLog, Trade
+from app.models import AuditLog, InvestorHolding, PortfolioValueSnapshot, Trade
 from tests.factories import (
     create_portfolio,
     create_platform,
@@ -404,3 +404,34 @@ class TestCancelGuards:
         )
         assert resp.status_code == 404
         assert resp.json()["detail"]["error"] == "TRANSFER_NOT_FOUND"
+
+
+class TestLedgerShareInvariance:
+    """双层账本（#538）：现金转移只动资产层，不改组合与投资人份额。"""
+
+    def test_cash_transfer_keeps_portfolio_shares(
+        self, client, admin_headers, test_db
+    ):
+        code = "CTC_LEDGER_1"
+        _ensure_trading_days(test_db)
+        _setup_portfolio(test_db, code)
+        _create_transfer(client, admin_headers, code, cross_day=False)
+
+        resp = client.post(
+            "/api/snapshots/generate",
+            json={"portfolio_code": code, "target_date": T.isoformat()},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        test_db.expire_all()
+
+        value = test_db.query(PortfolioValueSnapshot).filter(
+            PortfolioValueSnapshot.portfolio_code == code,
+            PortfolioValueSnapshot.snapshot_date == T,
+        ).one()
+        holding = test_db.query(InvestorHolding).filter(
+            InvestorHolding.portfolio_code == code,
+            InvestorHolding.snapshot_date == T,
+        ).one()
+        assert value.total_shares == Decimal(str(INITIAL_CASH))
+        assert holding.shares == Decimal(str(INITIAL_CASH))
