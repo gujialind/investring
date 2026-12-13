@@ -62,7 +62,9 @@ PROBES = [
     ("scripts/e2e_morph_compare.py", "scripts e2e_morph"),
     ("scripts/tests/test_e2e_normalize.py", "scripts e2e_morph"),
     ("scripts/tests/test_e2e_morph_compare.py", "scripts e2e_morph"),
-    ("README.md", ""), ("AGENTS.md", ""), ("CLAUDE.md", ""),
+    # #1070：根指南 §2 路由表是 impact.py 的机器接口（test_impact.py 的断言输入）；
+    # 只改根指南必须点亮 scripts，否则 cli-contract-check（含 scripts/tests）静默消失。
+    ("README.md", ""), ("AGENTS.md", "scripts"), ("CLAUDE.md", "scripts"),
     (".github/PULL_REQUEST_TEMPLATE.md", ""),
     ("backend/README.md", "backend"), ("frontend/README.md", "frontend"),
     ("ir-cli/README.md", "cli"), ("scripts/README.md", "scripts"),
@@ -170,10 +172,21 @@ def _assert_context_check_unconditional(text):
     assert re.search(r"^        run: python3 scripts/check_context_docs.py$", step, re.M)
 
 
-@pytest.mark.parametrize("path", ["AGENTS.md", "CLAUDE.md", ".github/PULL_REQUEST_TEMPLATE.md"])
-def test_docs_only_pr_runs_context_check_when_stacks_skip(path):
-    assert outputs([path]) == expected()
+@pytest.mark.parametrize("path,scopes", [
+    # #1070：根指南点亮 scripts，但 changes job 的上下文检查仍须无条件运行。
+    ("AGENTS.md", "scripts"), ("CLAUDE.md", "scripts"),
+    (".github/PULL_REQUEST_TEMPLATE.md", ""),
+])
+def test_docs_only_pr_runs_context_check_regardless_of_stacks(path, scopes):
+    assert outputs([path]) == expected(scopes)
     _assert_context_check_unconditional(CI_YML.read_text())
+
+
+def test_agents_mapping_removal_is_caught_by_probe():
+    policy = copy.deepcopy(POLICY)
+    for rule in policy["rules"]:
+        rule["paths"] = [p for p in rule["paths"] if p not in ("AGENTS.md", "CLAUDE.md")]
+    assert gate.scope_outputs(gate.plan_changes(policy, ["AGENTS.md"], "pull_request")) != expected("scripts")
 
 
 @pytest.mark.parametrize("old,new", [
