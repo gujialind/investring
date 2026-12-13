@@ -52,7 +52,6 @@ export default function PageHeader({
   className,
 }: PageHeaderProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const flowRef = useRef<HTMLDivElement>(null);
   const paintedRef = useRef<HTMLDivElement>(null);
   // 展开态实测高度：折叠期间由占位层继承为 min-height，占位不随折叠变化（不硬编码像素）
   const [expandedHeight, setExpandedHeight] = useState<string>();
@@ -84,7 +83,6 @@ export default function PageHeader({
   return (
     // 流内占位层：折叠只改外观不改高度，避免 sticky 盒骤减触发浏览器滚动锚定补偿（#1114）
     <div
-      ref={flowRef}
       data-testid="page-header"
       style={collapsed ? { minHeight: expandedHeight } : undefined}
       className={cn(
