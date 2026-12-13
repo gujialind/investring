@@ -12,6 +12,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+BUSINESS_DOC = "docs/reference/business-constraints.md"
+ERROR_CODES_DOC = "docs/reference/error-codes.md"
 MANAGED_DOCS = (
     "AGENTS.md",
     "CLAUDE.md",
@@ -20,7 +22,8 @@ MANAGED_DOCS = (
     "frontend/e2e/AGENTS.md",
     "ir-cli/AGENTS.md",
     "docs/reference/documentation.md",
-    "docs/reference/business-constraints.md",
+    BUSINESS_DOC,
+    ERROR_CODES_DOC,
     "docs/reference/logging.md",
     "docs/reference/code-review.md",
     ".github/PULL_REQUEST_TEMPLATE.md",
@@ -71,7 +74,6 @@ SOURCE_REFERENCES = (
     "frontend/src/lib/tradePairs.test.ts",
     "frontend/e2e/datepicker-in-dialog.spec.ts",
 )
-BUSINESS_DOC = "docs/reference/business-constraints.md"
 # 规则可达性的扫描对象是 business-constraints.md 里的**显式 rule-* ID**（<a id="rule-x"></a>），
 # 不是普通标题：标题会被重命名，ID 才是稳定机器接口（#1061 Phase 1 / #1039 第三项）。
 RULE_PREFIX = "rule-"
@@ -86,9 +88,9 @@ ANCHOR = re.compile(r"`([^`\n]*?)::([A-Za-z_][A-Za-z0-9_.]*)`")
 NO_FINGERPRINT = "（不绑指纹）"
 LOCKFILE = "context-anchors.lock.json"
 # 第一阶段明确排除（不是碰巧没跑）：visual-spec 的 TS/TSX 锚点待 #1036 收口；
-# 错误码总表由 backend/tests/unit/test_error_codes_doc_sync.py 持有唯一正文，不建第二套判定。
-ANCHOR_EXCLUDED_DOCS = ("docs/design/visual-spec.md",)
-ANCHOR_EXCLUDED_SECTIONS = {BUSINESS_DOC: ("错误码总表",)}
+# 错误码总表由 backend/tests/unit/test_error_codes_doc_sync.py 独立校验符号与抛出点，
+# 不建第二套判定；旧业务文档的指针节没有源码锚点，其余正文仍纳入通用检查（#1108）。
+ANCHOR_EXCLUDED_DOCS = ("docs/design/visual-spec.md", ERROR_CODES_DOC)
 # 解析基准：先仓库根，再所在文档的模块根候选表；**禁止 basename 兜底**，命中多处即报歧义。
 MODULE_BASES = {
     "backend/AGENTS.md": (
@@ -205,26 +207,6 @@ def section_target(root: Path, name: str, raw: str) -> Path | None:
     return None
 
 
-ATX = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.*)$", re.MULTILINE)
-
-
-def section_ranges(text: str, titles: tuple[str, ...]) -> list[tuple[int, int]]:
-    """标题以 ``titles`` 任一前缀开头的章节区间（到下一个同级或更高级标题为止）。"""
-    headings = list(ATX.finditer(text))
-    ranges = []
-    for index, heading in enumerate(headings):
-        if not any(heading[2].strip().startswith(title) for title in titles):
-            continue
-        level = len(heading[1])
-        end = len(text)
-        for following in headings[index + 1:]:
-            if len(following[1]) <= level:
-                end = following.start()
-                break
-        ranges.append((heading.start(), end))
-    return ranges
-
-
 def resolve_anchor(root: Path, name: str, path: str) -> list[str]:
     """按「仓库根 → 所在文档模块根候选表」解析锚点路径，返回全部命中的仓内文件。
 
@@ -311,12 +293,9 @@ def anchor_records(root: Path, texts: dict) -> list[dict]:
     for name, text in texts.items():
         if name not in MANAGED_DOCS or name in ANCHOR_EXCLUDED_DOCS:
             continue
-        excluded = section_ranges(text, ANCHOR_EXCLUDED_SECTIONS.get(name, ()))
         doc_records = []
         line_files = {}
         for match in ANCHOR.finditer(text):
-            if any(start <= match.start() < end for start, end in excluded):
-                continue
             line = text.count("\n", 0, match.start()) + 1
             path, symbol = match[1].strip(), match[2]
             record = {

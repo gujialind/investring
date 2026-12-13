@@ -627,10 +627,17 @@ def test_no_fingerprint_marker_still_checks_existence(doc_tree):
     assert any("dead source anchor" in e for e in docs.check(doc_tree))
 
 
-def test_excluded_document_and_error_code_section_produce_no_anchor_findings(doc_tree):
+def test_excluded_documents_and_error_code_table_produce_no_anchor_findings(doc_tree):
     _anchor(doc_tree, "实现见 `lib/absent.ts::whatever`。\n", doc="docs/design/visual-spec.md")
-    _append(doc_tree / docs.BUSINESS_DOC, "## 错误码总表\n\n| 码 | 抛出点 |\n| --- | --- |\n| X | `absent.py::nope` |\n")
+    _anchor(doc_tree, "| `X` | `absent.py::nope` |\n", doc=docs.ERROR_CODES_DOC)
     assert docs.check(doc_tree) == []
+
+
+def test_business_doc_outside_pointer_still_checks_anchors(doc_tree):
+    """#1108：排除对象是新码表整份，不是旧 business-constraints.md 全文。"""
+    _anchor(doc_tree, "实现见 `app/absent.py::nope`。\n", doc=docs.BUSINESS_DOC)
+    errors = docs.check(doc_tree)
+    assert any("missing anchor target: app/absent.py::nope" in e for e in errors)
 
 
 def test_non_python_anchor_only_checks_the_file(doc_tree):

@@ -27,9 +27,10 @@ def outputs(paths, event="pull_request", **kwargs):
 PROBES = [
     ("backend/app/services/trade_service.py", "backend"),
     ("backend/tests/integration/test_trades.py", "backend"),
-    # #861 第4项/D2：仅 bc 触发 backend（test_error_codes_doc_sync.py 的断言输入，pre-#587
-    # ci.yml 头注释点名的设计意图）；此探针钉住「bc 必触发 backend」硬约束，不只靠 PR 说明。
+    # #861 第4项/D2 / #1108：旧业务文档仍是 B 项正文输入，新错误码文档持有 A/C 表与锚点；
+    # 两条单路径都必须触发 backend，防止迁移后 CI 保护缩小。
     ("docs/reference/business-constraints.md", "backend"),
+    ("docs/reference/error-codes.md", "backend"),
     # D2：documentation.md 原断言 backend 是钉宽 prefix 当前映射的行为探针（全仓无可执行
     # 测试消费者），非专门设计意图；收窄后同步更新为空 scope。
     ("docs/reference/documentation.md", ""),
