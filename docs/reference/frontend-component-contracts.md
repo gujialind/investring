@@ -9,7 +9,7 @@
 
 ## 2. 分红方式预选与沉淀（#887）
 
-**确认弹窗分红方式预选与沉淀（#887）**：`EventConfirmDialog` 对 `dividend_pending` 经 `useDividendConfigResolve` 调 `GET /api/dividend-configs/resolve`（键=事件键 + `entitlement_date`，`retry:false`/`staleTime:0`，约定同上）做**呈现层预选**：命中且 `choice` 仍 undefined 时以配置方式初始化候选（仅方式，适用日期仍须用户按形态填写），并按 `source` 标注「系统默认，未确认过」（default）/「配置值（自动落地回退）」（explicit）；**用户手动改选后异步到达的预选不覆盖**（choice 已定义即跳过）。后端确认路径零改动、不读配置补方式。「记住本次方式」默认不勾选，经 `onConfirm(selection, remember)` 传父组件 `ShareChangeEventsContent`，**确认成功后**才调 `POST /api/dividend-configs` 沉淀 explicit（`from_confirmation=true`，后端取 `effective_from=max(事件权益登记日, 业务当日)`，以消除迁移 default 行对更早 explicit 的遮蔽；配置页/CLI 自选日期不受影响），沉淀失败独立 toast、不回滚已成功的确认。CN_OTC 持仓行配置管理入口在 `PlatformDetailContent`（仅 `market==="CN_OTC"` 出现，HK/场内无入口）→ `DividendConfigDialog`。
+**确认弹窗分红方式预选与沉淀（#887）**：`EventConfirmDialog` 对 `dividend_pending` 经 `useDividendConfigResolve` 调 `GET /api/dividend-configs/resolve`（键=事件键 + `entitlement_date`，`retry:false`/`staleTime:0`）做**呈现层预选**：命中且 `choice` 仍 undefined 时以配置方式初始化候选（仅方式，适用日期仍须用户按形态填写），并按 `source` 标注「系统默认，未确认过」（default）/「配置值（自动落地回退）」（explicit）；**用户手动改选后异步到达的预选不覆盖**（choice 已定义即跳过）。后端确认路径零改动、不读配置补方式。「记住本次方式」默认不勾选，经 `onConfirm(selection, remember)` 传父组件 `ShareChangeEventsContent`，**确认成功后**才调 `POST /api/dividend-configs` 沉淀 explicit（`from_confirmation=true`，后端取 `effective_from=max(事件权益登记日, 业务当日)`，以消除迁移 default 行对更早 explicit 的遮蔽；配置页/CLI 自选日期不受影响），沉淀失败独立 toast、不回滚已成功的确认。CN_OTC 持仓行配置管理入口在 `PlatformDetailContent`（仅 `market==="CN_OTC"` 出现，HK/场内无入口）→ `DividendConfigDialog`。
 
 ## 3. 读侧查询失败态：`QueryErrorState`
 

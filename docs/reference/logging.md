@@ -224,7 +224,7 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 | 字段 | 口径 |
 | --- | --- |
 | `duration_ms` | `finished_at − started_at`（毫秒） |
-| `records_total` / `success` / `failed` | 按 task_code 归一，见下 |
+| `records_total` / `success` / `failed` | 按 task_code 归一，见表下「`records_*` 逐任务」段 |
 | `error_message` | 失败摘要（截断 1000 字符）；`snapshot_generate` 的 #305 告警文案也走它 |
 | `error_stack` | 异常路径的 traceback |
 
