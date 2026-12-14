@@ -293,7 +293,7 @@ class TestNavSyncDerivation:
         })
         assert (status, total, success, failed) == ("success", 3, 3, 0)
         assert "分红检测取数失败" in message
-        assert "563020.SH（fund_div boom）" in message
+        assert "563020.SH[CN_EXCHANGE]（fund_div boom）" in message
 
     def test_dividend_fetch_failed_survives_long_preceding_segments(self):
         """#1125 L2 Suggestion 2：取数失败段前置在 error_message 段首——长前段在
@@ -311,9 +311,24 @@ class TestNavSyncDerivation:
             }],
         })
         assert status == "success"
-        assert message.startswith("分红检测取数失败: 563020.SH（fund_div boom）")
+        assert message.startswith("分红检测取数失败: 563020.SH[CN_EXCHANGE]（fund_div boom）")
         assert len(message) == ERROR_MESSAGE_MAX
         assert "分红公告跳过" not in message  # 被截断的是后段，不是取数失败段
+
+    def test_dividend_fetch_failed_dual_market_labels_distinct(self):
+        """#1125 复审 S1：同 code 双市场取数失败，摘要以 产品[市场] 区分，不再出现两条同码文本。"""
+        status, _, _, _, message = _derive_log_fields("nav_sync", {
+            "synced_count": 2, "products_count": 2, "failed_products": [],
+            "dividends_fetch_failed": [
+                {"product_code": "LOF461.SZ", "market": "CN_OTC",
+                 "reason": "获取基金分红信息失败: timeout"},
+                {"product_code": "LOF461.SZ", "market": "CN_EXCHANGE",
+                 "reason": "获取基金分红信息失败: timeout"},
+            ],
+        })
+        assert status == "success"
+        assert "LOF461.SZ[CN_OTC]（获取基金分红信息失败: timeout）" in message
+        assert "LOF461.SZ[CN_EXCHANGE]（获取基金分红信息失败: timeout）" in message
 
 
 class TestSnapshotGenerateDerivation:

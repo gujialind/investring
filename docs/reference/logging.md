@@ -244,7 +244,7 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 
 `nav_sync` 的 `error_message` 还承载**非失败留痕**（不改 status/records，与 `snapshot_generate`
 用 `error_message` 承载 warnings 同一手法）：**分红检测取数失败**（`dividends_fetch_failed`，
-#1066：源级取数异常，不建事件、不改 status/records，格式为 `分红检测取数失败: 产品（原因）`，
+#1066：源级取数异常，不建事件、不改 status/records，格式为 `分红检测取数失败: 产品[市场]（原因）`，
 逐产品隔离不影响同批其他产品；#1125 起该段前置在段首，避免长前段在 `ERROR_MESSAGE_MAX` 截断下把它挤出）、
 累计净值降级（`degraded_products`，#704）、分红公告跳过
 （`dividends_skipped`，`div_cash` 缺失/非正而**不建事件**，#771；#1066 起含产品级留痕：akshare 场内、
@@ -252,8 +252,8 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 #887 PR2：explicit 配置命中但 pay_date/市场/滞后守卫不满足，**建了 pending 但未按配置落地**；
 #1066 起含场内强制现金回退，`config_method="cash_dividend"`，reason 与
 A5/A5b 判据见[分红检测 runbook](../runbooks/dividend-detection.md)；与 `dividends_skipped`「不建事件」语义分立）。
-`dividends_skipped` / `dividends_degraded` 条目带 `market`，中途去重键含市场（#1125：同 code 双市场
-留痕不互相覆盖，标签 `产品[市场]` 可区分）。
+`dividends_skipped` / `dividends_degraded` / `dividends_fetch_failed` 条目带 `market`，前两者中途去重键
+含市场（#1125：同 code 双市场留痕不互相覆盖，标签 `产品[市场]` 可区分）。
 
 > **`records_failed` 为 NULL 表示「未度量」，不是「零失败」**。读侧（含前端与 CLI）不得
 > 把 NULL 折算成 0——本表的初衷就是消灭「恒 null 的摆设列」，那要求空值能表达「不知道」、

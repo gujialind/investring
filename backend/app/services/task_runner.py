@@ -909,7 +909,7 @@ def _join_warnings(warnings: List[dict]) -> str:
 
 def _product_market_label(item: dict) -> str:
     """留痕条目的产品标签：带 `market` 时输出 `产品[市场]`（#1125 L2 B1：同 code 双市场
-    的跳过/回退条目须能凭标签区分），缺 `market` 的旧形态保持 `产品`。"""
+    的跳过/回退/取数失败条目须能凭标签区分），缺 `market` 的旧形态保持 `产品`。"""
     code = item.get("product_code", "?")
     market = item.get("market")
     return f"{code}[{market}]" if market else code
@@ -967,12 +967,14 @@ def _derive_log_fields(
         # #1066：分红检测取数异常（源级错误），产品级留痕，不改 status/records。
         # #1125 L2 S2：该段是失败信号，前置在 error_message 段首——长前段（累计净值降级
         # / 分红跳过 / 回退待定）在 ERROR_MESSAGE_MAX 截断下不得把它整体挤出。
+        # #1125 复审 S1：条目已带 market，标签与跳过/回退段同用 产品[市场]（同 code 双市场
+        # 失败可区分）。
         fetch_failed = result.get("dividends_fetch_failed") or []
         segments = []
         if fetch_failed:
             segments.append(
                 "分红检测取数失败: " + "; ".join(
-                    f"{item.get('product_code', '?')}（{item.get('reason', '未知错误')}）"
+                    f"{_product_market_label(item)}（{item.get('reason', '未知错误')}）"
                     for item in fetch_failed
                 )
             )

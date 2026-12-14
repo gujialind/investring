@@ -557,7 +557,8 @@ class TestExchangeSource:
             "dividends_fetch_failed": fetch_failed,
         })
         assert (status, total, success, failed) == ("success", 2, 2, 0)
-        assert "分红检测取数失败" in message and bad in message and "fund_div boom" in message
+        assert "分红检测取数失败" in message
+        assert f"{bad}[{EXCHANGE_MARKET}]（fund_div boom）" in message
 
     def test_exchange_akshare_skipped_with_product_trace(self, test_db):
         """Q2：akshare 无场内分红源 → 不误调场外接口，产品级 skipped 留痕。"""
@@ -881,3 +882,21 @@ class TestDualMarketScoping:
         })
         assert "LOF461.SZ[CN_OTC]" in degraded_message
         assert "LOF461.SZ[CN_EXCHANGE]" in degraded_message
+
+    def test_same_code_two_markets_fetch_failed_labels_distinct(self, test_db):
+        """#1125 复审 S1：同 code 双市场取数异常各留一条（含 market），摘要标签可区分。"""
+        from app.services.tushare_client import TushareAPIError
+
+        otc, ex = self._dual_env(test_db, "FF")
+        with patch("app.services.tushare_client.get_fund_div",
+                   side_effect=TushareAPIError("获取基金分红信息失败: boom")):
+            detected, skipped, degraded, fetch_failed = _detect_dividends(test_db, [otc, ex])
+        assert (detected, skipped, degraded) == (0, [], [])
+        assert [(f["product_code"], f["market"]) for f in fetch_failed] == [
+            (self.CODE, MARKET), (self.CODE, EXCHANGE_MARKET),
+        ]
+        _, _, _, _, message = _derive_log_fields("nav_sync", {
+            "products_count": 2, "failed_products": [], "dividends_fetch_failed": fetch_failed,
+        })
+        assert f"{self.CODE}[{MARKET}]" in message
+        assert f"{self.CODE}[{EXCHANGE_MARKET}]" in message
