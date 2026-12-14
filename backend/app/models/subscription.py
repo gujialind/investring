@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Numeric, Date, DateTime, Integer, ForeignKey, func
+from sqlalchemy import Column, String, Text, Numeric, Date, DateTime, Integer, ForeignKey, UniqueConstraint, func
 from app.models.base import Base
 
 
@@ -16,6 +16,12 @@ class Subscription(Base):
     apply_date = Column(Date, nullable=False)
     confirm_date = Column(Date)
     status = Column(String(20), default="pending")
+    # #997：活跃记录的版本化自然键哈希；cancelled / allow_duplicate / 未回填为 NULL。
+    dedupe_key = Column(String(64), nullable=True)
     notes = Column(Text)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_subscription_dedupe_key"),
+    )

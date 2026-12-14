@@ -1,14 +1,18 @@
-"""录入防重共享工具（#994 Phase A，扩展 #995 份额事件、#996 现金转移）。
+"""录入防重共享工具（#994/#995/#996，Phase B #997 唯一键）。
 
-自然键只在服务层查询、不落唯一约束；本模块集中定义「键如何量化/比较」，
-供申赎、份额事件与现金转移使用。
-
-Phase A 只做「先查再插」，并发窗口由 Phase B（#997 唯一索引）兜底。
+本模块集中定义「键如何量化/比较/哈希」。Phase A 的可读查询继续保留；
+Phase B 另将版本化 SHA-256 写入 ``dedupe_key``，供数据库唯一索引兜底并发。
 """
+from __future__ import annotations
+
+import hashlib
+import json
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from typing import Callable, NoReturn, Optional, TypeVar
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.constants.share_change_events import (
@@ -20,6 +24,116 @@ from app.models.share_change_event import ShareChangeEvent
 from app.models.subscription import Subscription
 from app.models.trade import Trade
 from app.utils.quantize import quantize_amount, quantize_nav, quantize_shares
+
+
+T = TypeVar("T")
+DEDUPE_INDEXES = {
+    "uq_subscription_dedupe_key",
+    "uq_share_change_event_dedupe_key",
+    "uq_trade_dedupe_key",
+}
+
+
+def _hash_token(value: object) -> object:
+    """把自然键值编码成无歧义 JSON 标量；Decimal 保留固定规范文本。"""
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, date):
+        return {"__type__": "date", "value": value.isoformat()}
+    if isinstance(value, Decimal):
+        return {"__type__": "decimal", "value": format(value, "f")}
+    raise TypeError(f"unsupported dedupe key component: {type(value).__name__}")
+
+
+def hash_dedupe_key(namespace: str, natural_key: tuple[object, ...]) -> str:
+    """生成版本化稳定哈希；类型命名空间防止三类记录之间串键。"""
+    payload = ["ir-dedupe-v1", namespace, *(_hash_token(v) for v in natural_key)]
+    canonical = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def subscription_dedupe_hash(**kwargs) -> str:
+    return hash_dedupe_key("sub", compute_subscription_dedupe_key(**kwargs))
+
+
+def share_event_dedupe_hash(**kwargs) -> str:
+    return hash_dedupe_key("sce", compute_share_event_dedupe_key(**kwargs))
+
+
+def cash_transfer_dedupe_hash(**kwargs) -> str:
+    return hash_dedupe_key("ct", compute_cash_transfer_dedupe_key(**kwargs))
+
+
+def _integrity_error_text(exc: IntegrityError) -> str:
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ()) or ()
+    message = str(args[1]) if len(args) > 1 else str(orig or exc)
+    return message
+
+
+def is_dedupe_unique_violation(exc: IntegrityError, index_name: str) -> bool:
+    """只识别本单哈希唯一索引的 1062/SQLite UNIQUE 冲突。
+
+    MySQL 以错误码 1062 + 索引名双重限定；SQLite 测试库没有 MySQL errno，
+    按实际索引/列名识别。其他唯一约束不得被误转成业务重复。
+    """
+    if index_name not in DEDUPE_INDEXES:
+        raise ValueError(f"not a dedupe index: {index_name}")
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", ()) or ()
+    errno = args[0] if args and isinstance(args[0], int) else None
+    if errno not in (None, 1062):
+        return False
+    message = _integrity_error_text(exc)
+    if errno == 1062:
+        return index_name in message
+    # SQLite: "UNIQUE constraint failed: subscription.dedupe_key"。
+    table = {
+        "uq_subscription_dedupe_key": "subscription",
+        "uq_share_change_event_dedupe_key": "share_change_event",
+        "uq_trade_dedupe_key": "trade",
+    }[index_name]
+    return errno is None and f"{table}.dedupe_key" in message
+
+
+@contextmanager
+def dedupe_savepoint(db: Session) -> Iterator[None]:
+    """为单条写入建立 savepoint；冲突转换前可安全回滚局部失败。
+
+    SQLAlchemy 2.x 在 flush 失败时会让 nested transaction 进入 inactive 状态，
+    但上下文退出/显式 rollback 后外层事务仍可继续。这里不 commit、不 rollback
+    整个 Session，符合 service 事务边界。
+    """
+    nested = db.begin_nested()
+    try:
+        with nested:
+            yield
+    except IntegrityError:
+        # ``with nested`` 已回滚 savepoint；保留异常类型给外层分类。
+        raise
+
+
+def flush_with_dedupe_guard(
+    db: Session,
+    *,
+    index_name: str,
+    raise_duplicate: Callable[[], NoReturn],
+) -> None:
+    """flush 当前待写入行，仅把目标 dedupe 唯一冲突转成业务重复。
+
+    调用方负责先设置 ``dedupe_key``。若 savepoint 内发生其他完整性错误，
+    原样抛出，不能误报为重复。冲突后查询由 ``raise_duplicate`` 完成；它必须
+    抛 ``BusinessError``，若意外返回则重新抛出原异常的语义由调用点保证。
+    """
+    try:
+        with dedupe_savepoint(db):
+            db.flush()
+    except IntegrityError as exc:
+        if not is_dedupe_unique_violation(exc, index_name):
+            raise
+        raise_duplicate()
 
 
 def compute_subscription_dedupe_key(
