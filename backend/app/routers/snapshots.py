@@ -62,13 +62,9 @@ def generate_snapshot(
         return result
 
     try:
-        # #618：并发生成快照时，两个事务各自那条命中 0 行的 DELETE 会在唯一索引上
-        # 留下互相兼容的 gap lock，随后的 INSERT 又要 insert intention lock，
-        # 循环等待 → InnoDB 报 1213 并把一方整体回滚（REPEATABLE READ 下必现，
-        # 实测与取舍见 app/utils/db_retry.py 的模块 docstring）。争的是**同一段索引
-        # 间隙**而非同一行，故按组合加锁治不了它；这里按 1213 的语义整体回滚后
-        # 有界重放。commit 必须在重试范围内——死锁既可能在 service 的 flush 处抛出，
-        # 也可能在 commit 处抛出。
+        # #618：1213 整体回滚后有界重放；机制、适用边界与被否决方案见
+        # app/utils/db_retry.py 模块 docstring。commit 必须在重试范围内——
+        # 死锁既可能在 service 的 flush 处抛出，也可能在 commit 处抛出。
         result = retry_on_deadlock(db, _generate_and_commit, operation="generate_snapshot")
         return SnapshotGenerationResult(**result)
     except BusinessError:

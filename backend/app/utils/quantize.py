@@ -1,46 +1,14 @@
-"""
-精度量化工具（份额 / 金额 / 净值）
+"""Decimal 量化 helper（份额 / 金额 / 净值·估值）。
 
-精度体系与舍入模式（#428 起显式承诺，此前 4 位口径只是走 Decimal 缺省的 HALF_EVEN）：
+`quantize_shares`、`quantize_amount`、`quantize_nav` 分别绑定本模块的标度常量，
+统一使用 ROUND_HALF_UP；负数按绝对值对称舍入、远离零进位，`None` 原样透传。
+各函数 docstring 持有参数示例与局部注意事项；精度体系、历史决策与跨模块口径见
+`docs/rules/rule-precision.md`。
 
-- 份额 2 位小数（`quantize_shares`）、金额 2 位小数（`quantize_amount`）、
-  净值·市值·成本价 4 位小数（`quantize_nav`）——**三者舍入模式均为 ROUND_HALF_UP**
-  （四舍五入，末位后一位 >= 5 进位）。
-- 负数语义三者相同：与正数对称，按绝对值四舍五入、远离零进位
-  （如 -1.235 → -1.24，-1.23445 → -1.2345）。
-- 场外基金行业惯例即四舍五入，由此产生的微小误差计入基金财产
-  （份额 issue #87、金额 issue #94、4 位口径统一 issue #428）。
-
-量化职责在「产生点」（写入路径）：
-- 份额：申购确认份额（amount / nav）、调仓买入份额（amount / price）、
-  卖出/赎回的用户输入份额（先量化到 2 位再做精确校验）、
-  份额变动事件的 shares_change / shares_after 计算
-- 金额：卖出/赎回确认金额（shares × nav）、买入金额与手续费的用户输入、
-  申赎金额、现金分红 cash_change（entitlement_shares × div_cash）、
-  forced_adjustment 用户填写 cash_change、manual_market_value 写入、
-  现金转移金额
-- 净值/估值：组合快照三表的 `total_value` / `unit_price` /
-  `unit_price_change_pct` / `in_transit_total`、投资人 `cost_per_share`、
-  产品持仓 `cost_price` 的无本金额事件摊薄（#673）；持仓 `cost_price` 的买入路径
-  加权平均与持仓 `market_value`（份额 × 净值）——这两处是 #691 补登记的；
-  投资人份额快照的 `market_value` / `total_cost` / `profit` 三列（#696：
-  `total_cost` 由落库收口值 `cost_per_share` 派生、`profit` 为两收口值之差）；
-  行情日涨跌 `price_record.pct_change`（#692，**百分数**而非比值：
-  `_normalize_raw` 收口上游透传值、`_derive_otc_pct_change` 收口 tushare 场外推导）。
-  以上均按列标度 4 位；场外确认时传入价与 T 日净值的对账比较。落库列的标度
-  **不是**收口点：MySQL 按 `DECIMAL` 标度舍入、SQLite 存二进制 float 后按标度读回，
-  两侧可差一个末位，口径正文见 docs/rules/rule-precision.md 的「列标度不是收口点」。
-
-**「金额 → 份额」的转换必须先量化金额到分**（#425）：`reinvest_dividend`（分红再投资）
-是全系统唯一此类场景——先 `quantize_amount(权益份额 × div_cash)` 定出应得红利，再除以
-`reinvest_nav` 并 `quantize_shares`。跳过中间金额量化会把金额量化损失（< 0.005 元）
-带进份额，跨四舍五入边界时与基金公司台账差 0.01 份（5377.61 × 0.0119 / 1.0899：
-两步得 58.71 = 基金公司实际，一步得 58.72）。现金分红本就走金额量化，两者同口径。
-其余事件类型（share_split / share_merge / bonus_share）是纯「份额 × 比例」，不涉及金额。
-
-读取/累加/校验路径不量化：2 位小数的份额/金额相加减仍是 2 位小数，
-可用份额/可用现金比较保持精确（不引入容差）；4 位口径是估值/展示口径，
-不进现金账本。
+跨模块量化产生点、读取/累加/校验口径及「列标度不是收口点」由
+`docs/rules/rule-precision.md` 持有；分红再投资的 #425 金额→份额顺序
+由 `docs/rules/rule-event-dividend.md` 持有。本模块注释不维护产生点清单；
+产生点不得绕过 helper，守卫范围与读侧豁免见 `backend/agents/quantize.md`。
 """
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union

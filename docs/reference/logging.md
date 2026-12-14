@@ -14,16 +14,19 @@
 <a id="logging-runtime"></a>
 ## 1. 后端运行日志
 
-**形态**：只写 stdout、单行 JSON；**不落文件**——轮转交给 docker `json-file` driver
-（生产与本地 override 均为 `max-size=10m` / `max-file=3`）。配置入口
-`logging_config.setup_logging()`，`main.py` 模块级调用、**幂等**（多入口重复配置不得
-一行变两行）。
+**形态**：只写 stdout、单行 JSON；**不落文件**——轮转交给 docker `json-file` driver，
+具体 `max-size` / `max-file` 以 [`docker-compose.yml`](../../docker-compose.yml) 与
+[`docker-compose.override.yml`](../../docker-compose.override.yml) 的 `logging.options`
+为准，本文不复制现值；修改时按实际部署入口核对，不要求文档与配置双写。配置入口
+`backend/app/logging_config.py::setup_logging`，`main.py` 模块级调用、**幂等**（多入口
+重复配置不得一行变两行）。
 
 **固定字段**：`timestamp` / `level` / `logger` / `message`；`extra=` 传入的其他键原样进
 JSON；异常折进 `exception` 字段（**不拼进 `message`**，否则换行会撕开单行 JSON）。
 
-**级别口径**：`LOG_LEVEL` 优先，为空则由 `debug` 推导（True→DEBUG / False→INFO）。
-选级别的唯一判据是「这条日志在生产默认级别下要不要出现」：
+**级别口径**：`LOG_LEVEL` 优先；为空时如何由 `debug` 推导及支持的级别以
+`backend/app/logging_config.py::resolve_log_level` 为准。选级别的唯一判据是「这条日志在
+生产默认级别下要不要出现」：
 
 | 级别 | 用在 | 反例 |
 | --- | --- | --- |
@@ -52,8 +55,8 @@ JSON；异常折进 `exception` 字段（**不拼进 `message`**，否则换行�
 噪音。守门：`backend/tests/unit/test_catchall_logging_guard.py`（AST 扫 `app/routers/**`，
 块内无出口即判红并点名 `文件:行`；带下限棘轮与合成反例的自检，探针自身有判红能力）。
 
-**采集侧须容忍非 JSON 行**：`--workers 2`（生产）与 `--reload`（dev）下 uvicorn **父进程
-不 import 应用**，每次启停有 2~4 行明文。解析用 `jq -R 'fromjson? // empty'`。
+**采集侧须容忍非 JSON 行**：uvicorn 多 worker（生产）与 `--reload`（dev）下 **父进程
+不 import 应用**，每次启停有少量明文启动行（行数随启动方式而异，不是 JSON 日志）。解析用 `jq -R 'fromjson? // empty'`。
 
 **关联一次请求**：`RequestContextMiddleware` 给每请求分配 `request_id`（沿用入站
 `X-Request-ID`，否则 uuid4 hex），回写同名响应头，并在 JSON 里带 `request_id`；actor /
@@ -83,9 +86,11 @@ ERROR 并落一条 `system_error_log`，绝不静默）。
 事件、快照 generate / recalculate / delete（含级联回退）、现金更新（`manual_market_value` 的 create/update/delete，创建/修改载荷 `new_value` 含提交时参照 `reference_cash`；`computed_value` 已退役 #976）、代理 API Key 创建/撤销（#797），以及**产品数据源实际变更**（#880 单只 / #882 批量逐产品，`resource_type=product`、`action=update`，diff-only 记 old/new `data_source`；换源影响估值与分红检测，属高风险配置变更。批量不新增专用 action，逐产品行与单只同形；批量关联经 job 台账 `params["results"]` 的 old_source 清单，审计载荷不加 batch_job_id——audit_log 无 details 列，保持 diff-only 单一形状；批量后台执行体 actor 恒 SYSTEM）、**分红方式配置写入**（#887，`resource_type=dividend_config`、`action=create/update/delete`，载荷键四元组 + old/new method + effective_from + source；default 提升替换记 update，配置驱动分红落地属高风险配置变更）、**管理员重置他人密码**（#893，`resource_type=investor`、`action=reset_password`，载荷不含密码；自助改密不埋）。**批量产品分类实际变更**同样必埋（#942，`resource_type=product`、`action=update`，逐产品仅记录实际变化的五维 old/new；同值不记，actor 为当前请求用户，审计随整批分类事务提交或回滚，不沿用数据源后台任务的 SYSTEM / checkpoint 口径）。成功预览只记访问日志，不产生业务审计或业务写入。产品 / 平台 /
 投资人 / 组合的**其余** CRUD 与任务手动触发**不埋**（YAGNI，需要时另开 issue）；产品创建不埋数据源审计（无旧值可比，创建结果在响应与同步明细可见）。
 
-**action / resource_type 取值**以 `app/constants/audit_actions.py` 为单一事实来源，埋点
-禁止写字面量；列宽是硬约束（`action` 20 / `resource_type` 50 / `investor_code` 20），
-由 `tests/unit/test_audit_service.py` 守门。
+**action / resource_type 取值**以 `backend/app/constants/audit_actions.py` 为单一事实来源，
+埋点禁止写字面量。`action` / `resource_type` / `investor_code` 等落库字段必须服从
+[`audit_log` 模型](../../backend/app/models/audit_log.py)的列宽；具体宽度不在本文复制。
+`backend/tests/unit/test_audit_service.py::TestConstantWidths` 校验常量与 `SYSTEM_ACTOR`
+不超过既有宽度，新增/改宽字段时仍须对照模型，不能把该测试理解为全字段自动比对。
 
 **actor 口径**：取请求上下文，**无请求上下文时落 `SYSTEM` 哨兵**——`investor_code` 是
 NOT NULL 列，缺哨兵则后台路径（调度器、线程池）整条写不进去。认证请求额外记录 `credential_id` / `credential_label`（会话标签为空，Key 标签用于区分代理），访问日志与业务审计共用请求上下文；不以代理标签替代账户 actor。密码、Token、Key 明文及摘要不得写入日志或审计载荷。数据库引擎启用 `hide_parameters=True`（`backend/app/database.py`），调试 SQL 与 SQL 异常也不输出绑定参数，避免泄露凭证摘要和密码哈希。
@@ -103,7 +108,7 @@ NOT NULL 列，缺哨兵则后台路径（调度器、线程池）整条写不�
 - savepoint 前先 flush 调用方业务改动到外层，否则 ROLLBACK TO SAVEPOINT 会一并撤销它们而调用方收到成功；**flush 和建 savepoint 都在 try 内**，`sp = None` 哨兵（#422a），否则重算收尾埋点可能把承诺的 `200 + results[].errors` 变成 500。
 - 审计失败不外抛：回滚 savepoint、stdout ERROR，再用独立 SessionLocal 写 `error_type=AuditWriteFailure` 的 system_error_log；后者自身 best-effort，失败只记 stdout。守护覆盖 flush、建 savepoint、Core INSERT、回滚四段（#422）；回滚失败另记带 exc_info 的 ERROR，文案须按结果分支，不能宣称业务事务不受影响。
 - **`system_error_log` 的写入点有三类**，一律 best-effort 且走独立 session（业务事务不可信，写不进去只记 stdout，绝不掩盖原始异常）：① 审计写入失败；② **router 把未预期异常翻成 5xx 的兜底分支**（#553，统一入口 `app/error_reporting.py::report_unexpected`——那些分支抛的是 `HTTPException`，全局 handler 接不到，见[第 1 节](#logging-runtime)）；③ `main.py` 的全局未预期异常 handler。新加写入点走 `report_unexpected`，不要在各 router 里各写一套 `logger.error`。
-- request_path 在唯一写入路径按 `SYSTEM_ERROR_PATH_MAX`（绑定模型列宽 200）截断，完整值保留在 stdout，避免 MySQL 严格模式超宽丢整条记录。自由文本的 4 字节字符由全库 utf8mb4 解决（#427/#433），不采用写入侧转义清单；迁移兼容约束见[数据模型切片](../../backend/agents/data_model.md)。
+- request_path 在唯一写入路径按 `backend/app/services/audit_service.py::SYSTEM_ERROR_PATH_MAX` 截断；该常量与 [`system_error_log` 模型](../../backend/app/models/system_error_log.py)的 `request_path` 列宽由测试保持一致，具体数值不在本文复制。完整值保留在 stdout，避免 MySQL 严格模式超宽丢整条记录。自由文本的 4 字节字符由全库 utf8mb4 解决（#427/#433），不采用写入侧转义清单；迁移兼容约束见[数据模型切片](../../backend/agents/data_model.md)。
 
 ### 载荷与去重边界
 
@@ -125,7 +130,7 @@ NOT NULL 列，缺哨兵则后台路径（调度器、线程池）整条写不�
 **手动触发是异步提交**（#714）：`task_runner.submit_task(code)` 自持会话建一条
 `pending` 记录并投线程池后立即返回 `{execution_id, ...}` 受理回执，执行体接管该行
 （`run_task(..., execution_id=...)`）才改 `running`。旧形态在请求内同步跑完任务，
-长任务被 nginx 60s 上限切成 504——任务实际成功而入口显示失败。同一任务已有
+长任务会被 nginx 读取超时切成 504——任务实际成功而入口显示失败；具体超时以 [`nginx.conf`](../../nginx/nginx.conf) 的 `proxy_read_timeout` 为准。同一任务已有
 `pending`/`running` 行时提交报 `ConflictError` → 409 `TASK_ALREADY_RUNNING`；进程
 重启遗留的未终态行由 `main.py` lifespan 的 `recover_orphan_task_executions()` 标
 `interrupted`（与 `sync_job` 的对偶回收同批落地，否则残留行会让该任务永久 409）。
@@ -138,12 +143,12 @@ MySQL `GET_LOCK` 挡调度器自身重入，不读本表），待单独评估。
 
 **锁是尽力而为、不是互斥量**：`submit_task` 的「查 count → 建 pending → commit」三步之间
 没有 DB 级互斥，毫秒级并发（双击、两个终端同时提交）理论上仍可能各起一份；生产
-`--workers 2` 下单个 worker 重启跑的 `recover_orphan_task_executions()` 也会误标另一
-worker 正在跑的行、提前松锁。两者都比 #714 之前（完全无保护）好，收紧需要 DB 级归属
+多 worker 下单个 worker 重启跑的 `recover_orphan_task_executions()` 也会误标另一
+worker 正在跑的行、提前松锁；实际进程数以后端启动命令为准。两者都比 #714 之前（完全无保护）好，收紧需要 DB 级归属
 标记或唯一约束，暂沿用 `recover_orphan_jobs`（#592）的既有取舍。
 
-**手动任务与价格同步共享后台线程池**（`market_data_service._get_executor`，2 线程，
-`sync_worker_count`）：长回补 job 占满线程时，手动提交会停在 `pending`（前端「排队中」、
+**手动任务与价格同步共享后台线程池**（`backend/app/services/market_data_service.py::_get_executor`，
+worker 数取 `backend/app/config.py::Settings.sync_worker_count`）：长回补 job 占满线程时，手动提交会停在 `pending`（前端「排队中」、
 CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `price-sync-*`，排障时勿被误导。
 
 
@@ -156,14 +161,14 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 | 取值 | 来源 |
 | --- | --- |
 | `manual` | 手动触发（`routers/tasks.py`） |
-| `scheduled` | 调度器每日定时首跑（`scheduler_service`） |
+| `scheduled` | 调度器按 cron 定时首跑（`scheduler_service`） |
 | `retry` | 定时首跑终态非 success 后的自动重试（`scheduler_service`，#715） |
 | `cascade` | 有新净值落库时的当日快照联动（`scheduler_service`，#715/#747） |
 
-**定时失败的有界自动重试（#715）**：`nav_sync` 每日 07:00 定时首跑（`scheduled`）终态
-为 `partial_success` / `failed` 时，`scheduler_service` 注册一个一次性 date job
-（`nav_sync_retry_<日期>_<序号>`，`replace_existing`）在 +2h 后重试，最多 3 次
-（`NAV_RETRY_MAX_ATTEMPTS`）；重试运行的 `trigger_type=retry`。重试直调 `run_task`
+**定时失败的有界自动重试（#715）**：`nav_sync` 按 cron 定时首跑（`scheduled`，cron 以 `backend/app/config.py::Settings.scheduler_cron_daily` 为准）终态
+为 `partial_success` / `failed` 时，`backend/app/services/scheduler_service.py` 注册一个一次性 date job
+（`nav_sync_retry_<日期>_<序号>`，`replace_existing`）；延迟与次数上限分别取
+`backend/app/services/scheduler_service.py::NAV_RETRY_INTERVAL` / `backend/app/services/scheduler_service.py::NAV_RETRY_MAX_ATTEMPTS`，本文不复述默认值；重试运行的 `trigger_type=retry`。重试直调 `run_task`
 （不经 `submit_task`），仍走 `_should_run_today` 的 MySQL `GET_LOCK` 闸门，多 worker 下
 只有抢到锁的那个执行——与 cron job 同一套互斥。job 存共享 jobstore 且
 `misfire_grace_time=None`，故进程重启跨过触发时刻后重试仍会发生。序号耗尽即停手、留记录
@@ -185,12 +190,13 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 不经调度触发体，因而不联动。联动执行体不过交易日闸门：周六由 nav 首跑生成周五快照是正常形态。
 **锁被占不是联动终态**（#715 复核 Blocker）：补跑前 `SNAPSHOT_GENERATE_LOCK` 被别的进程
 （当日定时快照首跑）持有时，不当场丢弃联动，而是登记一次性有界延迟复查
-（`snapshot_cascade_recheck_<日期>_<序号>`，间隔 15 分钟、上限 3 次，`replace_existing` +
+（`snapshot_cascade_recheck_<日期>_<序号>`，间隔与上限取
+`backend/app/services/scheduler_service.py::SNAPSHOT_CASCADE_RECHECK_INTERVAL` / `backend/app/services/scheduler_service.py::SNAPSHOT_CASCADE_RECHECK_MAX_ATTEMPTS`，`replace_existing` +
 持久化 jobstore + `misfire_grace_time=None`，与重试 job 同手法）；复查时重查当日成功记录——
 持锁者最终成功则跳过、否则补跑。复查链由 `SNAPSHOT_GENERATE_LOCK` 跨进程互斥 + 当日成功
 记录判据收敛为**同日最多补跑一次**。
 
-**07:30 快照兜底去重（#747）**：`snapshot_generate` 定时触发体在闸门后先查当日是否已有
+**快照定时首跑的兜底去重（#747，触发 cron 以 `backend/app/config.py::Settings.scheduler_cron_snapshot` 为准）**：`snapshot_generate` 定时触发体在闸门后先查当日是否已有
 `success` 记录（含 nav 联动的 cascade），有则跳过且不建第二条记录——否则同一份快照会被
 连续生成两次。**到期补确认**：`_generate_snapshots_for_date` 无日可补（最新快照已追平
 目标日）时，仍对最新快照日调一次 `auto_confirm_after_snapshot`；结果经
@@ -198,22 +204,22 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 `auto_confirm_failed`（附组合身份、参与 `records_failed`），`auto_confirm_skipped`
 进 `warnings`，确认成功只落运行日志。有结果的组合计入 `portfolios_processed`（保证
 失败有同单位分母），补确认本身不计 `snapshots_generated`；单组合补确认抛错按
-`failed_portfolios` fail-fast 记录，不中断其余组合。周一 07:30（target 周日回退周五）
-由此完成周末到期事项的补确认。
+`failed_portfolios` fail-fast 记录，不中断其余组合。例如周一处理周末到期事项、目标日回退到
+周五时，由此完成补确认；实际触发时刻以 `scheduler_cron_snapshot` 为准。
 
 **跳过不是执行**：GET_LOCK 被别的进程持有、判定日非交易日、当日快照已成功（仅
 `snapshot_generate`）这几类跳过**不建记录**——否则每个非交易日为每条 job 各积一行
 无信息量的「未执行」噪音。
 
 **业务时钟（#746）**：调度触发时区与业务日期计算的单一来源是 `settings.timezone`
-（默认 Asia/Shanghai，APScheduler 与 `app/utils/business_time.py` 共用）。闸门判断日
+（默认值以 `backend/app/config.py::Settings.timezone` 为准，APScheduler 与 `app/utils/business_time.py` 共用）。闸门判断日
 （快照按业务今天、nav 按业务昨天，#747；统一经 `business_today()` / `business_yesterday()`）、
 `nav_sync`/`snapshot_generate` 的「业务昨天」目标日、上表 job id 中的 `<日期>`、
 「当日成功记录」窗口全部按**业务日**计，与进程/容器
-时区解耦——生产容器为 UTC 时，07:00 CST 触发瞬间的进程日期仍是前一日，用
+时区解耦——进程为 UTC、调度时区为 CST 时，CST 定时触发瞬间的进程日期可能仍是前一日，用
 `date.today()` 算目标日会落 T-2、交易日闸门会方向反转（周一被当周日跳过、周六被当
 周五误跑）。「当日成功记录」窗口起点 `business_day_start()` 是业务午夜换算到**进程墙钟**
-的 naive 值：`TaskExecutionLog.started_at` 由进程 naive 钟写入，跨钟比较会把 07:00 CST
+的 naive 值：`TaskExecutionLog.started_at` 由进程 naive 钟写入，跨钟比较会把 CST 凌晨
 落库的当日记录判出窗外。测试冻结经唯一取数点 `business_time._utcnow`（不引 freezegun；
 既有用例中「断言时重算 `date.today()`」的写法与被测代码同源、换钟不会翻红，须改冻结
 + 字面量）。`cron_expr` 列同理：生效源是 `scheduler_cron_*` 设置，DB 行仅展示、
@@ -225,7 +231,7 @@ CLI 持续轮询）——`pending` 不等于卡死。线程名前缀仍是 `pric
 | --- | --- |
 | `duration_ms` | `finished_at − started_at`（毫秒） |
 | `records_total` / `success` / `failed` | 按 task_code 归一，见表下「`records_*` 逐任务」段 |
-| `error_message` | 失败摘要（截断 1000 字符）；`snapshot_generate` 的 #305 告警文案也走它 |
+| `error_message` | 失败摘要；写入侧按 `backend/app/services/task_runner.py::ERROR_MESSAGE_MAX` 截断；`snapshot_generate` 的 #305 告警文案也走它 |
 | `error_stack` | 异常路径的 traceback |
 
 `records_*` 逐任务：`nav_sync` = 产品数 / 差额 / 失败产品数；`snapshot_generate` =
@@ -249,8 +255,8 @@ A5/A5b 判据见[分红检测 runbook](../runbooks/dividend-detection.md)；与 
 ### 执行与事务边界
 
 - run_task 先建 running 行并 commit，再经 `_TASK_DISPATCH` 执行，按 `_derive_log_fields` 落终态并 commit。复用调用方 session、不 close；异常路径不 rollback（running 已落库），任务未提交业务由自身编排收口：run_nav_sync 逐产品 checkpoint、`_generate_snapshots_for_date` 逐日 rollback/commit。
-- trigger_type 使用 `TRIGGER_MANUAL` / `TRIGGER_SCHEDULED` / `TRIGGER_RETRY` / `TRIGGER_CASCADE` 常量，不写字面量；跳过判定统一在 `scheduler_service._should_run_today`，两条 job 及重试触发体共用（`gate_date` 缺省业务今天，nav 传业务昨天，#747）。重试参数（间隔 2h、上限 3 次）是 `scheduler_service` 模块常量，不做配置旋钮（#715）。
-- 归一的输入分别为 products_count/failed_products、portfolios_processed/auto_confirm_failed、synced_count、删除行数求和。#305 的 warnings / auto_confirm_failed 归并及 1000 字符摘要不改变。
+- trigger_type 使用 `TRIGGER_MANUAL` / `TRIGGER_SCHEDULED` / `TRIGGER_RETRY` / `TRIGGER_CASCADE` 常量，不写字面量；跳过判定统一在 `scheduler_service._should_run_today`，两条 job 及重试触发体共用（`gate_date` 缺省业务今天，nav 传业务昨天，#747）。nav 重试与快照锁占用复查的间隔/上限均为 `scheduler_service` 模块常量，不做环境变量旋钮（#715），具体值见上述常量。
+- 归一的输入分别为 products_count/failed_products、portfolios_processed/auto_confirm_failed、synced_count、删除行数求和。#305 的 warnings / auto_confirm_failed 归并及 `ERROR_MESSAGE_MAX` 截断口径不改变。
 - 任务异常写 failed、str(e) 摘要与 traceback 后**原样上抛**，HTTP 映射留给 router/global handler；未知 task_code 抛 NotFoundError，不建执行行。
 - `run_nav_sync(db, log_id)` 的 log_id 必填，逐产品 NavSyncDetail 要挂父行；`run_snapshot_generate(db)` 没有逐日明细表，不添加无消费者的 log_id。
 
@@ -302,11 +308,11 @@ log.error("提交失败", err);                // Error 的 message + stack 都�
 
 | 环境 | 去向 | 轮转 |
 | --- | --- | --- |
-| 生产（`docker-compose.yml`） | backend / frontend / nginx 三服务的 docker stdout | `json-file` 10m × 3 |
-| 本地 override（`docker-compose.override.yml`） | backend 容器 stdout | `json-file` 10m × 3 |
+| 生产（`docker-compose.yml`） | backend / frontend / nginx 三服务的 docker stdout | 各服务 `logging` 段，driver 与 options 以 Compose 为准 |
+| 本地 override（`docker-compose.override.yml`） | backend 容器 stdout | backend 显式覆盖的 `logging` 段，以该文件为准 |
 
-`nginx/nginx.conf` 的 `error_log … warn` 与 `access_log` 走镜像 stdout 符号链接，同样由
-docker driver 轮转（未挂载 `/var/log/nginx`）。
+`nginx/nginx.conf` 的 `error_log` 级别与 `access_log` 目标以该配置为准；日志走镜像
+stdout 符号链接，同样由 docker driver 轮转（未挂载 `/var/log/nginx`）。
 
 ```bash
 # 只看某个组合相关的 JSON 行（容忍 uvicorn 父进程的明文行）
