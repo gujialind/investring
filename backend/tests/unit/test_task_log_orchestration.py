@@ -295,6 +295,26 @@ class TestNavSyncDerivation:
         assert "分红检测取数失败" in message
         assert "563020.SH（fund_div boom）" in message
 
+    def test_dividend_fetch_failed_survives_long_preceding_segments(self):
+        """#1125 L2 Suggestion 2：取数失败段前置在 error_message 段首——长前段在
+        ERROR_MESSAGE_MAX 截断下不得把它整体挤出（旧顺序先拼累计净值降级等段）。"""
+        status, _, _, _, message = _derive_log_fields("nav_sync", {
+            "synced_count": 14, "products_count": 14, "failed_products": [],
+            "degraded_products": ["A" * 600, "B" * 600],
+            "dividends_skipped": [{
+                "product_code": "007169.OF", "market": "CN_OTC", "ex_date": "2026-10-19",
+                "div_cash": None, "reason": "金额缺失",
+            }],
+            "dividends_fetch_failed": [{
+                "product_code": "563020.SH", "market": "CN_EXCHANGE",
+                "reason": "fund_div boom",
+            }],
+        })
+        assert status == "success"
+        assert message.startswith("分红检测取数失败: 563020.SH（fund_div boom）")
+        assert len(message) == ERROR_MESSAGE_MAX
+        assert "分红公告跳过" not in message  # 被截断的是后段，不是取数失败段
+
 
 class TestSnapshotGenerateDerivation:
     """snapshot_generate：#305 语义 + records 归一口径"""

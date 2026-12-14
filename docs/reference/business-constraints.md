@@ -104,7 +104,7 @@
 
 场外分红双源检测（#881）与场内扩展（#1066）的检测口自守、金额不可用跳过与待定事件口径（#771/#775）正文已切片到 [规则单元 rule-event-detect](../rules/rule-event-detect.md)（#1061 Phase 2）。
 
-- 检测器不经服务层，须在检测口自守：`div_cash` 缺失/非正不建事件、按「产品 + 除息日」去重留痕；非有限值在取数层归一为缺失。
+- 检测器不经服务层，须在检测口自守：`div_cash` 缺失/非正不建事件、按「产品 + 市场 + 除息日」去重留痕；非有限值在取数层归一为缺失。
 - 场外无 explicit 方式配置时只建 `dividend_pending`、不猜现金/再投；explicit 配置按方式建带类型事件。场内（CN_EXCHANGE）仅 tushare 源，直接用带 `.SH`/`.SZ` 后缀的产品机器码取数，强制现金（不读配置）；akshare 场内与缺后缀代码按产品级跳过留痕、不建事件；源级取数异常记 `dividends_fetch_failed` 落任务日志、不建事件、不改任务状态。
 - 存量脏行在 auto_confirm 跳过（`auto_confirm_skipped`）、保持 pending、零写入；等待补录不是失败。
 

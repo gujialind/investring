@@ -133,7 +133,7 @@ def _rows(db, fund):
 
 def _skip(fund, div_cash):
     return {
-        "product_code": fund, "ex_date": EX.isoformat(),
+        "product_code": fund, "market": MARKET, "ex_date": EX.isoformat(),
         "div_cash": div_cash, "reason": REASON,
     }
 
@@ -476,7 +476,7 @@ class TestExchangeSource:
         )
         assert (detected, skipped, fetch_failed) == (1, [], [])
         assert degraded == [{
-            "product_code": code, "ex_date": "2026-12-09",
+            "product_code": code, "market": EXCHANGE_MARKET, "ex_date": "2026-12-09",
             "portfolio_code": f"PF_{suffix}", "platform_code": f"PL_{suffix}",
             "config_method": "cash_dividend", "reason": reason,
         }]
@@ -527,7 +527,7 @@ class TestExchangeSource:
         )
         assert (detected, degraded) == (0, [])
         assert skipped == [{
-            "product_code": code, "ex_date": "2026-12-09",
+            "product_code": code, "market": EXCHANGE_MARKET, "ex_date": "2026-12-09",
             "div_cash": 0, "reason": REASON,
         }]
         assert _rows(test_db, code) == []
@@ -567,7 +567,10 @@ class TestExchangeSource:
              patch("app.services.tushare_client.get_fund_div") as ts_fetch:
             assert _detect_dividends(test_db, [product]) == (
                 0,
-                [{"product_code": code, "reason": "akshare 场内分红源暂未覆盖，未建事件"}],
+                [{
+                    "product_code": code, "market": EXCHANGE_MARKET,
+                    "reason": "akshare 场内分红源暂未覆盖，未建事件",
+                }],
                 [], [],
             )
         ak_fetch.assert_not_called()
@@ -579,7 +582,10 @@ class TestExchangeSource:
         result, fetch = _run_exchange(test_db, code, [self._div_ex()])
         assert result == (
             0,
-            [{"product_code": code, "reason": "场内产品代码缺 .SH/.SZ 后缀，未建事件"}],
+            [{
+                "product_code": code, "market": EXCHANGE_MARKET,
+                "reason": "场内产品代码缺 .SH/.SZ 后缀，未建事件",
+            }],
             [], [],
         )
         fetch.assert_not_called()
@@ -795,3 +801,83 @@ class TestConfigDrivenDetection:
         detected, _skipped, _degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261021")])
         assert detected == 0
         assert _rows(test_db, fund)[0].event_type == "cash_dividend"
+
+
+class TestDualMarketScoping:
+    """#1125 L2 Blocker 1：一码双市场（同 code 的 CN_OTC / CN_EXCHANGE）的事件去重与
+    留痕去重都必须以 market 为边界（#461）——否则先处理的市场会把另一市场误判为已存在。"""
+
+    CODE = "LOF461.SZ"
+
+    def _div(self):
+        return {
+            "record_date": "20261208", "ex_date": "20261209",
+            "div_cash": 0.012, "div_proc": "实施", "pay_date": "20261214",
+        }
+
+    def _dual_env(self, test_db, suffix):
+        """同组合、同平台、同 code、同除息日的双市场产品与持仓，返回 (otc, ex)。"""
+        port, plat = f"PFD_{suffix}", f"PLD_{suffix}"
+        create_portfolio(test_db, code=port, status="active")
+        create_platform(test_db, code=plat)
+        otc = create_product(test_db, code=self.CODE, market=MARKET, product_type="LOF")
+        otc.data_source = "tushare"
+        ex = create_product(test_db, code=self.CODE, market=EXCHANGE_MARKET, product_type="LOF")
+        ex.data_source = "tushare"
+        create_position_snapshot(
+            test_db, port, self.CODE, MARKET, snapshot_date=HOLD_DATE,
+            platform_code=plat, shares=500.0, market_value=500.0,
+        )
+        create_position_snapshot(
+            test_db, port, self.CODE, EXCHANGE_MARKET, snapshot_date=HOLD_DATE,
+            platform_code=plat, shares=1000.0, market_value=1000.0,
+        )
+        test_db.add(DividendMethodConfig(
+            portfolio_code=port, product_code=self.CODE, market=MARKET,
+            platform_code=plat, dividend_method="cash_dividend",
+            effective_from=date(2026, 10, 1), source="explicit",
+        ))
+        test_db.commit()
+        return otc, ex
+
+    def test_same_code_two_markets_create_own_events_and_rerun_idempotent(self, test_db):
+        """两个市场各建一条事件；重复执行不再建（existing 判据含 market）。"""
+        otc, ex = self._dual_env(test_db, "EV")
+        announcement = self._div()
+        with patch("app.services.tushare_client.get_fund_div", return_value=[announcement]) as fetch:
+            result = _detect_dividends(test_db, [otc, ex])
+        assert result == (2, [], [], [])
+        assert {c.args[0] for c in fetch.call_args_list} == {self.CODE, "LOF461.OF"}
+        events = test_db.query(ShareChangeEvent).filter_by(product_code=self.CODE).all()
+        by_market = {e.market: e for e in events}
+        assert set(by_market) == {MARKET, EXCHANGE_MARKET}
+        assert all(e.event_type == "cash_dividend" for e in events)
+
+        with patch("app.services.tushare_client.get_fund_div", return_value=[announcement]):
+            assert _detect_dividends(test_db, [otc, ex]) == (0, [], [], [])
+        assert test_db.query(ShareChangeEvent).filter_by(product_code=self.CODE).count() == 2
+
+    def test_same_code_two_markets_skip_and_degraded_traces_not_collapsed(self, test_db):
+        """skipped_keys / degraded_keys 含 market：同 code 双市场的留痕不互相覆盖。"""
+        otc, ex = self._dual_env(test_db, "TR")
+        announcement = {**self._div(), "div_cash": 0}
+        with patch("app.services.tushare_client.get_fund_div", return_value=[announcement]):
+            detected, skipped, degraded, fetch_failed = _detect_dividends(test_db, [otc, ex])
+        assert (detected, degraded, fetch_failed) == (0, [], [])
+        assert [s["market"] for s in skipped] == [MARKET, EXCHANGE_MARKET]
+        _, _, _, _, skip_message = _derive_log_fields("nav_sync", {
+            "products_count": 2, "failed_products": [], "dividends_skipped": skipped,
+        })
+        assert "LOF461.SZ[CN_OTC]" in skip_message
+        assert "LOF461.SZ[CN_EXCHANGE]" in skip_message
+
+        announcement = {**self._div(), "pay_date": None}
+        with patch("app.services.tushare_client.get_fund_div", return_value=[announcement]):
+            detected, skipped, degraded, fetch_failed = _detect_dividends(test_db, [otc, ex])
+        assert (detected, skipped, fetch_failed) == (2, [], [])
+        assert [d["market"] for d in degraded] == [MARKET, EXCHANGE_MARKET]
+        _, _, _, _, degraded_message = _derive_log_fields("nav_sync", {
+            "products_count": 2, "failed_products": [], "dividends_degraded": degraded,
+        })
+        assert "LOF461.SZ[CN_OTC]" in degraded_message
+        assert "LOF461.SZ[CN_EXCHANGE]" in degraded_message

@@ -510,11 +510,11 @@ def _detect_dividends(
 
     返回 `(detected, skipped, degraded, fetch_failed)`：`skipped` 是「公告有效但因 `div_cash`
     缺失/非正（含 akshare 缺发放日取数层归一 None）而**刻意不建事件**」或「产品级不可检测
-    （akshare 场内源未覆盖 / 场内代码缺 .SH/.SZ 后缀）」的留痕（公告级按 `(产品, 除息日)`
-    去重）；`degraded` 是「explicit 配置命中但判据不满足，或场内强制现金缺可用 pay_date，
-    **建了 pending 但未锁定类型/日期**」的留痕（按 `(产品, 除息日, 组合, 平台)` 去重）；
-    `fetch_failed` 是取数异常（源级错误，`product_code/market/reason`）的产品级留痕。
-    三者均供任务日志可见。
+    （akshare 场内源未覆盖 / 场内代码缺 .SH/.SZ 后缀）」的留痕（公告级按 `(产品, 市场, 除息日)`
+    去重，跳过/回退条目均带 `market`，同 code 双市场互不覆盖）；`degraded` 是「explicit 配置
+    命中但判据不满足，或场内强制现金缺可用 pay_date，**建了 pending 但未锁定类型/日期**」
+    的留痕（按 `(产品, 市场, 除息日, 组合, 平台)` 去重）；`fetch_failed` 是取数异常
+    （源级错误，`product_code/market/reason`）的产品级留痕。三者均供任务日志可见。
 
     **为什么是「不建事件」而不是「建一条待补录的事件」**（#771）：
     - 建事件需要新状态（或复用 pending + 一个标记列），而 pending 正是病灶本身——
@@ -531,8 +531,9 @@ def _detect_dividends(
     累计净值降级同一手法——不改 status、不改 records，只让终态可见）。红利本身仍
     可由用户按公告手工录入（走服务层校验，正数即通过）。
 
-    幂等性不变：`div_cash` 修复后重跑检测，同 `(组合, 产品, 除息日, 平台)` 仍由
-    `existing` 判据去重，不重复建；跳过留痕同样按 `(产品, 除息日)` 去重。
+    幂等性不变：`div_cash` 修复后重跑检测，同 `(组合, 产品, 市场, 除息日, 平台)` 仍由
+    `existing` 判据去重（#461：事件以 `event.market` 为边界，一码双市场各建各的，不互相
+    覆盖），不重复建；跳过留痕同样按 `(产品, 市场, 除息日)` 去重。
 
     **同日公告（#766）**：`ex_date == record_date` 是场外分红最常见形态，检测器
     放行并建 `dividend_pending`。死锁（闸门阻断除息日快照 ↔ 确认需除息日基数
@@ -569,6 +570,7 @@ def _detect_dividends(
                 # akshare_client 仅有场外分红接口，无场内分红源：不误调 get_fund_div_otc
                 skipped.append({
                     "product_code": product.code,
+                    "market": product.market,
                     "reason": "akshare 场内分红源暂未覆盖，未建事件",
                 })
                 continue
@@ -576,6 +578,7 @@ def _detect_dividends(
                 # 机器码按 #705 约定自带 .SH/.SZ；缺后缀的脏码不能拼出有效 ts_code
                 skipped.append({
                     "product_code": product.code,
+                    "market": product.market,
                     "reason": "场内产品代码缺 .SH/.SZ 后缀，未建事件",
                 })
                 continue
@@ -658,6 +661,10 @@ def _detect_dividends(
                     existing = db.query(ShareChangeEvent).filter(
                         ShareChangeEvent.portfolio_code == pos.portfolio_code,
                         ShareChangeEvent.product_code == product.code,
+                        # #461 / #1125 L2 B1：事件以 event.market 为边界——一码双市场
+                        # （同 code 的 CN_OTC 与 CN_EXCHANGE）须各自成事件，缺 market 时
+                        # 先建的市场会把另一市场误判为「已存在」而静默漏建。
+                        ShareChangeEvent.market == product.market,
                         ShareChangeEvent.ex_date == ex_date,
                         ShareChangeEvent.platform_code == pos.platform_code,
                     ).first()
@@ -668,7 +675,7 @@ def _detect_dividends(
                     if unusable_div_cash:
                         # 留痕只在「本来会建事件」时产生：无持仓/已过除息日/已有事件的
                         # 组合本来就不该有这笔分红，报出来是噪音
-                        key = (product.code, ex_date)
+                        key = (product.code, product.market, ex_date)
                         if key not in skipped_keys:
                             skipped_keys.add(key)
                             # S3：区分跳过原因文案——akshare 缺发放日由取数层归一 div_cash=None，
@@ -680,6 +687,7 @@ def _detect_dividends(
                                 skip_reason = "每份分红金额缺失或非正，未建事件；请核对公告后手工录入"
                             skipped.append({
                                 "product_code": product.code,
+                                "market": product.market,
                                 "ex_date": ex_date.isoformat(),
                                 "div_cash": div_cash,
                                 "reason": skip_reason,
@@ -717,11 +725,15 @@ def _detect_dividends(
                             cash_pay_date = pay_date
                         if degraded_reason is not None:
                             notes = f"自动检测：{source_note}（场内强制现金回退待定：{degraded_reason}）"
-                            dkey = (product.code, ex_date, pos.portfolio_code, pos.platform_code)
+                            dkey = (
+                                product.code, product.market, ex_date,
+                                pos.portfolio_code, pos.platform_code,
+                            )
                             if dkey not in degraded_keys:
                                 degraded_keys.add(dkey)
                                 degraded.append({
                                     "product_code": product.code,
+                                    "market": product.market,
                                     "ex_date": ex_date.isoformat(),
                                     "portfolio_code": pos.portfolio_code,
                                     "platform_code": pos.platform_code,
@@ -772,11 +784,15 @@ def _detect_dividends(
                                 cash_pay_date = None
                                 share_confirm_date = None
                                 notes = f"自动检测：{source_note}（explicit {method} 回退待定：{degraded_reason}）"
-                                dkey = (product.code, ex_date, pos.portfolio_code, pos.platform_code)
+                                dkey = (
+                                    product.code, product.market, ex_date,
+                                    pos.portfolio_code, pos.platform_code,
+                                )
                                 if dkey not in degraded_keys:
                                     degraded_keys.add(dkey)
                                     degraded.append({
                                         "product_code": product.code,
+                                        "market": product.market,
                                         "ex_date": ex_date.isoformat(),
                                         "portfolio_code": pos.portfolio_code,
                                         "platform_code": pos.platform_code,
@@ -891,18 +907,27 @@ def _join_warnings(warnings: List[dict]) -> str:
     )
 
 
+def _product_market_label(item: dict) -> str:
+    """留痕条目的产品标签：带 `market` 时输出 `产品[市场]`（#1125 L2 B1：同 code 双市场
+    的跳过/回退条目须能凭标签区分），缺 `market` 的旧形态保持 `产品`。"""
+    code = item.get("product_code", "?")
+    market = item.get("market")
+    return f"{code}[{market}]" if market else code
+
+
 def _format_dividend_skip(item: dict) -> str:
     """`dividends_skipped` 条目的终态标签。
 
     公告级跳过含 ex_date/div_cash（形态照旧）；#1066 的产品级跳过（akshare 场内源未覆盖、
-    场内代码缺后缀）没有公告日期，只输出 产品（原因）。
+    场内代码缺后缀）没有公告日期，只输出 产品[市场]（原因）。
     """
+    product = _product_market_label(item)
     if item.get("ex_date"):
         return (
-            f"{item.get('product_code', '?')}@{item.get('ex_date', '?')} "
+            f"{product}@{item.get('ex_date', '?')} "
             f"div_cash={item.get('div_cash')}（{item.get('reason', '金额不可用')}）"
         )
-    return f"{item.get('product_code', '?')}（{item.get('reason', '未建事件')}）"
+    return f"{product}（{item.get('reason', '未建事件')}）"
 
 
 def _derive_log_fields(
@@ -939,7 +964,18 @@ def _derive_log_fields(
         # 分红跳过（#771）同理：公告有效但金额不可用，未建事件不是失败，不记不静默。
         degraded = result.get("degraded_products") or []
         skipped_dividends = result.get("dividends_skipped") or []
+        # #1066：分红检测取数异常（源级错误），产品级留痕，不改 status/records。
+        # #1125 L2 S2：该段是失败信号，前置在 error_message 段首——长前段（累计净值降级
+        # / 分红跳过 / 回退待定）在 ERROR_MESSAGE_MAX 截断下不得把它整体挤出。
+        fetch_failed = result.get("dividends_fetch_failed") or []
         segments = []
+        if fetch_failed:
+            segments.append(
+                "分红检测取数失败: " + "; ".join(
+                    f"{item.get('product_code', '?')}（{item.get('reason', '未知错误')}）"
+                    for item in fetch_failed
+                )
+            )
         if degraded:
             segments.append(
                 f"累计净值降级: {', '.join(degraded)}（本批未取到累计净值，已有值保留）"
@@ -956,19 +992,10 @@ def _derive_log_fields(
         if degraded_dividends:
             segments.append(
                 "分红回退待定: " + "; ".join(
-                    f"{item.get('product_code', '?')}@{item.get('ex_date', '?')} "
+                    f"{_product_market_label(item)}@{item.get('ex_date', '?')} "
                     f"{item.get('portfolio_code', '?')}#{item.get('platform_code', '?')} "
                     f"（{item.get('config_method', '?')} → {item.get('reason', '?')}）"
                     for item in degraded_dividends
-                )
-            )
-        # #1066：分红检测取数异常（源级错误），产品级留痕，不改 status/records
-        fetch_failed = result.get("dividends_fetch_failed") or []
-        if fetch_failed:
-            segments.append(
-                "分红检测取数失败: " + "; ".join(
-                    f"{item.get('product_code', '?')}（{item.get('reason', '未知错误')}）"
-                    for item in fetch_failed
                 )
             )
         error_message = (" | ".join(segments)[:ERROR_MESSAGE_MAX] if segments else None)
