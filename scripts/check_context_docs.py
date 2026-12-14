@@ -214,7 +214,8 @@ def resolve_anchor(root: Path, name: str, path: str) -> list[str]:
     刻意不做 basename 模糊匹配（实测 5 处同名 basename 就是这条规则的存在理由）。
     """
     hits = []
-    for base in MODULE_BASES.get(name, DOC_BASES):
+    # 模块候选表不含仓库根空前缀：这里统一按「先仓库根、再模块根候选表」展开。
+    for base in ("", *MODULE_BASES.get(name, DOC_BASES)):
         candidate = (root / (base + path)).resolve()
         if not candidate.is_relative_to(root) or not candidate.is_file():
             continue

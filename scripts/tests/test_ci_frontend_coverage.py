@@ -539,8 +539,9 @@ class TestDenominatorRatchet:
         files = denominator_files(vitest_config)
         assert len(files) == SF_MIN_HIGH_WATER, (
             f"coverage.include∖exclude 现在命中 {len(files)} 个文件，高水位钉的是 {SF_MIN_HIGH_WATER}。"
-            "扩张分母须同批改三处：本测试的 SF_MIN_HIGH_WATER、ci.yml 的 LCOV_SF_MIN、"
-            f"以及 frontend/AGENTS.md §3 的口径说明。实际文件集：{sorted(files)}"
+            "扩张分母须同批改两处机器事实：本测试的 SF_MIN_HIGH_WATER 与 ci.yml 的 LCOV_SF_MIN；"
+            "只有 hooks/stores/api 等分母范围或成文缺口结论改变时才更新 frontend/AGENTS.md §3。"
+            f"实际文件集：{sorted(files)}"
         )
         assert not any(f.startswith("src/lib/api/") for f in files), sorted(files)
         assert not any(".test." in f for f in files), sorted(files)
