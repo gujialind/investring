@@ -11,6 +11,7 @@ import {
 import { Position, PositionCreate, PositionUpdate } from "@/types/position";
 import { HoldingsByProductResponse, HoldingsByPlatformResponse } from "@/types/holding";
 import { PaginatedResponse } from "@/types/common";
+import type { HoldingReturnPeriod } from "@/types/product";
 
 // #976：可用现金更新响应（computed_value 已随迁移 0030 退役）
 export interface CashPositionUpdateResponse {
@@ -173,10 +174,11 @@ export const positionApi = {
     }),
 
   // #595 组合详情页双视图：按产品 / 按平台聚合
-  getHoldingsByProduct: (portfolioCode: string) =>
+  getHoldingsByProduct: (portfolioCode: string, returnPeriod: HoldingReturnPeriod = "y1") =>
     request<HoldingsByProductResponse>({
       method: "GET",
       url: `/positions/portfolio/${portfolioCode}/holdings/by-product`,
+      params: { return_period: returnPeriod },
     }),
 
   getHoldingsByPlatform: (portfolioCode: string) =>

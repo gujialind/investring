@@ -137,9 +137,32 @@ function PortfolioDetailInner() {
   const isDeletable = portfolio.status === "draft" || portfolio.status === "closed";
   const allocation = buildAllocation(positions, assetClasses, theme);
 
+  const entryNav = (
+    <nav
+      aria-label="组合详情入口"
+      data-testid="portfolio-detail-links"
+      className="order-3 flex flex-wrap gap-2"
+    >
+      <Button asChild variant="outline">
+        <Link href={`/portfolio/${code}?tab=investors`}>
+          <Users className="mr-2 h-4 w-4" />
+          投资人
+        </Link>
+      </Button>
+      {!isDraft && (
+        <Button asChild variant="outline">
+          <Link href={`/portfolio/${code}/trades`}>
+            <ArrowRightLeft className="mr-2 h-4 w-4" />
+            交易记录
+          </Link>
+        </Button>
+      )}
+    </nav>
+  );
+
   return (
     <MainLayout>
-      <div className="space-y-6">
+      <div className="mx-auto w-full max-w-[1600px] space-y-6">
         {snapshotError && (
           <QueryErrorState
             error={snapshotErr}
@@ -251,69 +274,68 @@ function PortfolioDetailInner() {
                   </div>
                 </div>
 
-                <div data-testid="portfolio-detail-holdings">
-                  <PortfolioHoldings
-                    portfolioCode={code}
-                    basePath="/portfolio"
-                    assetClasses={assetClasses}
-                    displayConfig={portfolio.display_config}
-                    dimensionRules={assetClassDict?.dimension_rules}
-                    view={view}
-                    onViewChange={handleViewChange}
-                    subDimOverrides={subDimOverrides}
-                    onSubDimToggle={handleSubDimToggle}
-                    variant="desktop"
-                    action={
-                      isAdmin ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setDisplayConfigOpen(true)}
-                        >
-                          <Settings2 className="mr-2 h-4 w-4" />
-                          分组维度
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                  <DisplayConfigDialog
-                    open={displayConfigOpen}
-                    onOpenChange={setDisplayConfigOpen}
-                    portfolioCode={code}
-                    currentConfig={portfolio.display_config}
-                  />
-                </div>
+                <div className="flex min-w-0 flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_376px] xl:items-start">
+                  <div data-testid="portfolio-detail-main-column" className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
+                    <div data-testid="portfolio-detail-holdings" className="order-1 min-w-0">
+                      <PortfolioHoldings
+                        portfolioCode={code}
+                        basePath="/portfolio"
+                        assetClasses={assetClasses}
+                        displayConfig={portfolio.display_config}
+                        dimensionRules={assetClassDict?.dimension_rules}
+                        view={view}
+                        onViewChange={handleViewChange}
+                        subDimOverrides={subDimOverrides}
+                        onSubDimToggle={handleSubDimToggle}
+                        variant="desktop"
+                        action={
+                          isAdmin ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDisplayConfigOpen(true)}
+                            >
+                              <Settings2 className="mr-2 h-4 w-4" />
+                              分组维度
+                            </Button>
+                          ) : undefined
+                        }
+                      />
+                      <DisplayConfigDialog
+                        open={displayConfigOpen}
+                        onOpenChange={setDisplayConfigOpen}
+                        portfolioCode={code}
+                        currentConfig={portfolio.display_config}
+                      />
+                    </div>
 
-                <div data-testid="portfolio-detail-performance">
-                  <PerformanceMetrics data={performance} variant="desktop" />
+                    {entryNav}
+                  </div>
+
+                  <aside
+                    data-testid="portfolio-detail-aside"
+                    aria-label="绩效与组合信息"
+                    className="contents min-w-0 xl:sticky xl:top-24 xl:block xl:max-h-[calc(100dvh-7rem)] xl:space-y-4 xl:overflow-y-auto xl:overscroll-contain"
+                  >
+                    <div data-testid="portfolio-detail-performance" className="order-2">
+                      <PerformanceMetrics data={performance} variant="desktop" compactAside />
+                    </div>
+                    <div data-testid="portfolio-detail-info" className="order-4">
+                      <PortfolioInfoCard portfolio={portfolio} />
+                    </div>
+                  </aside>
                 </div>
 
               </>
             )}
-
-            <nav
-              aria-label="组合详情入口"
-              data-testid="portfolio-detail-links"
-              className="flex flex-wrap gap-2"
-            >
-              <Button asChild variant="outline">
-                <Link href={`/portfolio/${code}?tab=investors`}>
-                  <Users className="mr-2 h-4 w-4" />
-                  投资人
-                </Link>
-              </Button>
-              {!isDraft && (
-                <Button asChild variant="outline">
-                  <Link href={`/portfolio/${code}/trades`}>
-                    <ArrowRightLeft className="mr-2 h-4 w-4" />
-                    交易记录
-                  </Link>
-                </Button>
-              )}
-            </nav>
-
-            <PortfolioInfoCard portfolio={portfolio} />
           </div>
+        )}
+
+        {(isDraft || isLedger || showInvestors) && (
+          <>
+            {entryNav}
+            <PortfolioInfoCard portfolio={portfolio} />
+          </>
         )}
       </div>
     </MainLayout>

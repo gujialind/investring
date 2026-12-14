@@ -1,3 +1,5 @@
+import type { HoldingReturnPeriod, ProductReturnReason } from "@/types/product";
+
 /**
  * #595 组合详情页双视图：按产品 / 按平台聚合响应类型
  * （对齐 backend/app/schemas/position.py 的 Holdings* 响应模型）。
@@ -43,6 +45,16 @@ export interface HoldingProductAggregate {
   daily_profit: number | null;
   /** 累计收益（含已实现，#598 口径）；无市值快照时 null（前端可空占位） */
   cumulative_profit: number | null;
+  /** 所选区间的产品净值涨幅（百分数，非投资人持仓收益）；空值时看 return_reason */
+  interval_return: number | null;
+  return_reason: ProductReturnReason | null;
+  return_basis: "accumulated" | "unit" | "price" | null;
+  /** 区间收益所用净值序列的最新日期 */
+  return_as_of: string | null;
+  latest_value_date: string | null;
+  /** 最新行情日涨跌幅（百分数，price_record.pct_change）；现金/在途为 null */
+  daily_change_percent: number | null;
+  nav_lag_days: number | null;
   platforms: HoldingProductPlatformSlice[];
 }
 
@@ -53,6 +65,7 @@ export interface HoldingsByProductResponse {
   total_market_value: number;
   /** 在途虚拟产品市值合计（#595 评审决策补回在途聚合卡；0 = 无在途） */
   in_transit_market_value: number;
+  return_period: HoldingReturnPeriod;
   products: HoldingProductAggregate[];
 }
 

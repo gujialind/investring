@@ -18,6 +18,9 @@ export function returnWindowLabel(key: ReturnWindowKey): string {
   return RETURN_WINDOW_LABELS[key];
 }
 
+/** 组合持仓产品业绩五档（#992）；标签仍走 returnWindowLabel 单点。 */
+export const HOLDING_RETURN_WINDOWS = ["m1", "m3", "y1", "y3", "ytd"] as const satisfies readonly ReturnWindowKey[];
+
 const NAV_RANGE_WINDOW: Record<NavAnalysisRange, ReturnWindowKey> = {
   "1m": "m1",
   "3m": "m3",

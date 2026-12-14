@@ -28,11 +28,14 @@ from dateutil.relativedelta import relativedelta
 FIXED_INTERVAL_KEYS = ("m1", "m3", "m6", "y1", "y3")
 # 产品列表三窗（`GET /api/products` 的 return_period 取值集）
 SUMMARY_INTERVAL_KEYS = ("m3", "y1", "y3")
+# 组合持仓产品业绩五档（#992）：复用同一窗口锚点，不另立词汇表。
+HOLDING_RETURN_KEYS = ("m1", "m3", "y1", "y3", "ytd")
 
 # ---- 路由 / 响应枚举 ----
 # Literal 必须写字面量参数（不能由上面的元组构造），FastAPI 才能生成与改动前逐字一致的 enum。
 
 SummaryReturnPeriod = Literal["m3", "y1", "y3"]
+HoldingReturnPeriod = Literal["m1", "m3", "y1", "y3", "ytd"]
 NavCurveRange = Literal["1m", "3m", "6m", "1y"]
 ReturnMissingReason = Literal["missing", "history_insufficient", "not_applicable", "invalid_base"]
 

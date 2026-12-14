@@ -5725,6 +5725,23 @@
               ],
               "title": "Snapshot Date"
             }
+          },
+          {
+            "name": "return_period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "m1",
+                "m3",
+                "y1",
+                "y3",
+                "ytd"
+              ],
+              "type": "string",
+              "default": "y1",
+              "title": "Return Period"
+            }
           }
         ],
         "responses": {
@@ -11414,6 +11431,91 @@
             ],
             "title": "Cumulative Profit"
           },
+          "interval_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Return"
+          },
+          "return_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "history_insufficient",
+                  "not_applicable",
+                  "invalid_base"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Reason"
+          },
+          "return_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Basis"
+          },
+          "return_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return As Of"
+          },
+          "latest_value_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Value Date"
+          },
+          "daily_change_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Change Percent"
+          },
+          "nav_lag_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Lag Days"
+          },
           "platforms": {
             "items": {
               "$ref": "#/components/schemas/HoldingProductPlatformSlice"
@@ -11597,6 +11699,18 @@
           "in_transit_market_value": {
             "type": "number",
             "title": "In Transit Market Value"
+          },
+          "return_period": {
+            "type": "string",
+            "enum": [
+              "m1",
+              "m3",
+              "y1",
+              "y3",
+              "ytd"
+            ],
+            "title": "Return Period",
+            "default": "y1"
           },
           "products": {
             "items": {

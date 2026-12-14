@@ -9,32 +9,106 @@ import {
 
 async function expectSectionOrder(page: Page, expected: string[]) {
   const selector = expected.map((id) => `[data-testid="${id}"]`).join(',');
-  const actual = await page.locator(selector).evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute('data-testid')),
-  );
-  expect(actual).toEqual(expected);
+  await expect.poll(async () =>
+    page.locator(selector).evaluateAll((elements, ids) => {
+      const byId = new Map(elements.map((element) => [
+        element.getAttribute('data-testid'),
+        element.getBoundingClientRect(),
+      ]));
+      const rects = ids.map((id) => byId.get(id));
+      if (rects.some((rect) => !rect || rect.height === 0)) return false;
+      return rects.every((rect, index) =>
+        index === 0 || rect!.top >= rects[index - 1]!.bottom - 1,
+      );
+    }, expected),
+  ).toBe(true);
   for (const id of expected) {
     await expect(page.getByTestId(id)).toBeVisible();
   }
 }
 
-test('活跃组合详情按资产与净值、持仓、绩效、入口、口径卡顺序展开', async ({
+test('活跃组合详情：窄屏保持原顺序，≥1280px 为固定右栏且绩效在组合信息上方', async ({
   page,
 }, testInfo) => {
-  await gotoPortfolioDetail(page, E2E_ACTIVE);
-  const expected = [
-    'portfolio-detail-stats',
-    'portfolio-detail-assets',
-    'portfolio-detail-nav',
-    'portfolio-detail-holdings',
-    'portfolio-detail-performance',
-    ...(testInfo.project.name === 'chromium' ? ['portfolio-detail-links'] : []),
-    'portfolio-info-card',
-  ];
-  await expectSectionOrder(page, expected);
+  if (testInfo.project.name === 'chromium') {
+    for (const width of [1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await gotoPortfolioDetail(page, E2E_ACTIVE);
+      await expect(page.getByTestId('holding-product-table').first()).toBeVisible({ timeout: 15_000 });
+
+      if (width < 1280) {
+        await expectSectionOrder(page, [
+          'portfolio-detail-stats',
+          'portfolio-detail-holdings',
+          'portfolio-detail-performance',
+          'portfolio-detail-links',
+          'portfolio-info-card',
+        ]);
+        const holdingsTop = await page.getByTestId('portfolio-detail-holdings')
+          .evaluate((element) => element.getBoundingClientRect().top);
+        for (const id of ['portfolio-detail-assets', 'portfolio-detail-nav']) {
+          const bottom = await page.getByTestId(id)
+            .evaluate((element) => element.getBoundingClientRect().bottom);
+          expect(bottom).toBeLessThanOrEqual(holdingsTop + 1);
+        }
+      } else {
+        const geometry = await page.evaluate(() => {
+          const rect = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+          const holdings = rect('portfolio-detail-holdings');
+          const links = rect('portfolio-detail-links');
+          const performance = rect('portfolio-detail-performance');
+          const info = rect('portfolio-detail-info');
+          const aside = rect('portfolio-detail-aside');
+          return {
+            holdingsRight: holdings.right,
+            linksTop: links.top,
+            performanceLeft: performance.left,
+            performanceTop: performance.top,
+            performanceBottom: performance.bottom,
+            linksGap: links.top - holdings.bottom,
+            infoTop: info.top,
+            asideWidth: aside.width,
+            documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          };
+        });
+        expect(geometry.performanceLeft).toBeGreaterThan(geometry.holdingsRight);
+        expect(geometry.performanceTop).toBeLessThan(geometry.linksTop);
+        expect(geometry.linksGap, '主栏入口与持仓之间保留间距').toBeGreaterThanOrEqual(8);
+        expect(geometry.infoTop).toBeGreaterThanOrEqual(geometry.performanceBottom - 1);
+        expect(geometry.asideWidth).toBeGreaterThanOrEqual(374);
+        expect(geometry.asideWidth).toBeLessThanOrEqual(378);
+        expect(geometry.documentOverflow, '页面不得被账表撑出整页横滚').toBeLessThanOrEqual(1);
+
+        await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight * 0.45));
+        await expect.poll(async () => {
+          const box = await page.getByTestId('portfolio-detail-aside').boundingBox();
+          return box?.y ?? -1;
+        }).toBeGreaterThan(70);
+        const before = await page.getByTestId('portfolio-detail-aside').boundingBox();
+        await page.evaluate(() => window.scrollBy(0, 500));
+        await page.waitForTimeout(150);
+        const after = await page.getByTestId('portfolio-detail-aside').boundingBox();
+        expect(before).not.toBeNull();
+        expect(after).not.toBeNull();
+        expect(after!.y).toBeGreaterThan(70);
+        expect(Math.abs(after!.y - before!.y), '继续滚动时右栏应 sticky 在相近视口位置').toBeLessThanOrEqual(24);
+      }
+    }
+  } else {
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    await expectSectionOrder(page, [
+      'portfolio-detail-stats',
+      'portfolio-detail-assets',
+      'portfolio-detail-nav',
+      'portfolio-detail-holdings',
+      'portfolio-detail-performance',
+      'portfolio-info-card',
+    ]);
+    await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
+  }
 });
 
-test('组合口径卡只读展示成立日期、类型、状态与代码，桌面入口沿用既有路由', async ({
+test('组合信息卡只读展示成立日期、类型、状态与代码，桌面入口沿用既有路由', async ({
   page,
 }, testInfo) => {
   await gotoPortfolioDetail(page, E2E_ACTIVE);
@@ -59,6 +133,9 @@ test('组合口径卡只读展示成立日期、类型、状态与代码，桌�
     await expect(
       page.getByTestId('portfolio-investors-table').or(page.getByTestId('portfolio-investors-cards')),
     ).toBeVisible();
+    await expect(page.getByTestId('portfolio-detail-links')).toBeVisible();
+    await expect(page.getByTestId('portfolio-info-card')).toBeVisible();
+    await expect(page.getByTestId('portfolio-detail-aside')).toHaveCount(0);
   } else {
     await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
   }

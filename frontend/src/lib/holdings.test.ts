@@ -40,6 +40,13 @@ function makeProduct(overrides: Partial<HoldingProductAggregate>): HoldingProduc
     holding_profit_percent: 1,
     daily_profit: 0.5,
     cumulative_profit: 1,
+    interval_return: 12.34,
+    return_reason: null,
+    return_basis: "accumulated",
+    return_as_of: "2025-12-01",
+    latest_value_date: "2025-12-01",
+    daily_change_percent: 0.56,
+    nav_lag_days: 0,
     platforms: [],
     ...overrides,
   };

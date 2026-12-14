@@ -38,7 +38,7 @@ export default function PortfolioInfoCard({
   return (
     <Card data-testid="portfolio-info-card">
       <CardHeader className={variant === "mobile" ? "p-3" : undefined}>
-        <CardTitle>组合口径</CardTitle>
+        <CardTitle>组合信息</CardTitle>
       </CardHeader>
       <CardContent className={variant === "mobile" ? "p-3 pt-0" : undefined}>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3">

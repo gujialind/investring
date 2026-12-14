@@ -2,6 +2,8 @@ from pydantic import BaseModel
 from typing import List, Optional
 from datetime import date, datetime
 
+from app.constants.return_periods import HoldingReturnPeriod, ReturnMissingReason
+
 
 class PositionBase(BaseModel):
     portfolio_code: str
@@ -138,6 +140,14 @@ class HoldingProductAggregate(BaseModel):
     holding_profit_percent: Optional[float] = None
     daily_profit: Optional[float] = None
     cumulative_profit: Optional[float] = None
+    # #992 产品业绩（与上述投资人收益金额严格分栏）：百分数，非持仓收益率。
+    interval_return: Optional[float] = None
+    return_reason: Optional[ReturnMissingReason] = None
+    return_basis: Optional[str] = None
+    return_as_of: Optional[date] = None
+    latest_value_date: Optional[date] = None
+    daily_change_percent: Optional[float] = None
+    nav_lag_days: Optional[int] = None
     platforms: List[HoldingProductPlatformSlice]
 
 
@@ -153,6 +163,7 @@ class HoldingsByProductResponse(BaseModel):
     snapshot_date: Optional[date] = None
     total_market_value: float
     in_transit_market_value: float
+    return_period: HoldingReturnPeriod = "y1"
     products: List[HoldingProductAggregate]
 
 

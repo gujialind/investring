@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { AssetClassificationItem } from "@/types/asset-classification";
@@ -16,6 +16,10 @@ import {
 import { assetClassColor, inTransitColor, otherColor } from "@/lib/colors";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { CASH_PRODUCT_CODE, PSEUDO_IN_TRANSIT_CODE } from "@/lib/allocation";
+import { productReturnBasisLabel, productReturnReasonLabel } from "@/lib/navBasis";
+import { HOLDING_RETURN_WINDOWS, returnWindowLabel } from "@/lib/returnPeriods";
+import { formatDate } from "@/lib/utils";
+import type { HoldingReturnPeriod } from "@/types/product";
 import {
   buildCardPercentMap,
   buildProductSections,
@@ -41,6 +45,7 @@ import {
   cn,
   formatCurrency,
   formatNumber,
+  formatReturnRate,
   formatSignedCurrency,
   getReturnColorClass,
   largestRemainderPercents,
@@ -60,6 +65,18 @@ import InfoTip from "./InfoTip";
 import LoadingState from "./LoadingState";
 import ProductCell from "./ProductCell";
 import QueryErrorState from "./QueryErrorState";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 
 interface PortfolioHoldingsProps {
   portfolioCode: string;
@@ -104,21 +121,113 @@ export function cardGridClass(
   return layout === "product-rows" ? "divide-y divide-border" : "space-y-2.5";
 }
 
-const PRODUCT_TABLE_CLASS = "table-fixed min-w-[960px]";
+const PRODUCT_TABLE_STYLE = {
+  width: "calc(clamp(280px, 30cqw, 344px) + 672px)",
+} as const;
+
+const HOLDING_RETURN_TIP = "产品净值区间涨幅，不含投资人买卖时点；非年化，非投资人持仓收益。";
+
+function HoldingReturnPeriodSelect({
+  value,
+  onChange,
+  labelSuffix,
+}: {
+  value: HoldingReturnPeriod;
+  onChange: (value: HoldingReturnPeriod) => void;
+  labelSuffix?: string;
+}) {
+  return (
+    <span className="inline-flex items-center justify-end whitespace-nowrap">
+      <Select value={value} onValueChange={(next) => onChange(next as HoldingReturnPeriod)}>
+        <SelectTrigger
+          className="h-8 w-auto gap-0.5 rounded-sm border-0 bg-transparent px-1 text-sm font-medium text-inherit shadow-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:opacity-70"
+          aria-label={`选择持仓产品业绩区间${labelSuffix ? `：${labelSuffix}` : ""}，当前${returnWindowLabel(value)}`}
+          data-testid="holding-return-period"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {HOLDING_RETURN_WINDOWS.map((key) => (
+            <SelectItem key={key} value={key}>{returnWindowLabel(key)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <InfoTip label="查看持仓产品业绩口径" content={HOLDING_RETURN_TIP} triggerClassName="-ml-1 h-8 w-8" />
+    </span>
+  );
+}
+
+function HoldingIntervalReturn({
+  product,
+  period,
+  snapshotDate,
+}: {
+  product: HoldingProductAggregate;
+  period: HoldingReturnPeriod;
+  snapshotDate?: string | null;
+}) {
+  const value = product.interval_return;
+  const reason = value == null
+    ? productReturnReasonLabel(product.return_reason ?? "missing")
+    : null;
+  const label = returnWindowLabel(period);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="rounded-sm text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`查看${product.product_name || product.product_code}${label}产品业绩与截止日期${reason ? `：${reason}` : ""}`}
+          data-testid="holding-interval-return"
+        >
+          <span className={cn("block whitespace-nowrap", getReturnColorClass(value))}>
+            {formatReturnRate(value)}
+          </span>
+          {reason && (
+            <span className="block text-xs font-normal text-muted-foreground">{reason}</span>
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] space-y-2 text-sm leading-5.5" data-testid="holding-return-info">
+        <p className="font-medium">{product.product_name || product.product_code}</p>
+        <p>{label}产品净值涨幅：{formatReturnRate(value)}</p>
+        <p>计算口径：{productReturnBasisLabel(product.return_basis)}</p>
+        <p>收益截止日：{product.return_as_of ? formatDate(product.return_as_of) : "暂无行情"}</p>
+        <p>最新行情日：{product.latest_value_date ? formatDate(product.latest_value_date) : "暂无行情"}</p>
+        <p>
+          估值滞后配置：{product.nav_lag_days == null
+            ? "暂无"
+            : `T-${product.nav_lag_days} 个交易日`}
+        </p>
+        {snapshotDate && <p>持仓快照日：{formatDate(snapshotDate)}</p>}
+        {reason && (
+          <p>
+            {reason}
+            {product.return_reason === "history_insufficient"
+              ? "：不以成立以来收益替代完整区间。"
+              : "。"}
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">{HOLDING_RETURN_TIP} 按所示净值口径的期末与期初比值计算，不是严格分红再投资总回报。</p>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 function HoldingTableColgroup() {
   return (
     <colgroup>
-      <col />
-      <col className="w-44" />
-      <col className="w-28" />
-      <col className="w-40" />
-      <col className="w-48" />
+      <col style={{ width: "clamp(280px, 30cqw, 344px)" }} />
+      <col style={{ width: 144 }} />
+      <col style={{ width: 72 }} />
+      <col style={{ width: 144 }} />
+      <col style={{ width: 176 }} />
+      <col style={{ width: 136 }} />
     </colgroup>
   );
 }
 
-/** 桌面在途资金只读行：与产品账表共用同一五列轨，收益两列留空。 */
+/** 桌面在途资金只读行：与产品账表共用同一六列轨，收益三列留空。 */
 function DesktopInTransitRow({
   marketValue,
   percent,
@@ -131,8 +240,9 @@ function DesktopInTransitRow({
     <Table
       data-testid="holding-intransit-table"
       aria-label="在途资金"
-      className={PRODUCT_TABLE_CLASS}
-      containerClassName="mt-3 lg:max-h-none"
+      className="table-fixed"
+      style={PRODUCT_TABLE_STYLE}
+      containerClassName="mt-3 [container-type:inline-size] lg:max-h-none"
     >
       <HoldingTableColgroup />
       {/* 视觉不新增表头；sr-only 列头仅提供读屏列语义，lg:absolute 抵消 TableHeader 的 sticky */}
@@ -143,6 +253,7 @@ function DesktopInTransitRow({
           <TableHead scope="col">占比</TableHead>
           <TableHead scope="col">累计收益</TableHead>
           <TableHead scope="col">最新收益</TableHead>
+          <TableHead scope="col">区间产品业绩</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -165,6 +276,7 @@ function DesktopInTransitRow({
           <TableCell data-testid="holding-ratio-value" className="number-cell">
             {percent.toFixed(1)}%
           </TableCell>
+          <TableCell />
           <TableCell />
           <TableCell />
         </TableRow>
@@ -247,18 +359,25 @@ function DesktopProductTable({
   percentOf,
   snapshotDate,
   productLinkPrefix,
+  returnPeriod,
+  onReturnPeriodChange,
+  sectionLabel,
 }: {
   products: HoldingProductAggregate[];
   percentOf: (product: HoldingProductAggregate) => number;
   snapshotDate?: string | null;
   productLinkPrefix: string;
+  returnPeriod: HoldingReturnPeriod;
+  onReturnPeriodChange: (period: HoldingReturnPeriod) => void;
+  sectionLabel: string;
 }) {
   const mmdd = holdingSnapshotMmdd(snapshotDate);
   return (
     <Table
       data-testid="holding-product-table"
-      className={PRODUCT_TABLE_CLASS}
-      containerClassName="lg:max-h-none"
+      className="table-fixed"
+      style={PRODUCT_TABLE_STYLE}
+      containerClassName="[container-type:inline-size] lg:max-h-none"
     >
       <HoldingTableColgroup />
       <TableHeader className="lg:static lg:bg-background">
@@ -274,6 +393,13 @@ function DesktopProductTable({
           </TableHead>
           <TableHead className="number-cell">
             最新收益{mmdd ? `(${mmdd})` : ""}
+          </TableHead>
+          <TableHead className="number-cell">
+            <HoldingReturnPeriodSelect
+              value={returnPeriod}
+              onChange={onReturnPeriodChange}
+              labelSuffix={sectionLabel}
+            />
           </TableHead>
         </TableRow>
       </TableHeader>
@@ -328,7 +454,27 @@ function DesktopProductTable({
                   !isCash && getReturnColorClass(product.daily_profit),
                 )}
               >
-                {isCash ? null : formatHoldingProfit(product.daily_profit)}
+                {!isCash && (
+                  <span className="inline-flex items-baseline justify-end gap-1.5 whitespace-nowrap">
+                    <span>{formatHoldingProfit(product.daily_profit)}</span>
+                    <span
+                      data-testid="holding-daily-change"
+                      className="text-xs font-normal"
+                      aria-label={`日涨跌幅 ${formatReturnRate(product.daily_change_percent)}`}
+                    >
+                      {formatReturnRate(product.daily_change_percent)}
+                    </span>
+                  </span>
+                )}
+              </TableCell>
+              <TableCell className="number-cell whitespace-nowrap">
+                {isCash ? null : (
+                  <HoldingIntervalReturn
+                    product={product}
+                    period={returnPeriod}
+                    snapshotDate={snapshotDate}
+                  />
+                )}
               </TableCell>
             </TableRow>
           );
@@ -429,6 +575,8 @@ function ProductSections({
   dimensionRules,
   subDimOverrides,
   onSubDimToggle,
+  returnPeriod,
+  onReturnPeriodChange,
 }: {
   portfolioCode: string;
   sections: HoldingProductSection[];
@@ -442,6 +590,8 @@ function ProductSections({
   dimensionRules?: DimensionRules | null;
   subDimOverrides?: SubDimOverrides | null;
   onSubDimToggle?: (classCode: string, dim: SubDimension | null) => void;
+  returnPeriod: HoldingReturnPeriod;
+  onReturnPeriodChange: (period: HoldingReturnPeriod) => void;
 }) {
   const theme = useChartTheme();
   return (
@@ -535,6 +685,9 @@ function ProductSections({
                           percentOf={percentOf}
                           snapshotDate={snapshotDate}
                           productLinkPrefix={productLinkPrefix}
+                          returnPeriod={returnPeriod}
+                          onReturnPeriodChange={onReturnPeriodChange}
+                          sectionLabel={`${section.name}-${g.name}`}
                         />
                       ) : (
                         g.products.map((p) => (
@@ -581,7 +734,10 @@ export default function PortfolioHoldings({
   action,
   variant,
 }: PortfolioHoldingsProps) {
-  const productQuery = useHoldingsByProduct(portfolioCode, view === "product");
+  const [returnPeriod, setReturnPeriod] = useState<HoldingReturnPeriod>("y1");
+  const productQuery = useHoldingsByProduct(
+    portfolioCode, view === "product", returnPeriod,
+  );
   const platformQuery = useHoldingsByPlatform(portfolioCode, view === "platform");
   const activeQuery = view === "product" ? productQuery : platformQuery;
 
@@ -696,6 +852,8 @@ export default function PortfolioHoldings({
               dimensionRules={dimensionRules}
               subDimOverrides={subDimOverrides}
               onSubDimToggle={onSubDimToggle}
+              returnPeriod={returnPeriod}
+              onReturnPeriodChange={setReturnPeriod}
             />
             {inTransitValue > 0 && inTransitView}
           </>
