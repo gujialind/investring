@@ -51,6 +51,20 @@ READ** 下，那条**命中 0 行**的 DELETE 一样会在唯一索引上留下 
 刻意**不**重试 errno 1205（lock wait timeout）：那是「等锁超过
 `innodb_lock_wait_timeout`」，重试只是把同样的等待再来一遍并加倍负载；真因是
 长事务或锁范围过大，应当响亮失败而不是被重试盖住。
+
+接入范围与响应契约
+------------------
+当前只有 `POST /api/snapshots/generate` 的单日生成端点接入
+（`app/routers/snapshots.py::generate_snapshot`）：重试范围覆盖
+service 的 flush 与 router 的 commit；预算耗尽后继续冒到该端点既有
+`except Exception`，由 `report_unexpected` 留痕并返回 500
+`SNAPSHOT_GENERATION_FAILED`。重试层不吞异常、不改成功响应；仅在还有下一次尝试前
+`db.rollback()`，耗尽或遇到不可重试异常时不替调用点 rollback，由端点既有 except 分支处理。
+
+recalculate / catch-up / generate-next / 调度路径刻意未接：recalculate 整区间单事务，
+有 errors 时整体 rollback（响应仍可为 `200 + errors`）；catch-up 逐日 checkpoint/commit；
+generate-next 与调度路径又各有事务边界。套用前必须逐条重审，不能把它们概括成同一种
+“部分成功”；#618 的现场证据只覆盖 generate。helper 可复用不等于所有快照写端点都应自动重试。
 """
 
 from __future__ import annotations

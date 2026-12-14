@@ -36,7 +36,7 @@
 
 ## 3. 判定命令（服务器 /opt/investring 下执行）
 
-带显式初始化入口的镜像先运行 `python -m app.bootstrap status` / `check`，不得为探测运行 prepare；ready 也不证明业务数据向后兼容。发布以 `releases/<id>/` 整包保留（`images.env` digest 化引用三个镜像），判定用**目标发布自己的镜像**探测。**镜像本身只随发布保留窗口驻留**（`KEEP_RELEASES` 条 accepted + `last-known-good` + 失败现场 + 本次）：不在任何幸存发布 `images.env` 引用内的 digest 会在部署成功后被回收，见 §5「回收与磁盘水位」。判定命令：
+带显式初始化入口的镜像先运行 `python -m app.bootstrap status` / `check`，不得为探测运行 prepare；ready 也不证明业务数据向后兼容。发布以 `releases/<id>/` 整包保留（`images.env` digest 化引用三个镜像），判定用**目标发布自己的镜像**探测。**镜像本身只随发布保留窗口驻留**（`KEEP_RELEASES` 条 accepted + `last-known-good` + 失败现场 + 本次）：不在任何幸存发布 `images.env` 引用内的 digest 会在部署成功后被回收，见 §5 的「镜像回收不能只靠 `docker image prune`」「磁盘检查必须早于任何落盘」两条。判定命令：
 
 ```bash
 cd /opt/investring
@@ -145,16 +145,18 @@ commit）。
 
 ## 5. 自动化配合（deploy.yml + server_deploy.sh）
 
-CD 不构建（消费 CI `image-smoke` 产出并经 `release_bundle.py verify` 校验的发布包），服务器端由 `scripts/server_deploy.sh` 在 `flock` 内执行统一状态机：
+CD 不构建（消费 CI `image-smoke` 产出并经 `release_bundle.py verify` 校验的发布包），服务器端由 [`scripts/server_deploy.sh`](../../scripts/server_deploy.sh) 在 `flock` 内执行统一状态机。子命令与参数、目录和记录文件、退出码、保留窗口、探活/拉取参数以该脚本头部说明、常量及实际分支为唯一事实来源；workflow 侧的祖先关系与部署前检查见 [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml) 和 `scripts/deploy_ancestry.py`。本节只保留人工决策必须理解的安全条件与事故理由，具体判定与操作命令见 §2/§3、§7 和 workflow 输入，失败对照见 §7.4，不再复制一份实现台账。
 
-- **stage → preflight → activate → probe**：整包落地 `releases/<id>/`（自包含：Compose/nginx 文件、`images.env` digest 引用、bundle.json、manifest）；`sha256sum -c` 复核 + 包身份与 release-id 互证 + 按 digest 拉镜像后才进入 DB 判定；`current` 符号链接原子激活；三路探活（backend `/health`、nginx 容器内 frontend 连通、nginx HTTPS 入口）。两条宿主侧 `curl` 探活带 `--noproxy "*"`，与主机代理设置**解耦**：sshd 以 `bash -c` 执行远程命令时仍会 source `~/.bashrc`，非交互 CD 会话因此继承 `ALL_PROXY`，而 curl 对数字 IP 也交给 SOCKS 代理远程解析——探测对象会变成「代理机的 127.0.0.1」（#661）。主机侧 `no_proxy` 只是历史止血项，**不是部署前提**，换机/重装不配它也不会让部署失败。
-- **自动部署停在写库之前**（exit 4）：preflight 用目标发布自己的镜像只读探测，要求 `state=ready` 且迁移内容指纹与发布包一致；待迁移、缺表、未知 revision、探测错误一律不激活、不写库，并提示走显式 migrate。普通无待迁移发布照常自动上线，无第二位 reviewer。
-- **migrate 是显式授权动作**（workflow_dispatch `action=migrate`）：授权绑定准确发布包（release-id）与预期 DB 状态（`--expect-state` = status 的 64 位 fingerprint）；锁内重验指纹未变，`prepare` 在 MySQL `GET_LOCK` 内还会再验一次；**DDL 开始前**把状态持久化到 `state/migrate/`。失败（exit 6）不做自动回滚、不自动 downgrade，现场与 DDL 前记录保留，按 §4 人工决策。注意：fingerprint 绑定连接身份（database_identity 含账号），`expect-state` 必须取自将执行 prepare 的同一账号的 status——服务器端单账号（.env）路径天然一致（2026-09-25 演练实测）。
-- **激活后失败统一处理**（exit 5）：先落 `failed` 记录并打 `.deploy-failed` 现场标记；仅当**数据库未被本次动作改变**且上一发布对当前 DB 探出 `ready` 时，才恢复整包并重新三路探活（`restored`）；恢复条件不成立或恢复也失败时保留现场（`restore-failed`），不盲翻。DB 已迁移后禁止自动回退镜像。
-- **记录与旧任务拒绝**：`state/accepted-releases.log` 追加式（tsv：ts/kind/release/sha/run/attempt），手动回滚**不降级** auto 记录；`state/last-known-good` 仅在探活通过后推进。auto 部署在 workflow 侧验证主线祖先关系（`deploy_ancestry.py`，docs-only 提交推进 main 不误挡），并在锁内重读记录比对 `--expect-accepted` 快照——排队期间被更新任务插队的旧部署按 exit 3 拒绝。
-- **回收与磁盘水位**：`mark_success` 在探活通过之后按「被删发布独占、且无幸存发布引用」的 digest 显式 `docker rmi`。`docker image prune -f` 单独不够——发布按 `images.env` 的 digest 引用拉取，落地镜像始终带 digest，而 prune 的判据是「无 tag 的 dangling 层」，对这类镜像恒不成立（#662 的生产形态：249 张 / 31.87GB 打满 40G 根盘）。`current`、`last-known-good` 与失败现场（`.deploy-failed`）的镜像恒被保护；回收全程只告警不回撤已健康的部署。**回滚或重部署一个镜像已被回收的保留发布时，`pull_images` 会按 digest 重拉——这是预期行为而非异常**，registry 不可达时按 exit 2 停在拉取前、未改动运行状态。每个 digest 最多尝试 `PULL_ATTEMPTS`（默认 3）次、间隔 `PULL_INTERVAL` 秒（#706 复盘：`docker.m.daocloud.io` 对 OCI referrers 接口返回 502 属瞬时故障，同一 digest 事后手工重试第一次就成功）；耗尽后 stderr 带最后一次失败原文，先据此分清「mirror 抖动/不可达」与「digest 已被 registry 回收」再决定是否重新触发——前者重跑同一次 `Deploy` 即可，后者要改的是发布包里的引用。重试只覆盖**快速失败**：拉取卡住（建连后不返回）时第一次尝试就一直挂着，重试不介入，脚本与 `deploy.yml` 都没设超时，挂起的上界只有 GitHub job 默认 6 小时且期间持有 `state/deploy.lock`（后续部署按 exit 3 被拒，看起来像并发冲突而不是上一任挂住）——遇到「部署迟迟不结束」按挂起处置，别等它自己耗尽。两个旋钮取自部署进程环境，非数字会让 `[ "$attempt" -ge "$PULL_ATTEMPTS" ]` 判成假、循环失去上界，故 `pull_images` 在第一次拉取之前校验取值，非法即 exit 2、不产生任何拉取或激活。CD 侧另有部署前磁盘水位检查（`deploy.yml`，在任何 `mkdir`/`scp` 之前按根盘可用空间拒绝，阈值见该步骤注释），把「跑到一半撞墙、不留现场」换成「动手前响亮拒绝」。
-- **秘密与证书永不进发布链**：`.env` 与 `certbot/www` 由服务器人工维护，发布目录只建符号链接；CD 不复制、不回滚、不重建它们。清理或打标记失败不撤回已健康的部署（只警告）。
-- **探测诊断**：bootstrap status/check 的 Compose 与进程 stderr 保存在服务器 `state/bootstrap-$MODE-$RELEASE_ID.XXXXXX.log`（`server_deploy.sh` 在 `acquire_lock()` 内以 mktemp 建文件），每次执行独立建文件（0600，仅部署用户可读写），同一执行内按 bootstrap 调用分段追加、跨执行文件名唯一。`MODE` 是脚本子命令，共 5 个（`record`/`deploy`/`rollback`/`redeploy`/`migrate`），其中**产生该日志的是 4 个**（`deploy`/`rollback`/`redeploy`/`migrate`）——`record` 只读、不调用 `acquire_lock`，不建日志；`auto` 是 workflow 侧记录 kind（`cmd_deploy_like auto`），不是 MODE。探测失败消息引用路径，不把原文转发到 CI。经授权登录服务器查阅，分享前先脱敏；重试不覆盖旧日志，故障处理后由部署用户按需清理。
+- **整包校验与探活是激活前置**：发布包身份、完整性和 digest 镜像校验通过后才进入 DB 判定，`current` 原子切换后执行脚本定义的三路探活。宿主侧 curl 探活必须与主机代理设置**解耦**（#661）：sshd 以 `bash -c` 执行远程命令时仍会 source `~/.bashrc`，非交互 CD 会话可能继承 `ALL_PROXY`，使 curl 把数字 IP 也交给 SOCKS 代理远程解析，探测对象变成「代理机的 127.0.0.1」。主机侧 `no_proxy` 只是历史止血项，**不是部署前提**；换机或重装未配置它不应导致假探活。
+- **DB 兼容是激活与写库前置闸门**：preflight 使用目标发布自己的镜像只读探测；待迁移、缺表、未知 revision、探测错误或迁移指纹不一致时，不激活、不写库，转显式 migrate。普通无待迁移发布可自动上线，不要求第二位 reviewer。
+- **migrate 是显式授权动作**（workflow_dispatch `action=migrate`）：授权绑定准确 release-id 与预期 DB 状态，锁内重验后由 `prepare` 在 MySQL 命名锁内再验，并在 DDL 前持久化现场。失败不自动回滚、不自动 downgrade，按 §4 人工决策。fingerprint 绑定 database identity（含账号），`--expect-state` 必须取自将执行 prepare 的同一账号；不要复用其他账号的 status 输出（2026-09-25 演练实测）。
+- **激活后失败不盲翻**：先落失败记录与现场标记；仅当**数据库未被本次动作改变**且上一发布对当前 DB 探出 `ready` 时，才恢复整包并重新探活。恢复条件不成立或恢复也失败时保留现场；DB 已迁移后禁止自动回退镜像，按 §4.1 前滚修复。
+- **记录与旧任务拒绝**：accepted 记录、last-known-good 和失败标记的文件格式/推进时机以脚本为准；手动回滚**不降级** auto 记录，探活通过后才推进 last-known-good。auto 部署由 workflow 验证主线祖先关系（docs-only 提交推进 main 不误挡），并在服务器锁内重读 `--expect-accepted` 快照；排队期间被更新任务插队的旧部署必须拒绝，不能覆盖已接受的新发布。
+- **镜像回收不能只靠 `docker image prune`**：发布按 `images.env` 的 digest 引用拉取，落地镜像始终带 digest，而 prune 只清理无 tag 的 dangling 层（#662 曾出现 249 张 / 31.87GB 打满 40G 根盘）。成功后的回收按「被删发布独占且无幸存引用」的 digest 显式删除；`current`、last-known-good 与失败现场引用的镜像必须保护，回收失败只警告、不回撤已健康部署。保留窗口与具体实现以 `KEEP_RELEASES` / `mark_success` 为准。**回滚或重部署镜像已回收的保留发布时按 digest 重拉是预期行为**；registry 不可达时停在拉取阶段，不改动运行状态。
+- **磁盘检查必须早于任何落盘**：CD 在 `mkdir`/`scp` 前检查根盘可用空间，避免跑到一半才撞满磁盘、既无失败现场也无 accepted 记录（#662）。检查路径、阈值及其推导以 `deploy.yml` 该步骤注释为准；只测根盘的前提是 `/var/lib/docker` 与 `/opt/investring` 同盘，data-root 迁移后必须重核。
+- **拉取重试只覆盖快速失败**：瞬时 mirror/OCI 错误可按脚本参数有界重试（#706：`docker.m.daocloud.io` 的 OCI referrers 502 事后手工重试即成功）；耗尽后先区分「mirror 抖动/不可达」与「digest 已被 registry 回收」，前者重跑同次 Deploy，后者修发布包引用。重试次数/间隔及其输入校验以 `pull_images` 为准。**建连后不返回的拉取不会被重试中断**；脚本与部署 workflow 未设单独的拉取超时，挂起期间仍持部署锁，后续任务会被拒。遇到「部署迟迟不结束」按挂起排查，不要等待重试耗尽，也不要误判为普通并发冲突；任务最迟受 GitHub Actions 作业超时约束，具体值以仓库/平台设置为准。
+- **秘密与证书永不进发布链**：`.env` 与 `certbot/www` 由服务器人工维护，发布目录只建立脚本定义的共享链接；CD 不复制、不回滚、不重建它们。清理或打标记失败不撤回已健康的部署（只警告）。
+- **探测诊断须受控访问**：bootstrap status/check 的 Compose 与进程 stderr 写入服务器端一次性诊断日志，具体文件名、权限及哪些子命令建日志以脚本的 `acquire_lock` / `mktemp` 实现为准；脚本不自动清理这些文件。探测失败只在消息中引用服务器路径，不把原文转发到 CI；经授权登录查阅，分享前先脱敏。重试不覆盖旧日志，故障处理后由部署用户按需清理。
 
 自动化不证明的部分：`ready` 与指纹一致只覆盖 schema/迁移内容，不证明业务数据向后兼容；跨不可逆迁移（§4.3）的版本回退仍然只能人工前滚或走 RDS 快照。
 

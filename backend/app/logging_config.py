@@ -1,6 +1,7 @@
 """集中日志配置（issue #404）：stdout 单行 JSON。
 
-只输出到 stdout、不写文件——轮转交给 docker `json-file` driver（生产已配 10m×3）。
+只输出到 stdout、不写文件——轮转交给 docker `json-file` driver，具体大小与保留
+文件数由 `docker-compose*.yml` 的 `logging.options` 持有，本注释不复述。
 `setup_logging()` 幂等：uvicorn、pytest、`scripts/run_e2e_backend.py` 是多入口，
 重复调用不得产生重复日志行。
 """

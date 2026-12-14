@@ -9,7 +9,7 @@ invariants_test: backend/tests/unit/test_quantize.py::TestQuantizeNav, backend/t
 
 > 入口锚点：[business-constraints.md](../reference/business-constraints.md#rule-precision)。
 
-份额与金额 2 位、净值/市值/成本价 4 位，三者均 ROUND_HALF_UP、负数按绝对值远离零对称，量化误差计入基金财产。**量化只发生在下列产生点**，读取/累加路径不量化；可用量闸门先量化再精确比较、无容差。每个精度各有唯一 helper；不得绕过 helper 自行量化或另写 `0.01/0.0001` 标度，直接 `.quantize()` 不得依赖缺省 HALF_EVEN（#428 曾因此静默漂移）；零值、`AMOUNT_MISMATCH` 等业务容差及其他非量化字面量不在禁令内。实现与守门见 [quantize.py](../../backend/app/utils/quantize.py) 与 [test_quantize.py](../../backend/tests/unit/test_quantize.py)（`TestFinancialQuantizationGuard` 拦截登记的六个核心财务模块中绕过 helper 的直接量化，读侧豁免以实现侧台账为准）；范围与例外见[后端精度入口](../../backend/AGENTS.md#13-核心服务)。
+份额与金额 2 位、净值/市值/成本价 4 位，三者均 ROUND_HALF_UP、负数按绝对值远离零对称，量化误差计入基金财产（#87 份额、#94 金额的历史依据；#428 起显式承诺 HALF_UP，此前 4 位口径曾走 Decimal 缺省 HALF_EVEN）。**量化只发生在下列产生点**，读取/累加路径不量化；可用量闸门先量化再精确比较、无容差。每个精度各有唯一 helper；不得绕过 helper 自行量化或另写 `0.01/0.0001` 标度，直接 `.quantize()` 不得依赖缺省 HALF_EVEN（#428 曾因此静默漂移）；零值、`AMOUNT_MISMATCH` 等业务容差及其他非量化字面量不在禁令内。实现与守门见 [quantize.py](../../backend/app/utils/quantize.py) 与 [test_quantize.py](../../backend/tests/unit/test_quantize.py)（`TestFinancialQuantizationGuard` 拦截登记的六个核心财务模块中绕过 helper 的直接量化，读侧豁免以实现侧台账为准）；范围与例外见[后端精度入口](../../backend/AGENTS.md#13-核心服务)。
 
 * **份额产生点**（`quantize_shares`）：申购确认 `amount/nav`、调仓买入 `amount/price`、卖出与赎回的用户输入、份额事件的变动计算。
 
