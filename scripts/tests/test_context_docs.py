@@ -650,6 +650,17 @@ def test_non_python_anchor_only_checks_the_file(doc_tree):
     assert entries == {}
 
 
+def test_repo_root_relative_anchor_in_module_doc_resolves(doc_tree):
+    """模块文档里的新增锚点按 documentation.md 写仓库根相对路径也必须可解析（#1060）。"""
+    target = doc_tree / "frontend/src/app/providers.tsx"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("export const ThemeProvider = () => null;\n", encoding="utf-8")
+    _anchor(doc_tree, "主题入口 `frontend/src/app/providers.tsx::ThemeProvider`。\n", doc="frontend/AGENTS.md")
+    errors, _, entries = docs.report(doc_tree)
+    assert errors == []
+    assert entries == {}
+
+
 # ── 规则单元切片（#1061 Phase 2 试点）────────────────────────────────────────
 
 SLICE_FIELDS = {
