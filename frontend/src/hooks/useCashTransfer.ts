@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { cashTransferApi, getErrorMessage } from "@/lib/api";
+import { ApiException, cashTransferApi, getErrorMessage } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { CashTransferCreate } from "@/types/cash-transfer";
 import { useUIStore } from "@/stores/uiStore";
@@ -39,6 +39,10 @@ export function useCreateCashTransfer(portfolioCode: string) {
       });
     },
     onError: (error: unknown) => {
+      // 重复错误由 Dialog 内的确认层承接，避免 toast + AlertDialog 双提示。
+      if (error instanceof ApiException && error.code === "DUPLICATE_CASH_TRANSFER") {
+        return;
+      }
       addToast({
         type: "error",
         title: "转移失败",

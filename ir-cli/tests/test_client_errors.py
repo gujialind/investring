@@ -322,6 +322,91 @@ class TestSubscriptionAllowDuplicate:
         assert any("--allow-duplicate" in h for h in doc["error"]["hints"])
 
 
+class TestCashTransferAllowDuplicate:
+    """ir cash-transfer create --allow-duplicate（#996）：透传与组号错误详情。"""
+
+    CREATE_ARGS = [
+        "cash-transfer", "create",
+        "--portfolio-code", "P1", "--from", "PF_A", "--to", "PF_B",
+        "--amount", "1000", "--date", "2026-12-14",
+    ]
+
+    @pytest.fixture()
+    def cli(self):
+        return typer.main.get_command(app)
+
+    def _run_create(self, monkeypatch, cli, extra_args, status_code=200, response=None):
+        seen = {}
+
+        def handler(request):
+            if request.method == "POST" and request.url.path == "/api/portfolios/P1/cash-transfer":
+                seen["body"] = json.loads(request.content)
+                return httpx.Response(
+                    status_code,
+                    json=response if response is not None else {"transfer_group": "g1"},
+                )
+            return httpx.Response(404, json={"detail": "not found"})
+
+        TestChainedConfirm._patch_from_config(monkeypatch, handler)
+        with pytest.raises(SystemExit) as ei:
+            cli.main(self.CREATE_ARGS + extra_args, standalone_mode=False)
+        return ei.value.code, seen.get("body")
+
+    def test_flag_adds_allow_duplicate_to_body(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, ["--allow-duplicate"])
+        assert code == 0
+        assert body["allow_duplicate"] is True
+
+    def test_default_omits_allow_duplicate(self, monkeypatch, capsys, cli):
+        code, body = self._run_create(monkeypatch, cli, [])
+        assert code == 0
+        assert "allow_duplicate" not in body
+
+    def test_json_body_can_use_allow_duplicate_without_new_flag(
+        self, monkeypatch, capsys, cli
+    ):
+        json_body = json.dumps({
+            "from_platform": "PF_A",
+            "to_platform": "PF_B",
+            "amount": 1000,
+            "transfer_date": "2026-12-14",
+            "allow_duplicate": True,
+        })
+        code, body = self._run_create(
+            monkeypatch, cli, ["--json", json_body]
+        )
+        assert code == 0
+        assert body["allow_duplicate"] is True
+
+    def test_duplicate_error_exits_with_group_and_hint(
+        self, monkeypatch, capsys, cli
+    ):
+        code, body = self._run_create(
+            monkeypatch,
+            cli,
+            [],
+            status_code=422,
+            response={
+                "detail": {
+                    "error": "DUPLICATE_CASH_TRANSFER",
+                    "message": "已存在相同参数的现金转移",
+                    "details": {
+                        "existing_id": 456,
+                        "existing_transfer_group": "abc123",
+                        "existing_status": "confirmed",
+                    },
+                }
+            },
+        )
+        assert code == 1
+        doc, _ = _read_stdout_json(capsys)
+        assert doc["ok"] is False
+        assert doc["error"]["code"] == "DUPLICATE_CASH_TRANSFER"
+        assert doc["error"]["details"]["existing_transfer_group"] == "abc123"
+        assert any("cash-transfer list" in h for h in doc["error"]["hints"])
+        assert any("--allow-duplicate" in h for h in doc["error"]["hints"])
+
+
 class TestShareEventAllowDuplicate:
     """ir share-event create --allow-duplicate（#995）：请求体透传与重复错误提示"""
 

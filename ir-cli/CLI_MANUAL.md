@@ -1564,7 +1564,7 @@ ir task logs <CODE> [--page N] [--page-size N]
 
 ```bash
 ir cash-transfer create --portfolio-code <组合> --from <转出平台> --to <转入平台> \
-  --amount <金额> --date YYYY-MM-DD [--cross-day] [--notes <备注>] [--json <完整JSON>]
+  --amount <金额> --date YYYY-MM-DD [--cross-day] [--notes <备注>] [--allow-duplicate] [--json <完整JSON>]
 ```
 
 | 参数 | 必填 | 说明 |
@@ -1576,10 +1576,12 @@ ir cash-transfer create --portfolio-code <组合> --from <转出平台> --to <�
 | `--date` | 是 | 转出日期（YYYY-MM-DD，必须是交易日） |
 | `--cross-day` | 否 | 是否跨天到账（默认 false，当天完成） |
 | `--notes` | 否 | 备注 |
-| `--json` | 否 | 完整 JSON 请求体，优先于逐项参数 |
+| `--allow-duplicate` | 否 | 确认同方向、同日期、同金额的已有转移后，仍创建独立的新组；不豁免可用现金校验 |
+| `--json` | 否 | 完整 JSON 请求体，优先于逐项参数；可在请求体中传 `"allow_duplicate": true` |
 
 > - **当天完成**（`cross_day=False`）：两腿立即 confirmed
 > - **跨天到账**（`cross_day=True`）：转出方当日 confirmed，转入方 pending 待次日确认
+> - **防重**（#996）：同组合、同转出/转入平台、同转移日、同金额（量化到分）的未全部撤销转移，第二次创建返回 422 `DUPLICATE_CASH_TRANSFER`；`cross_day` 与备注不参与键，反向转移不误拦。只有同组两腿均 `cancelled` 才不阻塞。先按返回的 `existing_transfer_group` 核对，确为两笔独立转移再显式放行；并发请求的强唯一约束归 #997。
 
 #### `ir cash-transfer list`
 

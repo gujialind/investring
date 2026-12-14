@@ -288,6 +288,8 @@ async function seedCrossDaySellGroup(
         to_platform: OTHER_PLATFORM,
         amount: TRANSFER_AMOUNT,
         transfer_date: d3,
+        // #996：这些是刻意构造的多笔同键转移，用于铺满分页边界，不是重复误提交。
+        allow_duplicate: true,
       },
       headers,
       `创建 D3 现金转移 #${i + 1}`,

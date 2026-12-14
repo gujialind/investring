@@ -297,6 +297,7 @@ test.describe('只读交易详情弹窗与深链（#789，双端）', () => {
       await post(page, headers, '/api/portfolios', { code, name: `转移加载 ${code}` });
       await seedSubscription(page, headers, code, d);
       const target = await seedTransfer(page, headers, code, d);
+      // 第二笔用不同金额，避免 #996 自然键拦截；本用例需要另一组非目标转移。
       await seedTransfer(page, headers, code, d, 1000);
       const matchesTarget = (url: URL) =>
         url.pathname === `/api/portfolios/${code}/cash-transfers`

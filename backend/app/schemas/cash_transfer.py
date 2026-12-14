@@ -11,6 +11,7 @@ class CashTransferCreate(BaseModel):
     cross_day: bool = False # False=当天完成，True=T+1到账
     transfer_date: date     # 转出日期
     notes: Optional[str] = None
+    allow_duplicate: bool = False  # 确认后放行同自然键的独立转移
 
 
 class CashTransferResponse(BaseModel):
