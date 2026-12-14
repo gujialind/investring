@@ -17,6 +17,7 @@ def create(
     transfer_date: Optional[str] = typer.Option(None, "--date", help="转出日期(YYYY-MM-DD)(必填)"),
     cross_day: bool = typer.Option(False, "--cross-day", help="是否跨天到账"),
     notes: Optional[str] = typer.Option(None, "--notes", help="备注"),
+    allow_duplicate: bool = typer.Option(False, "--allow-duplicate", help="跳过重复转移检测（后端报 DUPLICATE_CASH_TRANSFER 且确需重复录入时使用）"),
     json_body: Optional[str] = typer.Option(None, "--json", help="完整 JSON 请求体，优先于逐项参数"),
 ):
     """创建平台间现金转移
@@ -36,6 +37,8 @@ def create(
         cross_day=cross_day,
         notes=notes,
     )
+    if allow_duplicate:
+        body["allow_duplicate"] = True
     result = client.post(f"/api/portfolios/{portfolio_code}/cash-transfer", json_data=body)
     success(data=result["data"])
 

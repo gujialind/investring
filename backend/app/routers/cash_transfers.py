@@ -42,6 +42,7 @@ def create_cash_transfer(
         transfer_date=request.transfer_date,
         cross_day=request.cross_day,
         notes=request.notes,
+        allow_duplicate=request.allow_duplicate,
     )
     db.commit()
     return CashTransferResponse(**result)

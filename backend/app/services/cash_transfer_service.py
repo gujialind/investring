@@ -23,6 +23,7 @@ from app.services.trading_utils import (
     get_latest_snapshot_date,
 )
 from app.services.position_service import calculate_available_cash
+from app.services.dedupe_guard import find_duplicate_cash_transfer
 from app.services.trade_service import validate_group_snapshot_free
 from app.services.exceptions import BusinessError, NotFoundError
 from app.services.audit_service import record_audit
@@ -42,6 +43,7 @@ def create_cash_transfer(
     transfer_date: date,
     cross_day: bool = False,
     notes: Optional[str] = None,
+    allow_duplicate: bool = False,
 ) -> dict:
     """创建平台间现金转移（非对称状态）。不 commit。
 
@@ -81,6 +83,45 @@ def create_cash_transfer(
     amt = quantize_amount(amount)
     if amt <= 0:
         raise BusinessError("INVALID_AMOUNT", "转移金额必须大于0")
+
+    # 自然键防重（#996 Phase A）：必须先于验资，否则首笔已扣款后的超时重试
+    # 会先撞 INSUFFICIENT_CASH，用户无法判断是否已经成功。日期/快照冻结校验
+    # 仍在其之前；allow_duplicate 只跳过本检查，不豁免验资。
+    if not allow_duplicate:
+        duplicate = find_duplicate_cash_transfer(
+            db,
+            portfolio_code=portfolio_code,
+            from_platform=from_platform,
+            to_platform=to_platform,
+            transfer_date=transfer_date,
+            amount=amt,
+        )
+        if duplicate is not None:
+            existing_sell, existing_buy = duplicate
+            existing_group = existing_sell.transfer_group
+            existing_cross_day = (
+                existing_buy.confirm_date is not None
+                and existing_buy.confirm_date > existing_sell.trade_date
+            )
+            raise BusinessError(
+                "DUPLICATE_CASH_TRANSFER",
+                f"已存在相同参数的现金转移（transfer_group={existing_group}，"
+                f"转出腿状态 {existing_sell.status}，转入腿状态 {existing_buy.status}）。"
+                "若上次提交超时，可能已成功，请先核对；"
+                "确为两笔独立转移可传 allow_duplicate=true",
+                details={
+                    "existing_id": existing_sell.id,
+                    "existing_transfer_group": existing_group,
+                    "existing_status": existing_sell.status,
+                    "existing_sell_status": existing_sell.status,
+                    "existing_buy_status": existing_buy.status,
+                    "from_platform": from_platform,
+                    "to_platform": to_platform,
+                    "transfer_date": transfer_date.isoformat(),
+                    "amount": float(amt),
+                    "cross_day": existing_cross_day,
+                },
+            )
 
     available_cash = calculate_available_cash(
         db, portfolio_code, from_platform, as_of_date=transfer_date

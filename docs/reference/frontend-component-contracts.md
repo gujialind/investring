@@ -1,7 +1,7 @@
 # 前端共享组件契约
 
 > **持有范围**：本文件持有前端共享组件的实现契约——入参、判序、缓存键、失败/加载形态、已知边界与对应 E2E。视觉与交互口径仍以 [visual-spec](../design/visual-spec.md) 为准，业务规则归 [业务规则](business-constraints.md)，E2E 细则归 [E2E 指南](../../frontend/e2e/AGENTS.md)；本文件只写「改这些组件必须遵守什么」。
-> **路由**：改 `components/shared/` 下的失败态、快照停更提示、确认类弹窗（含分红预选）或 Dialog 限高/滚动时，先读本文件对应节；新增同类组件沿用同一契约。
+> **路由**：改 `components/shared/` 下的失败态、快照停更提示、确认类弹窗（含分红预选、录入防重确认）或 Dialog 限高/滚动时，先读本文件对应节；新增同类组件沿用同一契约。
 
 ## 1. 确认类弹窗：统一走对应 `/preview` 端点
 
@@ -19,6 +19,10 @@
 
 **快照停更提示 = `components/shared/SnapshotCatchupAlert.tsx`**（#906，双端详情页共享）：消费 `useSnapshotStatus` 的 `catchup_pending_dates`（最新快照日之后至业务昨日应生成而未生成的 SSE 交易日，后端 trailing 缺口口径），非空渲染 destructive Alert（`data-testid="snapshot-catchup-alert"`）、空不渲染；台账型/closed/draft 无基线后端恒空（closed 属刻意停更，自动快照只推进 active）。**它是数据态提示而非查询失败态**——不走 `QueryErrorState`（请求成功、只是快照停更），文案中性不预设故障（手动快照组合也可能有 trailing gap），精确失败原因留 follow-up。落点：双端详情页 draft 引导 Alert 之后、内容区之前（`!isLedger` 才挂载，台账型不请求）。E2E `e2e/snapshot-catchup-alert.spec.ts`（停更/追平/台账/draft 四态双端）；目检 `--scenario snapshot-catchup-alert`（API 造隔离组合停更态）。
 
-## 5. Dialog 限高与滚动（#640 / #910）
+## 5. 录入防重确认层（#994 / #995 / #996）
+
+**自然键重复错误由写操作所在 Dialog/页面承接，不再弹同内容 error toast**：mutation 的全局 `onError` 对对应 `DUPLICATE_*` code 静音，局部 `onError` 保存首次 payload 与 `error.details` 后打开 `AlertDialog`；其他错误仍走原 toast/inline 通道。确认层必须展示能帮助核对的已有记录标识、方向/日期/金额及状态；现金转移还需区分「本次提交的 `cross_day`」与「已有组按 buy 确认日推导的 `cross_day`」，不能把二者混成一个字段。**返回核对只关确认层、不重发请求，原输入保留**；「仍要提交」经 `buildDuplicateRetryPayload` 在原 payload 上追加 `allow_duplicate: true`，不重新解析表单。成功后关闭两层弹窗并沿用原 mutation 的缓存失效；若放行后遇到余额等新错误，主表单保留且该错误正常提示。非 modal 主 Dialog 上的确认层按钮可能触发外部关闭，确认层打开时必须在主 Dialog 的 `onOpenChange(false)` 统一拒绝关闭；不要在主 `DialogContent` 的 `onEscapeKeyDown` 上 `preventDefault`，否则可能连上层 AlertDialog 的 Esc 也一起吞掉。重开主弹窗清空旧重复状态。E2E 至少断言：无 error toast、返回不增加 POST、放行请求带标记、成功关闭两层。
+
+## 6. Dialog 限高与滚动（#640 / #910）
 
 **给 Dialog 限高只改内层容器，`DialogContent` 自身不得带 `overflow-*`**（#640 U-1）：`ui/dialog.tsx` 的 #191 方案 C 把 Dialog 内 Popover 的 Portal 容器**设为 DialogContent 节点本身**（`DialogPortalContainerContext`），滚动容器是它的**子节点** `div.grid max-h-[min(calc(100dvh_-_2rem),44rem)] overflow-y-auto`——那句「滚动容器与弹层平级，故不被 overflow 裁剪」只对**内层**成立。把 `max-h-[90vh] overflow-y-auto` 加到 DialogContent 自己身上，弹层就落进裁剪盒：月历底行被裁到 Dialog 盒底以下、那点落在遮罩上，**连人带表单一起把弹窗关掉**（不是「点了没反应」）。**裁剪区的可达性分端，不要写成全称**（#640 第四轮实测）：WebKit 下容器不产生溢出高度（`scrollHeight == clientHeight`），被裁的格子既点不到也滚不到；Chromium 下弹层自身把 `scrollHeight` 顶过 `clientHeight`，滚轮与 `scrollIntoViewIfNeeded` 都能救回——故**同一缺陷双端表现不一致，承重端是 mobile/WebKit**，反证跑「桌面绿、移动红」既不等于没坏、也不等于两端都坏。高度上限内层已备好，无需在 Content 上再加一遍。**现状（#910）**：曾偏离本条的三处消费方（`ProductFormDialog`、`AssetClassificationsContent`、`ProductFilterDialog` 的 DialogContent 外层 `max-h-[90vh] overflow-y-auto`）已收敛移除，整体滚动归内层；`ProductFilterDialog` 结果列表的 `h-[40vh] overflow-y-auto` 是刻意保留的局部滚动区（`data-testid="product-filter-results"`），不属违规。共享几何断言见 `e2e/helpers.ts` 的 `expectDialogSingleScroll`。此收敛只覆盖这三处，**不是全仓任意写法外层 overflow 的穷尽清零**。

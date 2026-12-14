@@ -1,7 +1,7 @@
-"""录入防重共享工具（#994 Phase A，扩展 #995 份额事件）。
+"""录入防重共享工具（#994 Phase A，扩展 #995 份额事件、#996 现金转移）。
 
 自然键只在服务层查询、不落唯一约束；本模块集中定义「键如何量化/比较」，
-供申赎、份额事件先行使用，后续现金转移在同一文件扩展。
+供申赎、份额事件与现金转移使用。
 
 Phase A 只做「先查再插」，并发窗口由 Phase B（#997 唯一索引）兜底。
 """
@@ -18,6 +18,7 @@ from app.constants.share_change_events import (
 )
 from app.models.share_change_event import ShareChangeEvent
 from app.models.subscription import Subscription
+from app.models.trade import Trade
 from app.utils.quantize import quantize_amount, quantize_nav, quantize_shares
 
 
@@ -225,4 +226,110 @@ def find_duplicate_share_event(
         )
         if key == target:
             return candidate
+    return None
+
+
+def compute_cash_transfer_dedupe_key(
+    *,
+    portfolio_code: str,
+    from_platform: str,
+    to_platform: str,
+    transfer_date: date,
+    amount: Decimal,
+) -> tuple[str, str, str, date, Decimal]:
+    """现金转移自然键：方向按有序平台对，金额统一量化到分。
+
+    `cross_day` 与 `notes` 不参与：前者只是到账时点，后者多数为空，
+    都不能稳定标识同一笔转移。
+    """
+    return (
+        portfolio_code,
+        from_platform,
+        to_platform,
+        transfer_date,
+        quantize_amount(amount),
+    )
+
+
+def find_duplicate_cash_transfer(
+    db: Session,
+    *,
+    portfolio_code: str,
+    from_platform: str,
+    to_platform: str,
+    transfer_date: date,
+    amount: Decimal,
+) -> Optional[tuple[Trade, Trade]]:
+    """返回同自然键活跃转移的 ``(sell, buy)`` 双腿。
+
+    候选 sell **包含 cancelled**：必须读到同组 buy 后才能判断整组是否已撤销。
+    只有两腿都 cancelled 才放行；sell cancelled + buy 活跃的异常半取消组仍然
+    阻塞。结构不完整、方向/金额不匹配，或属于 rebal_/sub_ 组的记录不命中。
+
+    Phase A 仍是先查再插，并发窗口由 #997 的唯一索引兜底。
+    """
+    target = compute_cash_transfer_dedupe_key(
+        portfolio_code=portfolio_code,
+        from_platform=from_platform,
+        to_platform=to_platform,
+        transfer_date=transfer_date,
+        amount=amount,
+    )
+    sells = (
+        db.query(Trade)
+        .filter(
+            Trade.portfolio_code == portfolio_code,
+            Trade.product_code == "CASH",
+            Trade.market == "",
+            Trade.trade_type == "sell",
+            Trade.trade_date == transfer_date,
+            Trade.platform_code == from_platform,
+            Trade.transfer_group.isnot(None),
+        )
+        .order_by(Trade.id.asc())
+        .all()
+    )
+    sells = [
+        sell for sell in sells
+        if sell.transfer_group
+        and not sell.transfer_group.startswith(("rebal_", "sub_"))
+    ]
+    group_ids = {sell.transfer_group for sell in sells}
+    if not group_ids:
+        return None
+
+    legs = (
+        db.query(Trade)
+        .filter(
+            Trade.portfolio_code == portfolio_code,
+            Trade.product_code == "CASH",
+            Trade.transfer_group.in_(group_ids),
+        )
+        .order_by(Trade.id.asc())
+        .all()
+    )
+    buys_by_group = {
+        leg.transfer_group: leg
+        for leg in legs
+        if leg.trade_type == "buy" and leg.transfer_group is not None
+    }
+
+    for sell in sells:
+        # group_ids 已排除 rebal_/sub_；这里只处理可能有 CASH buy 对手腿的组。
+        buy = buys_by_group.get(sell.transfer_group)
+        if buy is None or buy.platform_code != to_platform:
+            continue
+        sell_key = compute_cash_transfer_dedupe_key(
+            portfolio_code=sell.portfolio_code,
+            from_platform=sell.platform_code or "",
+            to_platform=buy.platform_code or "",
+            transfer_date=sell.trade_date,
+            amount=sell.amount or Decimal("0"),
+        )
+        buy_amount = quantize_amount(buy.amount or Decimal("0"))
+        if sell_key != target or buy_amount != target[-1]:
+            continue
+        if sell.status == "cancelled" and buy.status == "cancelled":
+            continue
+        return sell, buy
     return None

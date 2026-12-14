@@ -14,72 +14,39 @@
 # ============================================================================
 
 import json
-from datetime import date
 from decimal import Decimal
 
 from app.models import AuditLog, InvestorHolding, PortfolioValueSnapshot, Trade
-from tests.factories import (
-    create_portfolio,
-    create_platform,
-    create_position_snapshot,
-    create_value_snapshot,
-    create_investor_holding,
-    ensure_trading_day,
+from tests.integration.cash_transfer_helpers import (
+    INITIAL_CASH,
+    PLAT_A,
+    PLAT_B,
+    T,
+    T1,
+    TRANSFER_AMOUNT,
+    cash_transfer_group_legs,
+    create_cash_transfer_via_api,
+    ensure_cash_transfer_trading_days,
+    setup_cash_transfer_portfolio,
 )
-
-D0 = date(2025, 6, 6)   # 周五
-T = date(2025, 6, 9)    # 周一
-T1 = date(2025, 6, 10)  # 周二
-
-PLAT_A = "CTC_PLAT_A"
-PLAT_B = "CTC_PLAT_B"
-INITIAL_CASH = 50000.0
-TRANSFER_AMOUNT = 20000.0
 
 
 def _ensure_trading_days(db):
-    for d in [D0, T, T1]:
-        ensure_trading_day(db, d, is_open=True)
+    ensure_cash_transfer_trading_days(db)
 
 
 def _setup_portfolio(db, code):
-    """组合 + 两平台 + D0 快照（平台 A 持有全部现金）"""
-    create_portfolio(db, code=code, status="active")
-    create_platform(db, code=PLAT_A)
-    create_platform(db, code=PLAT_B)
-    create_position_snapshot(
-        db, code, "CASH", "", D0,
-        cash_amount=INITIAL_CASH, unit_price=None, cost_price=None,
-        market_value=INITIAL_CASH, platform_code=PLAT_A,
-    )
-    create_value_snapshot(db, code, D0, total_value=INITIAL_CASH,
-                          total_shares=INITIAL_CASH, unit_price=1.0)
-    create_investor_holding(db, code, "VIEWER", D0, shares=INITIAL_CASH)
+    setup_cash_transfer_portfolio(db, code)
 
 
 def _create_transfer(client, admin_headers, code, cross_day):
-    resp = client.post(
-        f"/api/portfolios/{code}/cash-transfer",
-        json={
-            "from_platform": PLAT_A,
-            "to_platform": PLAT_B,
-            "amount": TRANSFER_AMOUNT,
-            "cross_day": cross_day,
-            "transfer_date": T.isoformat(),
-        },
-        headers=admin_headers,
-    )
+    resp = create_cash_transfer_via_api(client, admin_headers, code, cross_day)
     assert resp.status_code == 200, f"Transfer failed: {resp.status_code} {resp.text}"
     return resp.json()
 
 
 def _group_legs(db, group):
-    legs = {
-        t.trade_type: t
-        for t in db.query(Trade).filter(Trade.transfer_group == group).all()
-    }
-    assert set(legs) == {"sell", "buy"}, f"组 {group} 两腿结构异常: {set(legs)}"
-    return legs
+    return cash_transfer_group_legs(db, group)
 
 
 class TestCancelSameDayTransfer:

@@ -29,6 +29,7 @@ invariants_test: backend/tests/integration/test_trade_cash_check.py::TestNoSnaps
 
 - **CASH 腿日期不变量**（#493）：任一 CASH 腿恒有 `trade_date <= confirm_date`（读侧可依赖的**数据不变量**；同日或正常顺序偏离均为合法形态）。该不变量由申赎确认、调仓配对腿、跨平台转移**三处独立写入方**分别成立，**并无共用闸门**——调整日期校验规则须逐一排查三处。
 - **可用现金实时计算**：快照基线 + 增量；无快照则基线为 0、全量流水各计一次（#515）。流出 sell 的资金承诺锚定下单日 trade_date（pending/confirmed 均计）；流入 buy 须 confirmed 且 confirm_date ≤ T 才计。pending 卖出不增加可用现金，不足时须先卖后买两步操作（#70/#78）。自身扣款加回见[可用量口径](../reference/business-constraints.md#可用量口径)。
+- **跨平台转移防重**（#996 Phase A）：创建时按 `(组合, 转出平台, 转入平台, 转移日, 量化到分的金额)` 查同组 CASH sell/buy，命中未全部撤销的组且未传 `allow_duplicate` 时返回 `DUPLICATE_CASH_TRANSFER`；方向为有序对，`cross_day` 与备注不参与键。**只有同组两腿都 `cancelled` 才不阻塞**；sell cancelled + buy 活跃等异常半取消组仍按活跃处理。查重在金额校验之后、可用现金校验之前，因此首笔已扣款后的同键重试先提示重复；日期/快照冻结校验仍在其前，`allow_duplicate` 不豁免验资。同日同额的即时与跨天转移会互判重复，前端展示两者到账形态并由用户显式放行。Phase A 是先查再插，不防并发双提交；唯一约束由 #997 加固。
 - **CASH 腿来源受限**：仅申赎、基金调仓配对、跨平台转移三条路径生成，均预置 transfer_group；该列 NOT NULL，REST 禁止直接创建 CASH 交易。
 - **快照现金行**按 `cash_amount IS NOT NULL` 判定（CHECK 保证与 shares 恰有其一），不看产品类型字符串，CASH 与在途均适用。**交易 CASH 腿**则按 `product_code == "CASH"` 判定；不能将两种数据对象的判据混用。现金腿自身**无份额、无净值语义**（`shares` 恒 NULL、`price` 恒为记账单位 1、`fee` 恒 0，`amount = actual_amount` = 真正进出账户的现金）：读侧不得把它渲成「份额 @ 净值」形态（`1.0000` 会伪装成净值型产品），现金行的来源与去处按[调仓](../reference/business-constraints.md#rule-trade-read)的配对腿读侧口径取。
 - 市值 = Σ(场内份额 × 收盘价) + Σ(场外份额 × 净值) + Σ(现金行 cash_amount)；净值 `unit_price = total_value / total_shares`（4 位），在途合计另记 `portfolio_value_snapshot.in_transit_total`。

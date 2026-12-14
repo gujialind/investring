@@ -23,6 +23,7 @@ ERROR_HINTS: dict = {
     "DUPLICATE_TRADE": "疑似重复交易（details.existing_trade_id 为已存在记录），先 ir trade list --portfolio-code <code> 核查；确需重复录入时加 --allow-duplicate 重发",
     "DUPLICATE_SUBSCRIPTION": "疑似重复申赎（details.existing_id 为已存在记录），先 ir sub list --portfolio-code <code> 核查；确需重复录入时加 --allow-duplicate 重发",
     "DUPLICATE_SHARE_EVENT": "疑似重复份额事件（details.existing_id 为已存在记录；分红三类视为同一事件族），先 ir share-event list --portfolio-code <code> 核查；确需重复录入时加 --allow-duplicate 重发",
+    "DUPLICATE_CASH_TRANSFER": "疑似重复现金转移（error.details.existing_transfer_group 为已有组号），先 ir cash-transfer list --portfolio-code <code> 核查；确需创建另一笔独立转移时加 --allow-duplicate 重发",
     "INSUFFICIENT_SHARES": "ir position available-shares --portfolio-code <code> --product-code <product_code> 查询实时可用份额",
     "CANNOT_MODIFY_CONFIRMED": "confirmed 记录不可直接修改，先执行 unconfirm 回退至 pending",
     "CANNOT_DELETE_CONFIRMED": "confirmed 记录不可直接删除，先执行 unconfirm 回退至 pending",
