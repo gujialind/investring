@@ -111,7 +111,7 @@ ir schema trade              # 仅输出指定命令组
 
 ### 3.3 错误码一览
 
-`error.code` 有两个来源：**后端业务码**（响应体 `detail.error` 的结构化 code，绝大部分场景）与 **CLI 客户端码**（后端未带结构化 code 时由 CLI 生成）。后端码全量清单（触发条件 + HTTP 状态）见 [`docs/reference/error-codes.md`](../docs/reference/error-codes.md)「错误码总表」，由后端 AST 守门测试保证与代码同步；一般 CLI 报错先查总表，只有总表查无此码时才是下表前半部分的 CLI 客户端码。
+`error.code` 有两个来源：**后端业务码**（响应体 `detail.error` 的结构化 code，绝大部分场景）与 **CLI 客户端码**（后端未带结构化 code 时由 CLI 生成）。后端码全量清单（触发条件 + HTTP 状态）见 [`docs/reference/error-codes.md`](../docs/reference/error-codes.md#错误码总表)「错误码总表」，由后端 AST 守门测试保证与代码同步；一般 CLI 报错先查总表，CLI 客户端生成的码见下表，与后端同名时以实际响应来源为准。
 
 **CLI 客户端码**（来源 `ir_cli/`：HTTP 状态兜底映射、本地参数校验、网络层；后端带码时一律优先后端码，`FORBIDDEN`/`NOT_FOUND` 等与后端同名）：
 
@@ -131,43 +131,9 @@ ir schema trade              # 仅输出指定命令组
 | `CLIENT_INIT_ERROR` | HTTP 客户端构造失败（构造期异常，含第三方库内部错误），**exit 3**；CLI 不读取代理环境变量（见 §2.2），排查方向为 `IR_BASE_URL` 合法性（#798） |
 | `INTERNAL_ERROR` | 未预期异常的全局兜底：任何未经专用错误出口收敛的异常由入口转为此码，**exit 1**，stdout 恒 JSON、不漏 raw traceback（#798）；设 `IR_DEBUG=1` 时完整异常栈写入 stderr（stdout 契约不变），报障复现时建议带上 |
 
-**常见后端码摘选**（完整清单与触发条件见总表）：
+后端业务码不在本手册另设摘选，避免与总表形成第二份副本；错误响应的 `error.hints` 由 `ir_cli/hints.py` 按码附加 CLI 侧下一步建议，命令特有的恢复步骤以 §4 对应命令为准。
 
-| 错误码 | 说明 |
-|--------|------|
-| `NOT_FOUND` | 资源不存在 |
-| `ALREADY_EXISTS` | 资源已存在（唯一约束冲突） |
-| `INVALID_STATUS` | 状态不允许当前操作 |
-| `INVALID_PARAM` | 字段与记录类型/语义不匹配（如申购传份额、字段显式传 null）；#573 起投资人/产品/资产分类的 PUT 同口径：除清除型字段（申赎 notes、投资人 phone/email、分类 description、产品维度标签）外显式传 null 一律拒绝 |
-| `INVALID_AMOUNT` / `INVALID_SHARES` | 金额/份额不合法 |
-| `INSUFFICIENT_CASH` | 买入金额超过可用现金 |
-| `INSUFFICIENT_SHARES` | 卖出/赎回份额超过可用份额 |
-| `NON_TRADING_DAY` | 提交日期不是交易日 |
-| `MISSING_NAV` | 交易确认/快照生成时缺少净值数据 |
-| `DIVIDEND_METHOD_REQUIRED` | 待定分红尚未选择方式；执行 `ir share-event confirm <ID> --event-type cash_dividend` 或选择 `reinvest_dividend`；日期省略默认除息日，保留原日期须显式传入（见 §4.7） |
-| `PRODUCT_NOT_FOUND` | 产品不存在（`details` 含查询的 code/market） |
-| `MARKET_AMBIGUOUS` | 产品代码对应多个市场（如 LOF），需显式指定 market（`details.available_markets` 列出可选市场） |
-| `NO_SNAPSHOT_BASELINE` | 组合无任何快照基线，无法追平/推进（先用 `snapshot generate` 建首日快照） |
-| `CALENDAR_NOT_SYNCED` | 目标年份交易日历未同步（先执行 `system calendar-sync --year <年份>`） |
-| `PENDING_TRANSACTIONS_EXIST` | 存在未处理的交易 |
-| `PORTFOLIO_NOT_ACTIVE` | 组合未激活 |
-| `INVESTOR_HAS_SHARES` | 投资人仍持有份额，不可删除 |
-| `DATA_SOURCE_NOT_CONFIGURED` | 数据源未配置（`TUSHARE_TOKEN` 缺失），返回 503 |
-| `SYNC_FAILED` | 数据源同步失败（接口报错或其他异常），返回 500 |
-| `CASH_TRADE_FORBIDDEN` | 禁止直接创建 CASH 产品交易；或直接对调仓配对 CASH 腿做 confirm/unconfirm/cancel/delete/改财务字段 |
-| `CASH_PLATFORM_NOT_ALLOWED` | 现金腿平台在不允许的时机传入：卖出创建期传 `cash_platform_code`（改在 `confirm` 传）、买入确认期改扣款平台 |
-| `CASH_CONFIRM_DATE_NOT_ALLOWED` | 现金日在不允许的时机传入：卖出创建期传 `cash_confirm_date`（改在 `confirm` 传）、买入传的 `cash_confirm_date` ≠ 下单日 T |
-| `CASH_LEG_MISSING` | 已确认卖出改到账日时组内无配对 CASH 到账腿（先 `unconfirm` 再重新确认并录入到账信息） |
-| `CANNOT_CANCEL_EXCHANGE` | 场内交易不可取消 |
-| `SNAPSHOT_DEPENDENCY` | 快照已依赖该记录，无法取消确认 |
-| `SNAPSHOT_NOT_CONTINUOUS` | 快照日期不连续 |
-| `INVALID_DIMENSION_TAGS` | 产品维度标签非法（不存在/已停用/违反维度规则/值级不适用，`details` 含 field/code/applicable_asset_classes 等） |
-| `INVALID_CLASSIFICATION` | 维度字典值非法（code 前缀/dimension 不匹配、空适用关联、nonsense 关联等） |
-| `INVALID_NAV_LAG_DAYS` | nav_lag_days 必须 >=0；场内（market=CN_EXCHANGE）必须为 0；显式传 null 拒绝；返回 422 |
-| `INVALID_CONFIRM_DAYS` | confirm_days 必须 >=0；场内（market=CN_EXCHANGE）必须为 0；显式传 null 拒绝；返回 422 |
-| `DIMENSION_VALUE_IN_USE` | 维度值关联仍被产品引用，不可移除（`details.products` 列引用产品） |
-| `DIMENSION_RULE_CONFLICT` | 维度规则收紧与存量产品冲突（`details.products` 列冲突产品） |
-| `CONFIRM_REQUIRED` | 破坏性命令未带 `--yes` 时的 CLI 侧拒绝（退出码 1；除 `auth key-revoke` 允许一次只读 `GET /api/auth/keys` 用于展示影响面外，不发任何后端请求）：`investor delete`、`portfolio close`、`portfolio delete`、`share-event delete`、`product delete`、`platform delete`、`snapshot delete`、`snapshot delete-bulk`（仅后者另有 `--dry-run` 预览，#629）、`auth key-revoke`（#850）、`ledger entry-delete`、`ledger flow-delete`（#905 PR3）；直连 REST 时由 `DELETE /api/snapshots/{code}/bulk/{date}` 的 `confirm=true` 产出 422 |
+同名 `CONFIRM_REQUIRED` 需区分来源：CLI 本地 `--yes` 闸门在发出写请求前拒绝；除 `auth key-revoke` 会先只读查询待撤销 Key 并展示影响面外，本地确认拒绝不请求后端。后端也可返回该码（如快照区间重算或 REST 批量删除缺少确认参数），是否产生预览、是否执行写操作以对应命令章节和总表为准。
 
 ### 3.4 数据类型说明
 
