@@ -20,11 +20,13 @@ import math
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy.orm import Query
 
 from app.models.product import Product
 from app.models.dividend_method_config import DividendMethodConfig
 from app.models.share_change_event import ShareChangeEvent
 from app.services.task_runner import _detect_dividends
+from app.services.dedupe_guard import share_event_dedupe_hash
 from app.services.trading_utils import try_get_next_trading_day, is_trading_day
 from tests.factories import (
     create_platform, create_portfolio, create_position_snapshot, create_product,
@@ -124,6 +126,14 @@ class TestDetectorDivCashStates:
         assert event.reinvest_nav is None and event.share_confirm_date is None
         assert float(event.div_cash) == 0.0039
         assert (event.entitlement_date, event.ex_date) == (ENT, EX)
+        assert event.dedupe_key == share_event_dedupe_hash(
+            portfolio_code=event.portfolio_code,
+            product_code=event.product_code,
+            market=event.market,
+            event_type="dividend_pending",
+            ex_date=event.ex_date,
+            platform_code=event.platform_code,
+        )
 
     @pytest.mark.parametrize(
         "suffix,div_cash",
@@ -255,6 +265,73 @@ class TestDetectorIdempotency:
         assert _run(test_db, fund, [_div(div_cash=0)]) == (0, [_skip(fund, 0)])
         assert _run(test_db, fund, [_div(div_cash=0.0039)])[0] == 1
         assert len(_rows(test_db, fund)) == 1
+
+    def test_unique_conflict_skips_only_duplicate_candidate_and_commits_batch(
+        self, test_db, monkeypatch
+    ):
+        """并发窗口穿过 existing 预筛后，1062/SQLite 冲突只跳过该候选。"""
+        fund = _env(test_db, "UQ")
+        product = test_db.query(Product).filter_by(code=fund, market=MARKET).one()
+        portfolio = "PF_UQ"
+        platform = "PL_UQ"
+        winner = ShareChangeEvent(
+            portfolio_code=portfolio,
+            product_code=fund,
+            market=MARKET,
+            event_type="dividend_pending",
+            ex_date=EX,
+            entitlement_date=ENT,
+            platform_code=platform,
+            event_source="manual",
+            status="pending",
+            dedupe_key=share_event_dedupe_hash(
+                portfolio_code=portfolio,
+                product_code=fund,
+                market=MARKET,
+                event_type="dividend_pending",
+                ex_date=EX,
+                platform_code=platform,
+            ),
+        )
+        test_db.add(winner)
+        test_db.commit()
+        good_fund = _env(test_db, "UQ_GOOD")
+        good_product = test_db.query(Product).filter_by(
+            code=good_fund, market=MARKET
+        ).one()
+
+        # 只屏蔽分红检测的 existing 预筛，让候选真实走到 INSERT；其他查询保持原样。
+        original_first = Query.first
+
+        def _first_without_event_prefilter(query):
+            entities = {
+                desc.get("entity") for desc in query.column_descriptions
+            }
+            where = str(query.whereclause)
+            if (
+                ShareChangeEvent in entities
+                and "share_change_event.ex_date" in where
+                and "share_change_event.platform_code" in where
+            ):
+                return None
+            return original_first(query)
+
+        monkeypatch.setattr(Query, "first", _first_without_event_prefilter)
+        with patch("app.services.tushare_client.get_fund_div", return_value=[_div()]):
+            detected, skipped, degraded = _detect_dividends(
+                test_db, [product, good_product]
+            )
+
+        assert detected == 1
+        assert degraded == []
+        assert len(skipped) == 1
+        assert skipped[0]["portfolio_code"] == portfolio
+        assert "唯一键冲突" in skipped[0]["reason"]
+        rows = _rows(test_db, fund)
+        assert len(rows) == 1 and rows[0].id == winner.id
+        good_rows = _rows(test_db, good_fund)
+        assert len(good_rows) == 1
+        assert good_rows[0].dedupe_key is not None
 
 
 class TestAkshareSource:

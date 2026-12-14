@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.scheduled_task import ScheduledTask
@@ -28,6 +29,10 @@ from app.models.nav_sync_detail import NavSyncDetail
 from app.models.product import Product
 from app.models.portfolio import Portfolio
 from app.services.exceptions import NotFoundError
+from app.services.dedupe_guard import (
+    is_dedupe_unique_violation,
+    share_event_dedupe_hash,
+)
 from app.utils.business_time import business_today, business_yesterday
 
 logger = logging.getLogger(__name__)
@@ -721,7 +726,39 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                         status="pending",
                         notes=notes,
                     )
-                    db.add(event)
+                    event_key = share_event_dedupe_hash(
+                        portfolio_code=pos.portfolio_code,
+                        product_code=product.code,
+                        market=product.market,
+                        event_type=event_type,
+                        ex_date=ex_date,
+                        platform_code=pos.platform_code,
+                    )
+                    sp = None
+                    try:
+                        # 每条候选独立 savepoint，且 add 必须在 savepoint 内：
+                        # 1062 只跳过该事件，不回滚同产品其他持仓检测（#997 B7）。
+                        # 显式事务避免 MySQL 1213 后 with 退出再回滚已消失的保存点。
+                        sp = db.begin_nested()
+                        event.dedupe_key = event_key
+                        db.add(event)
+                        db.flush()
+                        sp.commit()
+                    except IntegrityError as exc:
+                        if db.get_nested_transaction() is sp:
+                            sp.rollback()
+                        if not is_dedupe_unique_violation(
+                            exc, "uq_share_change_event_dedupe_key"
+                        ):
+                            raise
+                        skipped.append({
+                            "product_code": product.code,
+                            "ex_date": ex_date.isoformat(),
+                            "portfolio_code": pos.portfolio_code,
+                            "platform_code": pos.platform_code,
+                            "reason": "已存在同自然键的分红事件，唯一键冲突跳过",
+                        })
+                        continue
                     detected += 1
 
             db.commit()

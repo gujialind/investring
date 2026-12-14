@@ -5,6 +5,7 @@
 供 HTTP API、CLI、快照重算自动确认等多处复用。
 """
 import logging
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
 from typing import Optional
@@ -28,7 +29,12 @@ from app.services.position_service import (
     calculate_investor_available_shares,
 )
 from app.services.exceptions import BusinessError, NotFoundError
-from app.services.dedupe_guard import find_duplicate_subscription
+from app.services.dedupe_guard import (
+    find_duplicate_subscription,
+    find_dedupe_key_owner,
+    dedupe_write_scope,
+    subscription_dedupe_hash,
+)
 from app.services.null_guard import reject_explicit_nulls
 from app.services.audit_service import record_audit, _diff_fields
 from app.constants.audit_actions import (
@@ -550,8 +556,52 @@ def create_subscription(
                 },
             )
 
-    db.add(new_sub)
-    db.flush()
+    dedupe_key = None
+    if not allow_duplicate:
+        dedupe_key = subscription_dedupe_hash(
+            portfolio_code=portfolio_code,
+            investor_code=investor_code,
+            platform_code=platform_code,
+            sub_type=new_sub.sub_type,
+            apply_date=apply_date,
+            amount=new_sub.amount,
+            shares=new_sub.shares,
+        )
+    def raise_db_duplicate(_exc) -> None:
+        existing = find_dedupe_key_owner(db, Subscription, dedupe_key)
+        details = {
+            "existing_id": existing.id if existing else None,
+            "existing_status": existing.status if existing else None,
+            "portfolio_code": portfolio_code,
+            "investor_code": investor_code,
+            "platform_code": platform_code,
+            "sub_type": new_sub.sub_type,
+            "apply_date": apply_date.isoformat(),
+            "amount": float(existing.amount) if existing and existing.amount is not None else None,
+            "shares": float(existing.shares) if existing and existing.shares is not None else None,
+        }
+        if existing is None:
+            # 正常冲突应读到赢家；仅极端不可见时补充诊断，不编造 existing_id。
+            details["dedupe_key"] = dedupe_key
+        raise BusinessError(
+            "DUPLICATE_SUBSCRIPTION",
+            "已存在相同参数的申购赎回记录；若上次提交超时，可能已成功，请先核对。"
+            "确为两笔独立申请可传 allow_duplicate=true",
+            details=details,
+        )
+
+    if dedupe_key is None:
+        new_sub.dedupe_key = None
+        db.add(new_sub)
+        db.flush()
+    else:
+        with dedupe_write_scope(
+            db,
+            index_name="uq_subscription_dedupe_key",
+            raise_duplicate=raise_db_duplicate,
+        ):
+            new_sub.dedupe_key = dedupe_key
+            db.add(new_sub)
 
     record_audit(
         db,
@@ -663,8 +713,49 @@ def update_subscription(
 
     old_values, new_values = _diff_fields(subscription, updates)
 
-    for field, value in updates.items():
-        setattr(subscription, field, value)
+    was_keyed = subscription.dedupe_key is not None
+
+    def raise_update_duplicate(_exc) -> None:
+        existing = find_dedupe_key_owner(db, Subscription, attempted_key)
+        raise BusinessError(
+            "DUPLICATE_SUBSCRIPTION",
+            "修改后的申购赎回参数与已有记录重复，请核对后调整。",
+            details={
+                "existing_id": existing.id if existing else None,
+                "existing_status": existing.status if existing else None,
+                "portfolio_code": subscription.portfolio_code,
+                "investor_code": subscription.investor_code,
+                "platform_code": subscription.platform_code,
+                "sub_type": subscription.sub_type,
+                "apply_date": subscription.apply_date.isoformat(),
+                "amount": float(existing.amount) if existing and existing.amount is not None else None,
+                "shares": float(existing.shares) if existing and existing.shares is not None else None,
+            },
+        )
+
+    write_scope = (
+        dedupe_write_scope(
+            db,
+            index_name="uq_subscription_dedupe_key",
+            raise_duplicate=raise_update_duplicate,
+        )
+        if was_keyed
+        else nullcontext()
+    )
+    with write_scope:
+        for field, value in updates.items():
+            setattr(subscription, field, value)
+        if was_keyed:
+            attempted_key = subscription_dedupe_hash(
+                portfolio_code=subscription.portfolio_code,
+                investor_code=subscription.investor_code,
+                platform_code=subscription.platform_code,
+                sub_type=subscription.sub_type,
+                apply_date=subscription.apply_date,
+                amount=subscription.amount,
+                shares=subscription.shares,
+            )
+            subscription.dedupe_key = attempted_key
 
     # 无实际变更不留痕（同 share_change_event_service 与「空删除不留痕」口径）
     if old_values or new_values:
@@ -687,6 +778,7 @@ def cancel_subscription(db: Session, subscription: Subscription) -> Subscription
         raise BusinessError("INVALID_STATUS", "仅 pending 状态可取消")
 
     subscription.status = "cancelled"
+    subscription.dedupe_key = None
 
     record_audit(
         db,

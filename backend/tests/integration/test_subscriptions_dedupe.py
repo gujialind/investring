@@ -160,6 +160,20 @@ class TestSubscriptionDedupe:
         second = _post_subscribe(client, admin_headers, code, investor, allow_duplicate=True)
         assert second.status_code in (200, 201), second.json()
         assert second.json()["id"] != first.json()["id"]
+        test_db.expire_all()
+        rows = test_db.query(Subscription).order_by(Subscription.id).all()
+        assert rows[0].dedupe_key is not None
+        assert rows[1].dedupe_key is None
+
+        # 放行/历史 NULL 行不因 PUT 被自动升级为托管 key。
+        updated = client.put(
+            f"/api/subscriptions/{rows[1].id}",
+            json={"amount": 1000},
+            headers=admin_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        test_db.expire_all()
+        assert test_db.get(Subscription, rows[1].id).dedupe_key is None
 
     def test_legacy_payload_without_flag_gets_422_not_500(self, client, admin_headers, test_db):
         code, investor = _base(test_db, "DEDUPE_P9")

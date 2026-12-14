@@ -90,6 +90,8 @@ class TestShareEventDedupe:
         first_id = first.json()["id"]
         event = base.get(ShareChangeEvent, first_id)
         event.status = "cancelled"
+        # 直接状态造数绕过 service，必须同时模拟 #997 的取消 key 释放。
+        event.dedupe_key = None
         base.commit()
 
         assert _post(client, admin_headers).status_code in (200, 201)
@@ -236,7 +238,18 @@ class TestShareEventDedupe:
         assert second.status_code in (200, 201), second.json()
         assert second.json()["id"] != first.json()["id"]
         base.expire_all()
-        assert base.query(ShareChangeEvent).count() == 2
+        rows = base.query(ShareChangeEvent).order_by(ShareChangeEvent.id).all()
+        assert len(rows) == 2
+        assert rows[0].dedupe_key is not None
+        assert rows[1].dedupe_key is None
+        updated = client.put(
+            f"/api/share-change-events/{rows[1].id}",
+            json={"notes": "NULL 行不自动补键"},
+            headers=admin_headers,
+        )
+        assert updated.status_code == 200, updated.text
+        base.expire_all()
+        assert base.get(ShareChangeEvent, rows[1].id).dedupe_key is None
 
     def test_legacy_payload_without_flag_gets_422_not_500(self, client, admin_headers, base):
         assert _post(client, admin_headers).status_code in (200, 201)

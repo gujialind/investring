@@ -25,6 +25,7 @@ from app.services.position_service import calculate_available_cash, calculate_av
 from app.services.product_service import resolve_product_market
 from app.services.exceptions import BusinessError, NotFoundError
 from app.services.null_guard import reject_explicit_nulls
+from app.services.dedupe_guard import release_cash_transfer_key
 from app.services.audit_service import record_audit
 from app.constants.audit_actions import (
     ACTION_CREATE, ACTION_UPDATE, ACTION_CONFIRM, ACTION_UNCONFIRM,
@@ -1841,6 +1842,9 @@ def cancel_trade(db: Session, trade: Trade) -> Trade:
     validate_group_snapshot_free(db, trade)
     trade.status = "cancelled"
     cash_leg_audit = sync_transfer_group(db, trade, "cancelled")
+    # #997：裸 CASH 转移走通用 cancel 时，也必须在整组双腿 cancelled 后释放 key；
+    # 函数内部排除 rebal_/sub_ 与半取消异常组。
+    release_cash_transfer_key(db, trade.transfer_group)
 
     record_audit(
         db,

@@ -2,7 +2,7 @@
 
 三列均可空：NULL 表示 cancelled、allow_duplicate、子记录或尚未回填。
 MySQL 的多个 NULL 不冲突，因此本迁移可先建唯一索引，再由独立脚本按
-D1-B 回填历史活跃记录；不在 Alembic 中做大批 DML。
+D1-A 回填历史活跃记录；不在 Alembic 中做大批 DML。
 
 幂等：列、唯一索引/唯一约束分别探测，兼容 create_all 已建目标态及 MySQL
 DDL 非事务导致的部分成功。downgrade 删除索引和列；丢失的 key 可在重新
@@ -59,10 +59,12 @@ def _create_unique_index(bind, table: str, index_name: str) -> None:
 
 def _drop_unique(bind, table: str, index_name: str) -> None:
     kind = _unique_kind(bind, table, index_name)
-    if kind == "constraint":
+    if kind == "constraint" and bind.dialect.name != "mysql":
         with op.batch_alter_table(table) as batch_op:
             batch_op.drop_constraint(index_name, type_="unique")
-    elif kind == "index":
+    elif kind is not None:
+        # MySQL 的 UNIQUE KEY 由 get_unique_constraints 也可能报告为 constraint；
+        # 实际删除统一走 DROP INDEX，不能生成 MySQL 不支持的 DROP CONSTRAINT。
         op.drop_index(index_name, table_name=table)
 
 
@@ -86,4 +88,8 @@ def downgrade() -> None:
             continue
         _drop_unique(bind, table, index_name)
         if _has_column(bind, table):
-            op.drop_column(table, COLUMN)
+            if bind.dialect.name == "sqlite":
+                with op.batch_alter_table(table) as batch_op:
+                    batch_op.drop_column(COLUMN)
+            else:
+                op.drop_column(table, COLUMN)

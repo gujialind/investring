@@ -23,7 +23,13 @@ from app.services.trading_utils import (
     get_latest_snapshot_date,
 )
 from app.services.position_service import calculate_available_cash
-from app.services.dedupe_guard import find_duplicate_cash_transfer
+from app.services.dedupe_guard import (
+    find_duplicate_cash_transfer,
+    find_dedupe_key_owner,
+    dedupe_write_scope,
+    cash_transfer_dedupe_hash,
+    release_cash_transfer_key,
+)
 from app.services.trade_service import validate_group_snapshot_free
 from app.services.exceptions import BusinessError, NotFoundError
 from app.services.audit_service import record_audit
@@ -134,6 +140,15 @@ def create_cash_transfer(
 
     transfer_group = uuid.uuid4().hex[:12]
 
+    dedupe_key = None
+    if not allow_duplicate:
+        dedupe_key = cash_transfer_dedupe_hash(
+            portfolio_code=portfolio_code,
+            from_platform=from_platform,
+            to_platform=to_platform,
+            transfer_date=transfer_date,
+            amount=amt,
+        )
     sell_trade = Trade(
         portfolio_code=portfolio_code, platform_code=from_platform,
         product_code="CASH", market="", trade_type="sell",
@@ -141,7 +156,6 @@ def create_cash_transfer(
         fee=Decimal("0"), actual_amount=amt, trade_date=transfer_date,
         status="pending", notes=notes or f"现金转移至 {to_platform}",
     )
-    db.add(sell_trade)
     buy_trade = Trade(
         portfolio_code=portfolio_code, platform_code=to_platform,
         product_code="CASH", market="", trade_type="buy",
@@ -149,8 +163,53 @@ def create_cash_transfer(
         fee=Decimal("0"), actual_amount=amt, trade_date=transfer_date,
         status="pending", notes=notes or f"现金从 {from_platform} 转入",
     )
-    db.add(buy_trade)
-    db.flush()
+
+    def raise_db_duplicate(_exc) -> None:
+        existing_sell = find_dedupe_key_owner(db, Trade, dedupe_key)
+        existing_buy = None
+        if existing_sell is not None:
+            existing_buy = db.query(Trade).filter(
+                Trade.transfer_group == existing_sell.transfer_group,
+                Trade.product_code == "CASH",
+                Trade.trade_type == "buy",
+            ).first()
+        existing_group = existing_sell.transfer_group if existing_sell else None
+        existing_cross_day = bool(
+            existing_sell and existing_buy and existing_buy.confirm_date is not None
+            and existing_buy.confirm_date > existing_sell.trade_date
+        )
+        raise BusinessError(
+            "DUPLICATE_CASH_TRANSFER",
+            f"已存在相同参数的现金转移（transfer_group={existing_group}）。"
+            "若上次提交超时，可能已成功，请先核对；"
+            "确为两笔独立转移可传 allow_duplicate=true",
+            details={
+                "existing_id": existing_sell.id if existing_sell else None,
+                "existing_transfer_group": existing_group,
+                "existing_status": existing_sell.status if existing_sell else None,
+                "existing_sell_status": existing_sell.status if existing_sell else None,
+                "existing_buy_status": existing_buy.status if existing_buy else None,
+                "from_platform": from_platform,
+                "to_platform": to_platform,
+                "transfer_date": transfer_date.isoformat(),
+                "amount": float(amt),
+                "cross_day": existing_cross_day,
+                **({} if existing_sell is not None else {"dedupe_key": dedupe_key}),
+            },
+        )
+
+    if dedupe_key is None:
+        sell_trade.dedupe_key = None
+        db.add_all([sell_trade, buy_trade])
+        db.flush()
+    else:
+        with dedupe_write_scope(
+            db,
+            index_name="uq_trade_dedupe_key",
+            raise_duplicate=raise_db_duplicate,
+        ):
+            sell_trade.dedupe_key = dedupe_key
+            db.add_all([sell_trade, buy_trade])
 
     if not cross_day:
         # 当天完成：两腿立即 confirm
@@ -207,12 +266,14 @@ def confirm_cash_transfer(
     transfer_group: str,
 ) -> dict:
     """确认跨天转移中所有仍为 pending 的 CASH legs（新模型下通常仅转入腿）。不 commit。"""
-    pending_legs = db.query(Trade).filter(
+    # 锁定并刷新整组后再筛选 pending：与专用/通用 cancel 串行，避免确认
+    # 基于旧 pending 对象在取消释放 key 后又把 buy 腿改回 confirmed（#997）。
+    legs = db.query(Trade).filter(
         Trade.portfolio_code == portfolio_code,
         Trade.transfer_group == transfer_group,
         Trade.product_code == "CASH",
-        Trade.status == "pending",
-    ).all()
+    ).populate_existing().order_by(Trade.id).with_for_update().all()
+    pending_legs = [leg for leg in legs if leg.status == "pending"]
 
     if not pending_legs:
         raise NotFoundError(
@@ -375,6 +436,7 @@ def cancel_cash_transfer(
     old_status = {"sell_status": sell.status, "buy_status": buy.status}
     sell.status = "cancelled"
     buy.status = "cancelled"
+    release_cash_transfer_key(db, transfer_group)
 
     record_audit(
         db,
