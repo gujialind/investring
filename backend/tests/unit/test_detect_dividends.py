@@ -24,13 +24,14 @@ import pytest
 from app.models.product import Product
 from app.models.dividend_method_config import DividendMethodConfig
 from app.models.share_change_event import ShareChangeEvent
-from app.services.task_runner import _detect_dividends
+from app.services.task_runner import _derive_log_fields, _detect_dividends
 from app.services.trading_utils import try_get_next_trading_day, is_trading_day
 from tests.factories import (
     create_platform, create_portfolio, create_position_snapshot, create_product,
 )
 
 MARKET = "CN_OTC"
+EXCHANGE_MARKET = "CN_EXCHANGE"
 HOLD_DATE = date(2026, 10, 16)      # 持仓所在快照日（该组合的 max snapshot_date）
 ENT = date(2026, 10, 19)            # 权益登记日
 EX = date(2026, 10, 20)             # 除息日（晚于登记日、晚于快照日 → 有效公告）
@@ -87,6 +88,33 @@ def _env(db, suffix, *, positions=(("PF", "PL"),), hold_date=HOLD_DATE, shares=1
     return fund
 
 
+def _env_exchange(db, code="563020.SH", *, suffix="EX", positions=(("PF", "PL"),),
+                  hold_date=HOLD_DATE, shares=1000.0, data_source="tushare"):
+    """建一只场内（CN_EXCHANGE）产品及若干 `(组合, 平台)` 持仓行，返回产品代码（#1066）。"""
+    product = create_product(
+        db, code=code, market=EXCHANGE_MARKET, product_type="ETF", confirm_days=0,
+    )
+    product.data_source = data_source
+    for port, plat in positions:
+        create_portfolio(db, code=f"{port}_{suffix}", status="active")
+        create_platform(db, code=f"{plat}_{suffix}")
+        create_position_snapshot(
+            db, f"{port}_{suffix}", code, EXCHANGE_MARKET, snapshot_date=hold_date,
+            platform_code=f"{plat}_{suffix}", shares=shares, market_value=shares,
+        )
+    db.commit()
+    return code
+
+
+def _run_exchange(db, code, dividends=None, *, side_effect=None):
+    """场内产品跑检测（`get_fund_div` 打桩，不触网），返回 `(result, fetch_mock)`。"""
+    product = db.query(Product).filter_by(code=code, market=EXCHANGE_MARKET).one()
+    kwargs = {"side_effect": side_effect} if side_effect is not None else {"return_value": dividends}
+    with patch("app.services.tushare_client.get_fund_div", **kwargs) as fetch:
+        result = _detect_dividends(db, [product])
+    return result, fetch
+
+
 def _run(db, fund, dividends):
     """取回产品对象后跑检测（`get_fund_div` 打桩，不触网），返回 `(detected, skipped)`。
 
@@ -95,7 +123,7 @@ def _run(db, fund, dividends):
     """
     product = db.query(Product).filter_by(code=fund, market=MARKET).one()
     with patch("app.services.tushare_client.get_fund_div", return_value=dividends):
-        detected, skipped, _degraded = _detect_dividends(db, [product])
+        detected, skipped, _degraded, _fetch_failed = _detect_dividends(db, [product])
     return detected, skipped
 
 
@@ -268,7 +296,7 @@ class TestAkshareSource:
     def _run_ak(self, db, fund, dividends):
         product = db.query(Product).filter_by(code=fund, market=MARKET).one()
         with patch("app.services.akshare_client.get_fund_div_otc", return_value=dividends):
-            detected, skipped, _degraded = _detect_dividends(db, [product])
+            detected, skipped, _degraded, _fetch_failed = _detect_dividends(db, [product])
         return detected, skipped
 
     def test_akshare_product_creates_pending_event(self, test_db):
@@ -299,7 +327,7 @@ class TestAkshareSource:
         ts_prod = test_db.query(Product).filter_by(code=ts_fund, market=MARKET).one()
         with patch("app.services.akshare_client.get_fund_div_otc", return_value=[_akdiv()]), \
              patch("app.services.tushare_client.get_fund_div", return_value=[_div()]):
-            detected, skipped, _ = _detect_dividends(test_db, [ak_prod, ts_prod])
+            detected, skipped, _, _ = _detect_dividends(test_db, [ak_prod, ts_prod])
         assert (detected, skipped) == (2, [])
         assert _rows(test_db, ak_fund)[0].event_source == "akshare"
         assert _rows(test_db, ts_fund)[0].event_source == "tushare"
@@ -359,20 +387,219 @@ class TestAkshareSource:
         with patch("app.services.akshare_client.get_fund_div_otc",
                    side_effect=AkshareAPIError("结构漂移")), \
              patch("app.services.tushare_client.get_fund_div", return_value=[_div()]):
-            detected, _, _ = _detect_dividends(test_db, [bad_prod, good_prod])
+            detected, _, _, _ = _detect_dividends(test_db, [bad_prod, good_prod])
         assert detected == 1
         assert _rows(test_db, bad) == []
         assert len(_rows(test_db, good)) == 1
 
-    @pytest.mark.parametrize("market", ["HK_MUTUAL", "CN_EXCHANGE"])
-    def test_hk_and_exchange_not_detected(self, test_db, market):
-        fund = _env(test_db, f"AK{market[:2]}", data_source="akshare", market=market)
-        product = test_db.query(Product).filter_by(code=fund, market=market).one()
+    def test_hk_mutual_not_detected(self, test_db):
+        """HK_MUTUAL 仍不参与检测（无对应分红取数接口；CN_EXCHANGE 新路径见 TestExchangeSource）。"""
+        fund = _env(test_db, "HK", data_source="akshare", market="HK_MUTUAL")
+        product = test_db.query(Product).filter_by(code=fund, market="HK_MUTUAL").one()
         with patch("app.services.akshare_client.get_fund_div_otc") as ak_fetch, \
              patch("app.services.tushare_client.get_fund_div") as ts_fetch:
-            assert _detect_dividends(test_db, [product]) == (0, [], [])
+            assert _detect_dividends(test_db, [product]) == (0, [], [], [])
         ak_fetch.assert_not_called()
         ts_fetch.assert_not_called()
+
+
+class TestExchangeSource:
+    """#1066：CN_EXCHANGE（场内）现金分红进入自动检测（强制现金，不读 dividend-config）。"""
+
+    def _div_ex(self, **overrides):
+        row = {
+            "record_date": "20261208", "ex_date": "20261209",
+            "div_cash": 0.012, "div_proc": "实施", "pay_date": "20261214",
+        }
+        row.update(overrides)
+        return row
+
+    @pytest.mark.parametrize("code,suffix", [("563020.SH", "SH"), ("161017.SZ", "SZ")])
+    def test_tushare_exchange_uses_machine_code_and_builds_cash_dividend(
+        self, test_db, code, suffix
+    ):
+        """T1+T2：场内直接用带 .SH/.SZ 后缀的机器码查 fund_div；无配置也建 cash_dividend。"""
+        _env_exchange(test_db, code, suffix=suffix)
+        with patch("app.services.dividend_config_service.resolve_dividend_method") as resolver:
+            (detected, skipped, degraded, fetch_failed), fetch = _run_exchange(
+                test_db, code, [self._div_ex()]
+            )
+        assert (detected, skipped, degraded, fetch_failed) == (1, [], [], [])
+        fetch.assert_called_once_with(code)
+        resolver.assert_not_called()
+        event = _rows(test_db, code)[0]
+        assert (event.event_type, event.status, event.event_source) == (
+            "cash_dividend", "pending", "tushare",
+        )
+        assert event.market == EXCHANGE_MARKET
+        assert event.cash_pay_date == date(2026, 12, 14)
+        assert event.share_confirm_date is None
+        assert (event.entitlement_date, event.ex_date) == (date(2026, 12, 8), date(2026, 12, 9))
+        assert float(event.div_cash) == 0.012
+        assert "场内强制现金" in event.notes and code in event.notes
+
+    def test_exchange_ignores_dirty_dividend_config(self, test_db):
+        """T2：即使存在脏 explicit 配置行（写侧已封死，直插模拟），场内也固定建现金。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="NC")
+        product = test_db.query(Product).filter_by(code=code, market=EXCHANGE_MARKET).one()
+        test_db.add(DividendMethodConfig(
+            portfolio_code="PF_NC", product_code=code, market=EXCHANGE_MARKET,
+            platform_code="PL_NC", dividend_method="reinvest_dividend",
+            effective_from=date(2026, 10, 1), source="explicit",
+        ))
+        test_db.commit()
+        with patch("app.services.dividend_config_service.resolve_dividend_method") as resolver:
+            (detected, skipped, degraded, _), _fetch = _run_exchange(
+                test_db, code, [self._div_ex()]
+            )
+        assert (detected, skipped, degraded) == (1, [], [])
+        resolver.assert_not_called()
+        assert _rows(test_db, code)[0].event_type == "cash_dividend"
+
+    @pytest.mark.parametrize(
+        "suffix,pay_date,reason",
+        [
+            ("PMN", None, "pay_date_missing"),
+            ("PME", "", "pay_date_missing"),
+            ("PIV", "not-a-date", "pay_date_invalid"),
+            ("PBE", "20261208", "pay_date_not_after_ex"),
+        ],
+        ids=["none", "empty", "invalid", "before_ex"],
+    )
+    def test_pay_date_unusable_falls_back_pending_degraded(
+        self, test_db, suffix, pay_date, reason
+    ):
+        """T4a/T4b：场内 pay_date 缺失/非法/早于除息日 → pending + degraded 留痕。"""
+        code = _env_exchange(test_db, "563020.SH", suffix=suffix)
+        (detected, skipped, degraded, fetch_failed), _fetch = _run_exchange(
+            test_db, code, [self._div_ex(pay_date=pay_date)]
+        )
+        assert (detected, skipped, fetch_failed) == (1, [], [])
+        assert degraded == [{
+            "product_code": code, "ex_date": "2026-12-09",
+            "portfolio_code": f"PF_{suffix}", "platform_code": f"PL_{suffix}",
+            "config_method": "cash_dividend", "reason": reason,
+        }]
+        event = _rows(test_db, code)[0]
+        assert (event.event_type, event.status) == ("dividend_pending", "pending")
+        assert event.cash_pay_date is None and event.share_confirm_date is None
+        assert reason in event.notes
+        status, total, success, failed, message = _derive_log_fields("nav_sync", {
+            "synced_count": 1, "products_count": 1, "failed_products": [],
+            "dividends_degraded": degraded,
+        })
+        assert (status, total, success, failed) == ("success", 1, 1, 0)
+        assert "分红回退待定" in message and code in message and reason in message
+
+    def test_same_day_record_and_ex_pay_equal_ex_degraded(self, test_db):
+        """A5/R8：场内同日登记/除息时 pay_date == ex_date 不合法 → degraded。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="SDE")
+        (detected, _skipped, degraded, _), _ = _run_exchange(
+            test_db, code, [self._div_ex(record_date="20261209", pay_date="20261209")]
+        )
+        assert detected == 1 and degraded[0]["reason"] == "pay_date_not_after_ex"
+        assert _rows(test_db, code)[0].event_type == "dividend_pending"
+
+    def test_same_day_record_and_ex_pay_after_ex_ok(self, test_db):
+        """场内同日登记/除息 + pay_date 严格晚于 ex_date → cash_dividend。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="SOK")
+        (detected, skipped, degraded, _), _ = _run_exchange(
+            test_db, code, [self._div_ex(record_date="20261209", pay_date="20261214")]
+        )
+        assert (detected, skipped, degraded) == (1, [], [])
+        event = _rows(test_db, code)[0]
+        assert (event.event_type, event.cash_pay_date) == ("cash_dividend", date(2026, 12, 14))
+
+    def test_exchange_detection_idempotent(self, test_db):
+        """T3：同产品同公告重复检测不重复建事件。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="ID")
+        product = test_db.query(Product).filter_by(code=code, market=EXCHANGE_MARKET).one()
+        with patch("app.services.tushare_client.get_fund_div", return_value=[self._div_ex()]):
+            assert _detect_dividends(test_db, [product]) == (1, [], [], [])
+            assert _detect_dividends(test_db, [product]) == (0, [], [], [])
+        assert len(_rows(test_db, code)) == 1
+
+    def test_exchange_unusable_div_cash_skipped_without_event(self, test_db):
+        """T4d：场内 div_cash 缺失/非正沿用 #771 口径（不建事件 + skipped 留痕）。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="DC")
+        (detected, skipped, degraded, _), _ = _run_exchange(
+            test_db, code, [self._div_ex(div_cash=0)]
+        )
+        assert (detected, degraded) == (0, [])
+        assert skipped == [{
+            "product_code": code, "ex_date": "2026-12-09",
+            "div_cash": 0, "reason": REASON,
+        }]
+        assert _rows(test_db, code) == []
+
+    def test_tushare_fetch_failure_traced_and_batch_isolated(self, test_db):
+        """T4c：取数异常不建事件、仅回滚该产品、同批其他产品不受影响，且终态可见。"""
+        from app.services.tushare_client import TushareAPIError
+        bad = _env_exchange(test_db, "563020.SH", suffix="FB")
+        good = _env_exchange(test_db, "161017.SZ", suffix="FG")
+
+        def fake_div(ts_code):
+            if ts_code == "563020.SH":
+                raise TushareAPIError("fund_div boom")
+            return [self._div_ex()]
+
+        products = test_db.query(Product).filter(Product.code.in_([bad, good])).all()
+        with patch("app.services.tushare_client.get_fund_div", side_effect=fake_div):
+            detected, skipped, degraded, fetch_failed = _detect_dividends(test_db, products)
+        assert (detected, skipped, degraded) == (1, [], [])
+        assert fetch_failed == [{
+            "product_code": bad, "market": EXCHANGE_MARKET, "reason": "fund_div boom",
+        }]
+        assert _rows(test_db, bad) == []
+        assert len(_rows(test_db, good)) == 1
+        status, total, success, failed, message = _derive_log_fields("nav_sync", {
+            "synced_count": 2, "products_count": 2, "failed_products": [],
+            "dividends_fetch_failed": fetch_failed,
+        })
+        assert (status, total, success, failed) == ("success", 2, 2, 0)
+        assert "分红检测取数失败" in message and bad in message and "fund_div boom" in message
+
+    def test_exchange_akshare_skipped_with_product_trace(self, test_db):
+        """Q2：akshare 无场内分红源 → 不误调场外接口，产品级 skipped 留痕。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="AK", data_source="akshare")
+        product = test_db.query(Product).filter_by(code=code, market=EXCHANGE_MARKET).one()
+        with patch("app.services.akshare_client.get_fund_div_otc") as ak_fetch, \
+             patch("app.services.tushare_client.get_fund_div") as ts_fetch:
+            assert _detect_dividends(test_db, [product]) == (
+                0,
+                [{"product_code": code, "reason": "akshare 场内分红源暂未覆盖，未建事件"}],
+                [], [],
+            )
+        ak_fetch.assert_not_called()
+        ts_fetch.assert_not_called()
+
+    def test_exchange_bare_code_skipped_with_product_trace(self, test_db):
+        """Q3：场内机器码缺 .SH/.SZ 后缀 → 不发起取数，产品级 skipped 留痕。"""
+        code = _env_exchange(test_db, "BARE_EX", suffix="BS")
+        result, fetch = _run_exchange(test_db, code, [self._div_ex()])
+        assert result == (
+            0,
+            [{"product_code": code, "reason": "场内产品代码缺 .SH/.SZ 后缀，未建事件"}],
+            [], [],
+        )
+        fetch.assert_not_called()
+
+    def test_exchange_public_announcement_reproduces_cash_event(self, test_db):
+        """T6：563020.SH 2026-12-09 除息公告在干净库自动产生 cash_dividend。"""
+        code = _env_exchange(test_db, "563020.SH", suffix="RP", shares=1000.0)
+        (detected, skipped, degraded, _), _ = _run_exchange(
+            test_db, code, [self._div_ex()]
+        )
+        assert (detected, skipped, degraded) == (1, [], [])
+        event = _rows(test_db, code)[0]
+        assert (event.event_type, event.status, event.event_source) == (
+            "cash_dividend", "pending", "tushare",
+        )
+        assert (event.ex_date, event.entitlement_date, event.cash_pay_date) == (
+            date(2026, 12, 9), date(2026, 12, 8), date(2026, 12, 14),
+        )
+        assert float(event.div_cash) == 0.012
+        assert event.cash_change is None  # pending 期未确认：金额确认时按权益份额计算
 
 
 class TestTsCodeShape:
@@ -387,7 +614,7 @@ class TestTsCodeShape:
         fund = _env(test_db, "SUF.OF")  # 机器码 "F771_SUF.OF"，文档化形态
         product = test_db.query(Product).filter_by(code=fund, market=MARKET).one()
         with patch("app.services.tushare_client.get_fund_div", return_value=[_div()]) as fetch:
-            detected, skipped, _ = _detect_dividends(test_db, [product])
+            detected, skipped, _, _ = _detect_dividends(test_db, [product])
         fetch.assert_called_once_with(fund)  # "F771_SUF.OF"，而非 "F771_SUF.OF.OF"
         assert (detected, skipped) == (1, [])
         event = _rows(test_db, fund)[0]
@@ -401,7 +628,7 @@ class TestTsCodeShape:
         fund = _env(test_db, "BARE")
         product = test_db.query(Product).filter_by(code=fund, market=MARKET).one()
         with patch("app.services.tushare_client.get_fund_div", return_value=[_div()]) as fetch:
-            detected, _, _ = _detect_dividends(test_db, [product])
+            detected, _, _, _ = _detect_dividends(test_db, [product])
         fetch.assert_called_once_with(f"{fund}.OF")
         assert detected == 1
 
@@ -432,7 +659,7 @@ class TestConfigDrivenDetection:
         """A1：explicit 现金 + pay>=ex（非同日）→ cash_dividend，不产生 pending。"""
         fund = _env(test_db, "C1")
         self._cfg(test_db, fund, "C1", "cash_dividend")
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date="20261021")])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261021")])
         assert (detected, skipped, degraded) == (1, [], [])
         event = _rows(test_db, fund)[0]
         assert (event.event_type, event.status) == ("cash_dividend", "pending")
@@ -445,7 +672,7 @@ class TestConfigDrivenDetection:
         fund = _env(test_db, "C2")
         self._cfg(test_db, fund, "C2", "reinvest_dividend")
         pay = try_get_next_trading_day(test_db, EX, days=1, exchange="SSE")  # nav_lag_days=0 → 滞后 1
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
         assert (detected, skipped, degraded) == (1, [], [])
         event = _rows(test_db, fund)[0]
         assert (event.event_type, event.status) == ("reinvest_dividend", "pending")
@@ -457,7 +684,7 @@ class TestConfigDrivenDetection:
         若检测器误读 default 建 typed，本用例翻红。"""
         fund = _env(test_db, "C3")
         self._cfg(test_db, fund, "C3", "reinvest_dividend", source="default")
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date="20261021")])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261021")])
         assert (detected, skipped, degraded) == (1, [], [])
         event = _rows(test_db, fund)[0]
         assert event.event_type == "dividend_pending"
@@ -466,7 +693,7 @@ class TestConfigDrivenDetection:
     def test_no_config_stays_pending(self, test_db):
         """A3：无配置 → pending（与今日行为逐字一致）。"""
         fund = _env(test_db, "C4")
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date="20261021")])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261021")])
         assert (detected, skipped, degraded) == (1, [], [])
         assert _rows(test_db, fund)[0].event_type == "dividend_pending"
 
@@ -474,7 +701,7 @@ class TestConfigDrivenDetection:
         """A5：同日现金 pay==ex → degraded pay_date_not_after_ex + pending（防互等死锁）。"""
         fund = _env(test_db, "C5")
         self._cfg(test_db, fund, "C5", "cash_dividend")
-        detected, skipped, degraded = self._detect(
+        detected, skipped, degraded, _fetch_failed = self._detect(
             test_db, fund, [_div(record_date=EX.strftime("%Y%m%d"), pay_date=EX.strftime("%Y%m%d"))])
         assert detected == 1 and skipped == []
         assert degraded[0]["reason"] == "pay_date_not_after_ex"
@@ -485,7 +712,7 @@ class TestConfigDrivenDetection:
         """A5/R8：非同日现金 pay==ex 允许（检测器不比人工路径更严）。"""
         fund = _env(test_db, "C6")
         self._cfg(test_db, fund, "C6", "cash_dividend")
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date=EX.strftime("%Y%m%d"))])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date=EX.strftime("%Y%m%d"))])
         assert (detected, skipped, degraded) == (1, [], [])
         event = _rows(test_db, fund)[0]
         assert event.event_type == "cash_dividend" and event.cash_pay_date == EX
@@ -493,7 +720,7 @@ class TestConfigDrivenDetection:
     def test_cash_pay_before_ex_degraded(self, test_db):
         fund = _env(test_db, "C7")
         self._cfg(test_db, fund, "C7", "cash_dividend")
-        _detected, _skipped, degraded = self._detect(test_db, fund, [_div(pay_date="20261019")])
+        _detected, _skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261019")])
         assert degraded[0]["reason"] == "pay_date_not_after_ex"
         assert _rows(test_db, fund)[0].event_type == "dividend_pending"
 
@@ -501,14 +728,14 @@ class TestConfigDrivenDetection:
         """pay_date 缺失 → pending + degraded pay_date_missing，不猜。"""
         fund = _env(test_db, "C8")
         self._cfg(test_db, fund, "C8", "cash_dividend")
-        _detected, _skipped, degraded = self._detect(test_db, fund, [_div()])
+        _detected, _skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div()])
         assert degraded[0]["reason"] == "pay_date_missing"
         assert _rows(test_db, fund)[0].event_type == "dividend_pending"
 
     def test_pay_date_invalid_degraded(self, test_db):
         fund = _env(test_db, "C9")
         self._cfg(test_db, fund, "C9", "cash_dividend")
-        _detected, _skipped, degraded = self._detect(test_db, fund, [_div(pay_date="not-a-date")])
+        _detected, _skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="not-a-date")])
         assert degraded[0]["reason"] == "pay_date_invalid"
 
     def test_reinvest_non_trading_day_degraded(self, test_db):
@@ -517,7 +744,7 @@ class TestConfigDrivenDetection:
         non_td = EX + timedelta(days=1)
         while is_trading_day(test_db, non_td, exchange="SSE"):
             non_td += timedelta(days=1)
-        _detected, _skipped, degraded = self._detect(test_db, fund, [_div(pay_date=non_td.strftime("%Y%m%d"))])
+        _detected, _skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date=non_td.strftime("%Y%m%d"))])
         assert degraded[0]["reason"] == "reinvest_non_trading_day"
         assert _rows(test_db, fund)[0].event_type == "dividend_pending"
 
@@ -529,7 +756,7 @@ class TestConfigDrivenDetection:
         test_db.commit()
         self._cfg(test_db, fund, "C11", "reinvest_dividend")
         pay = try_get_next_trading_day(test_db, EX, days=1, exchange="SSE")
-        _detected, _skipped, degraded = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
+        _detected, _skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
         assert degraded[0]["reason"] == "reinvest_nav_lag_window"
         assert _rows(test_db, fund)[0].event_type == "dividend_pending"
 
@@ -541,7 +768,7 @@ class TestConfigDrivenDetection:
         test_db.commit()
         self._cfg(test_db, fund, "C12", "reinvest_dividend")
         pay = try_get_next_trading_day(test_db, EX, days=2, exchange="SSE")
-        detected, skipped, degraded = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
+        detected, skipped, degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date=pay.strftime("%Y%m%d"))])
         assert (detected, skipped, degraded) == (1, [], [])
         assert _rows(test_db, fund)[0].event_type == "reinvest_dividend"
 
@@ -551,7 +778,7 @@ class TestConfigDrivenDetection:
         self._cfg(test_db, fund, "C13", "cash_dividend")
         product = test_db.query(Product).filter_by(code=fund, market=MARKET).one()
         with patch("app.services.akshare_client.get_fund_div_otc", return_value=[_akdiv(pay_date="20261022")]):
-            detected, skipped, degraded = _detect_dividends(test_db, [product])
+            detected, skipped, degraded, _fetch_failed = _detect_dividends(test_db, [product])
         assert (detected, skipped, degraded) == (1, [], [])
         event = _rows(test_db, fund)[0]
         assert event.event_type == "cash_dividend" and event.cash_pay_date == date(2026, 10, 22)
@@ -565,6 +792,6 @@ class TestConfigDrivenDetection:
         cfg = test_db.query(DividendMethodConfig).filter_by(product_code=fund).one()
         cfg.dividend_method = "reinvest_dividend"
         test_db.commit()
-        detected, _skipped, _degraded = self._detect(test_db, fund, [_div(pay_date="20261021")])
+        detected, _skipped, _degraded, _fetch_failed = self._detect(test_db, fund, [_div(pay_date="20261021")])
         assert detected == 0
         assert _rows(test_db, fund)[0].event_type == "cash_dividend"
