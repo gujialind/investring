@@ -27,7 +27,7 @@
 
 ## 2. 错过窗口的后果
 
-- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」以及 `dividends_fetch_failed`/产品级跳过分支，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[分红自动检测规则](../rules/rule-event-detect.md)）。
+- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」、产品级跳过与「同自然键 `dedupe_key` 唯一键冲突」三类 `dividends_skipped`，以及 `dividends_fetch_failed`，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[分红自动检测规则](../rules/rule-event-detect.md)）。
 - **后续快照没有分红口径**：现金在途/再投资应收不会派生（`backend/app/services/reinvest_receivable.py`），`ex_date` 起的净值缺口不会被补齐；事件列表里也不会有这条记录（[事件规则](../rules/rule-event.md)）。
 - **检测器不会自愈**：重跑 nav_sync 仍会命中同一跳过条件；错过窗口后只能人工补录。
 
@@ -35,7 +35,7 @@
 
 1. 先确认该组合在权益登记日持有该产品且对应平台非空：检测器只对最新快照中 `shares > 0`、`platform_code` 非空的持仓行建事件（`backend/app/services/task_runner.py::_detect_dividends` 的持仓筛选段），未持有/已清仓的组合本就不在建事件范围内，不适用本判定；
 2. 取该组合最新快照日；若 `>=` 公告的 `ex_date`，即已错过检测窗口；
-3. 事件列表按 `(产品, 除息日, 平台)` 查不到对应记录；
+3. 事件列表按 `(产品, 市场, 除息日, 平台)` 查不到对应记录（事件以 `event.market` 为边界，同 code 双市场各建各的）；
 4. 任务日志不会出现该公告的跳过项（这正是本 runbook 要说明的「无痕」）。
 
 ## 3. 人工补救（需授权，生产操作前先确认可回退）
@@ -54,7 +54,7 @@
 
 当前跳过**不落任何记录**；这是 #838 的已知边界，本文件不改行为。若需要事后可检索：
 
-- 备选方案 A：在 `backend/app/services/task_runner.py::_detect_dividends` 的 `continue` 前，把跳过项并入 `skipped`/任务日志（形态对齐 `dividends_skipped`，按 `(产品, 除息日)` 去重）；
+- 备选方案 A：在 `backend/app/services/task_runner.py::_detect_dividends` 的 `continue` 前，把跳过项并入 `skipped`/任务日志（形态对齐 `dividends_skipped`，按 `(产品, 市场, 除息日)` 去重）；
 - 备选方案 B：仅落运行日志（INFO），不进任务终态，避免把正常历史公告变成告警噪音。
 
 二者都需要单独评估（会影响任务日志口径与告警量），不混入本次文档改动。
