@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { positionApi, getErrorMessage } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { PositionCreate, PositionUpdate } from "@/types/position";
+import type { HoldingReturnPeriod } from "@/types/product";
 import { useUIStore } from "@/stores/uiStore";
 
 const POSITION_QUERY_KEY = "positions";
@@ -170,10 +171,14 @@ export function useDeleteCashOverride(portfolioCode: string) {
 }
 
 // #595 组合详情页双视图：按产品 / 按平台聚合持仓（当前视图惰性查询）
-export function useHoldingsByProduct(portfolioCode: string, enabled = true) {
+export function useHoldingsByProduct(
+  portfolioCode: string,
+  enabled = true,
+  returnPeriod: HoldingReturnPeriod = "y1",
+) {
   return useQuery({
-    queryKey: [POSITION_QUERY_KEY, portfolioCode, "holdings", "by-product"],
-    queryFn: () => positionApi.getHoldingsByProduct(portfolioCode),
+    queryKey: [POSITION_QUERY_KEY, portfolioCode, "holdings", "by-product", returnPeriod],
+    queryFn: () => positionApi.getHoldingsByProduct(portfolioCode, returnPeriod),
     enabled: enabled && !!portfolioCode,
     staleTime: 30 * 1000,
   });

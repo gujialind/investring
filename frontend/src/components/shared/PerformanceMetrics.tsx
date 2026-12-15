@@ -11,6 +11,8 @@ import type { PortfolioPerformance } from "@/types/portfolio";
 interface PerformanceMetricsProps {
   data?: PortfolioPerformance;
   variant?: "desktop" | "mobile";
+  /** #992：宽屏固定右栏内固定两列并压缩留白；不影响窄屏/移动端布局。 */
+  compactAside?: boolean;
 }
 
 /** 单个指标格：值 + 名称 + 可选说明气泡 */
@@ -51,15 +53,16 @@ function Metric({
  * 年化波动率。后端仍返回 1m/3m/ytd/twr 等字段，仅 UI 不展示。
  * #944 Phase 7.2：桌面宿主改为通栏绩效段，lg 起三列、窄屏两列。
  */
-export default function PerformanceMetrics({ data, variant = "desktop" }: PerformanceMetricsProps) {
-  const gridCls =
-    variant === "mobile"
+export default function PerformanceMetrics({ data, variant = "desktop", compactAside = false }: PerformanceMetricsProps) {
+  const gridCls = compactAside
+    ? "grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-2 xl:gap-2"
+    : variant === "mobile"
       ? "grid grid-cols-2 gap-2"
       : "grid grid-cols-2 gap-3 lg:grid-cols-3";
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className={compactAside ? "xl:p-4 xl:pb-2" : undefined}>
         <div className="flex items-center gap-1">
           <CardTitle>绩效指标</CardTitle>
           <InfoTip
@@ -71,7 +74,7 @@ export default function PerformanceMetrics({ data, variant = "desktop" }: Perfor
           <CardDescription>持有 {data.holding_days} 天</CardDescription>
         )}
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className={compactAside ? "space-y-3 xl:space-y-2 xl:p-4 xl:pt-0" : "space-y-3"}>
         {/* 净值序列自检失败：说明快照有断层或净值异常，指标可能不可信 */}
         {data?.nav_series_consistent === false && (
           <Alert variant="destructive">

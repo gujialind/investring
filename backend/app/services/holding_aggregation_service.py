@@ -44,6 +44,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.constants.return_periods import HOLDING_RETURN_KEYS
 from app.models.asset_classification import AssetClassification
 from app.models.platform import Platform
 from app.models.portfolio import Portfolio
@@ -51,6 +52,7 @@ from app.models.portfolio_position import PortfolioPosition
 from app.models.product import Product
 from app.services.cumulative_profit_service import compute_cumulative_profits
 from app.services.exceptions import NotFoundError
+from app.services.market_data_service import get_product_market_summaries
 from app.services.position_service import compute_derived_fields
 from app.utils.product_code import display_code
 
@@ -123,18 +125,16 @@ def _load_product_meta(db: Session, rows) -> dict:
     name_map = {}
     display_map = {}
     dims_by_product = {}
+    nav_lag_by_product = {}
+    product_map = {}
     dim_codes = set()
     transit_keys = set()
     if codes:
-        for prod in db.query(
-            Product.code, Product.market, Product.name, Product.product_type,
-            Product.hk_sale_code,
-            Product.asset_class_code, Product.region_code, Product.style_code,
-            Product.size_code, Product.segment_code,
-        ).filter(Product.code.in_(codes)).all():
+        for prod in db.query(Product).filter(Product.code.in_(codes)).all():
             if prod.product_type == "IN_TRANSIT":
                 transit_keys.add((prod.code, prod.market))
                 continue
+            product_map[(prod.code, prod.market)] = prod
             name_map[(prod.code, prod.market)] = prod.name
             display_map[(prod.code, prod.market)] = display_code(
                 prod.code, prod.market, prod.hk_sale_code
@@ -142,6 +142,7 @@ def _load_product_meta(db: Session, rows) -> dict:
             dims = (prod.asset_class_code, prod.region_code, prod.style_code,
                     prod.size_code, prod.segment_code)
             dims_by_product[(prod.code, prod.market)] = dims
+            nav_lag_by_product[(prod.code, prod.market)] = prod.nav_lag_days
             dim_codes.update(c for c in dims if c)
     dim_name_by_code = {}
     if dim_codes:
@@ -153,6 +154,8 @@ def _load_product_meta(db: Session, rows) -> dict:
         "name_map": name_map,
         "display_map": display_map,
         "dims_by_product": dims_by_product,
+        "nav_lag_by_product": nav_lag_by_product,
+        "product_map": product_map,
         "dim_name_by_code": dim_name_by_code,
         "transit_keys": transit_keys,
     }
@@ -231,6 +234,7 @@ def _dim_payload(meta: dict, product_code: str, market: str) -> dict:
 
 def aggregate_holdings_by_product(
     db: Session, portfolio_code: str, snapshot_date: Optional[date] = None,
+    return_period: str = "y1",
 ) -> dict:
     """按产品聚合视图：跨平台合计 + 平台分布切片 + 维度元数据。口径见模块 docstring。
 
@@ -247,6 +251,7 @@ def aggregate_holdings_by_product(
             "snapshot_date": None,
             "total_market_value": _ZERO,
             "in_transit_market_value": _ZERO,
+            "return_period": return_period,
             "products": [],
         }
 
@@ -408,6 +413,41 @@ def aggregate_holdings_by_product(
 
     products.sort(key=lambda p: (p["market_value"], p["product_code"], p["market"]),
                   reverse=True)
+    # 产品业绩与投资人的持有/累计收益完全分栏（#992）：只对可见的非现金产品取
+    # 最新行情；查询批量化，锚点与原因码复用产品列表/详情的同一单点。
+    market_products = [
+        meta["product_map"][(p["product_code"], p["market"])]
+        for p in products
+        if p.get("cash_amount") is None
+        and (p["product_code"], p["market"]) in meta["product_map"]
+    ]
+    market_summaries = get_product_market_summaries(
+        db, market_products, fields=HOLDING_RETURN_KEYS,
+        clip_ytd_to_first=True, include_daily_change=True,
+    ) if market_products else {}
+    for p in products:
+        summary = market_summaries.get((p["product_code"], p["market"]))
+        if p.get("cash_amount") is not None:
+            summary = {
+                "interval_returns": {return_period: None},
+                "return_reasons": {return_period: "not_applicable"},
+            }
+        if summary is None:
+            summary = {
+                "interval_returns": {return_period: None},
+                "return_reasons": {return_period: "missing"},
+            }
+        p.update(
+            interval_return=summary["interval_returns"].get(return_period),
+            return_reason=summary["return_reasons"].get(return_period),
+            return_basis=summary.get("return_basis"),
+            return_as_of=summary.get("return_as_of"),
+            latest_value_date=summary.get("latest_value_date"),
+            daily_change_percent=summary.get("daily_change_percent"),
+            nav_lag_days=meta["nav_lag_by_product"].get(
+                (p["product_code"], p["market"])
+            ),
+        )
     for p in products:
         p.pop("_platforms", None)
         p.pop("_cost", None)
@@ -419,6 +459,7 @@ def aggregate_holdings_by_product(
         "snapshot_date": snapshot_date,
         "total_market_value": total,
         "in_transit_market_value": in_transit_total,
+        "return_period": return_period,
         "products": products,
     }
 

@@ -1,4 +1,6 @@
 export type ProductReturnPeriod = "m3" | "y1" | "y3";
+/** 组合持仓表头五档（#992）；与后端 HoldingReturnPeriod 对齐。 */
+export type HoldingReturnPeriod = "m1" | "m3" | "y1" | "y3" | "ytd";
 export type ProductSort = "created" | "return_desc" | "return_asc";
 export type ProductReturnReason = "missing" | "history_insufficient" | "not_applicable" | "invalid_base";
 

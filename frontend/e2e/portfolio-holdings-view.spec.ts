@@ -10,6 +10,7 @@ import {
   openPortfolioMoreMenu,
   toISODate,
 } from './helpers';
+import type { HoldingsByProductResponse } from '../src/types/holding';
 
 /**
  * #595 组合详情页持仓明细双视图：「按产品 / 按平台」分段切换 + URL ?view= 持久化（D-7）。
@@ -218,6 +219,7 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         '占比',
         /累计收益/,
         /最新收益\(\d{2}\/\d{2}\)/,
+        /近1年/,
       ]);
       await expect(table.getByRole('columnheader', { name: /累计收益/ })).toHaveClass(/number-cell/);
       const tableGeometry = await table.evaluate((element) => {
@@ -312,8 +314,8 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
-    // 列宽 = 共享 colgroup：产品列吸收剩余宽度，四个数值列固定 176/112/160/192px
-    const expectedNumericWidths = [176, 112, 160, 192];
+    // 六列共享 colgroup：产品列 clamp(280px, 30cqw, 344px)，数值列固定宽。
+    const expectedNumericWidths = [144, 72, 144, 176, 136];
     await expect.poll(async () => {
       const geometries = await Promise.all(
         Array.from({ length: tableCount }, (_, index) =>
@@ -321,13 +323,13 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         ),
       );
       const [reference] = geometries;
-      if (!reference || reference.length !== 5) return false;
+      if (!reference || reference.length !== 6) return false;
       const numericWidthsFixed = expectedNumericWidths.every(
         (width, index) => Math.abs(reference[index + 1].width - width) <= 1,
       );
       const groupsAligned = geometries.every(
         (columns) =>
-          columns.length === 5 &&
+          columns.length === 6 &&
           columns.every((column, index) => {
             const sameStart = Math.abs(column.x - reference[index].x) <= 1;
             const sameWidth = index === 0 || Math.abs(column.width - reference[index].width) <= 1;
@@ -336,6 +338,134 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       );
       return numericWidthsFixed && groupsAligned;
     }, { message: '跨分组列轨须在字体与布局稳定后一致' }).toBe(true);
+
+    for (const width of [1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => tables.first().evaluate((table, viewportWidth) => {
+        const headers = table.querySelectorAll('thead th');
+        const scroller = table.parentElement!;
+        const productWidth = headers[0].getBoundingClientRect().width;
+        const expectedOverflow = viewportWidth === 1280
+          ? scroller.scrollWidth > scroller.clientWidth + 1
+          : scroller.scrollWidth <= scroller.clientWidth + 1;
+        return productWidth >= 279
+          && productWidth <= 345
+          && expectedOverflow
+          && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
+      }, width), { message: `${width}px 产品列须保持 clamp，且不得撑破整页` }).toBe(true);
+    }
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await expect.poll(() => tables.first().evaluate((table) =>
+      table.querySelectorAll('thead th')[0].getBoundingClientRect().width,
+    )).toBeGreaterThanOrEqual(343);
+    await expect.poll(() => tables.first().evaluate((table) =>
+      table.querySelectorAll('thead th')[0].getBoundingClientRect().width,
+    )).toBeLessThanOrEqual(345);
+  });
+
+  test('桌面产品业绩：五档区间跨组同步，日涨幅、原因与口径浮层齐全（#992）', async ({ page }, testInfo) => {
+    if (testInfo.project.name !== 'chromium') {
+      // 移动卡明确不新增区间收益字段（#992 非目标）；同一查询的区间状态由桌面用例覆盖。
+      test.skip(true, '功能确实缺：移动持仓卡不展示区间收益率，区间交互由桌面用例覆盖');
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const requestedPeriods: string[] = [];
+    await page.route('**/positions/portfolio/*/holdings/by-product?**', async (route) => {
+      const period = new URL(route.request().url()).searchParams.get('return_period') ?? 'y1';
+      requestedPeriods.push(period);
+      const response = await route.fetch();
+      const body = await response.json() as HoldingsByProductResponse;
+      const values: Record<string, number> = { m1: 1.1, m3: 3.3, y1: 12.34, y3: 33.3, ytd: 5.67 };
+      body.return_period = period as HoldingsByProductResponse['return_period'];
+      body.products = body.products.map((product) => ({
+        ...product,
+        interval_return: product.product_code === 'CASH' ? null : values[period] ?? null,
+        return_reason: product.product_code === 'CASH' ? 'not_applicable' : null,
+        return_basis: 'accumulated',
+        return_as_of: '2026-12-11',
+        latest_value_date: '2026-12-11',
+        daily_change_percent: product.product_code === 'CASH' ? null : 1.23,
+        nav_lag_days: 0,
+      }));
+      await route.fulfill({ response, json: body });
+    });
+
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const tables = page.getByTestId('holding-product-table');
+    await expect(tables.first()).toBeVisible({ timeout: 15_000 });
+    const firstSelector = page.getByTestId('holding-return-period').first();
+    await expect(firstSelector).toContainText('近1年');
+    const firstReturn = page.getByTestId('holding-interval-return').first();
+    await expect(firstReturn).toContainText('+12.34%');
+    await expect(firstReturn.locator('span')).toHaveClass(/text-gain/);
+    const dailyChange = page.getByTestId('holding-daily-change').first();
+    await expect(dailyChange).toHaveText('+1.23%');
+    await expect.poll(() => dailyChange.evaluate((element) => {
+      const cell = element.closest('[data-testid="daily-profit-value"]');
+      return cell ? getComputedStyle(element).color === getComputedStyle(cell).color : false;
+    })).toBe(true);
+
+    await firstSelector.click();
+    const options = page.locator('[role="listbox"] [role="option"]');
+    await expect(options).toHaveCount(5);
+    await expect(options.allTextContents()).resolves.toEqual(['近1月', '近3月', '近1年', '近3年', '今年以来']);
+    await page.getByRole('option', { name: '近3月', exact: true }).click();
+    await expect.poll(() => requestedPeriods.at(-1)).toBe('m3');
+    await expect(firstSelector).toContainText('近3月');
+    await expect(page.getByTestId('holding-interval-return').first()).toContainText('+3.30%');
+    for (let index = 0; index < await tables.count(); index += 1) {
+      await expect(tables.nth(index).getByTestId('holding-return-period')).toContainText('近3月');
+    }
+
+    const firstProductRow = page.getByTestId('holding-product-row').filter({ has: firstReturn }).first();
+    const cashRow = page.getByTestId('holding-product-row').filter({ hasText: '可用现金' });
+    await expect(cashRow.getByTestId('holding-interval-return')).toHaveCount(0);
+    await expect(cashRow.getByTestId('holding-daily-change')).toHaveCount(0);
+    await expect(firstProductRow.locator('td')).toHaveCount(6);
+
+    const basisTrigger = page.getByRole('button', { name: '查看持仓产品业绩口径' }).first();
+    const basisContent = page.getByTestId('info-tip-content');
+    await openPopover(page, basisTrigger, basisContent);
+    await expect(basisContent).toContainText('产品净值区间涨幅，不含投资人买卖时点');
+    await page.keyboard.press('Escape');
+    await expect(basisContent).toHaveCount(0);
+
+    await firstReturn.click();
+    const detail = page.getByTestId('holding-return-info');
+    await expect(detail).toContainText('收益截止日：2026-12-11');
+    await expect(detail).toContainText('最新行情日：2026-12-11');
+    await expect(detail).toContainText('累计净值');
+    await expect(detail).toContainText('持仓快照日：');
+    await page.keyboard.press('Escape');
+  });
+
+  test('桌面历史不足显示占位与原因，不渲染 0%（#992）', async ({ page }, testInfo) => {
+    if (testInfo.project.name !== 'chromium') {
+      test.skip(true, '仅桌面新增区间列，移动卡不展示该字段');
+    }
+    await page.route('**/positions/portfolio/*/holdings/by-product?**', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as HoldingsByProductResponse;
+      body.products = body.products.map((product) => ({
+        ...product,
+        interval_return: null,
+        return_reason: product.product_code === 'CASH' ? 'not_applicable' : 'history_insufficient',
+        return_basis: 'accumulated',
+        return_as_of: '2026-12-11',
+        latest_value_date: '2026-12-11',
+        daily_change_percent: null,
+        nav_lag_days: 2,
+      }));
+      await route.fulfill({ response, json: body });
+    });
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const trigger = page.getByTestId('holding-interval-return').first();
+    await expect(trigger).toContainText('--');
+    await expect(trigger).toContainText('历史不足');
+    await expect(trigger).not.toContainText('0.00%');
+    await trigger.click();
+    await expect(page.getByTestId('holding-return-info')).toContainText('不以成立以来收益替代完整区间');
+    await expect(page.getByTestId('holding-return-info')).toContainText('T-2 个交易日');
   });
 
   test('按产品视图：在途资金渲染，全部卡行级占比加总 = 100.0（§4 最大余数法）', async ({
@@ -365,13 +495,14 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       await expect(page.getByTestId('holding-intransit-card')).toHaveCount(0);
       const inTransitTable = page.getByTestId('holding-intransit-table');
       await expect(inTransitTable).toHaveAttribute('aria-label', '在途资金');
-      // 读屏可获列名：sr-only 列头与产品账表同五列语义
+      // 读屏可获列名：sr-only 列头与产品账表同六列语义
       await expect(inTransitTable.getByRole('columnheader')).toHaveText([
         '产品',
         '市值',
         '占比',
         '累计收益',
         '最新收益',
+        '区间产品业绩',
       ]);
       const productCells = page
         .getByTestId('holding-product-table')
@@ -380,16 +511,16 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         .first()
         .locator('td');
       const inTransitCells = inTransit.locator('td');
-      await expect(productCells).toHaveCount(5);
-      await expect(inTransitCells).toHaveCount(5);
+      await expect(productCells).toHaveCount(6);
+      await expect(inTransitCells).toHaveCount(6);
       await expect.poll(async () => {
         const [productBoxes, inTransitBoxes] = await Promise.all([
           columnBoxes(productCells),
           columnBoxes(inTransitCells),
         ]);
         return (
-          productBoxes.length === 5 &&
-          inTransitBoxes.length === 5 &&
+          productBoxes.length === 6 &&
+          inTransitBoxes.length === 6 &&
           inTransitBoxes.every(
             (box, index) =>
               Math.abs(box.x - productBoxes[index].x) <= 1 &&

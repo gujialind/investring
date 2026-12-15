@@ -10,12 +10,14 @@
 
 import pytest
 from datetime import date
+from decimal import Decimal
 
 from tests.factories import (
     create_platform,
     create_portfolio,
     create_position_snapshot,
     create_product,
+    create_price_record,
     create_trade,
     create_value_snapshot,
 )
@@ -129,8 +131,12 @@ def two_day_portfolio(test_db):
     return SD_PORT
 
 
-def _by_product(client, headers, code=PORT, snapshot_date=None):
-    params = {"snapshot_date": snapshot_date.isoformat()} if snapshot_date else None
+def _by_product(client, headers, code=PORT, snapshot_date=None, return_period=None):
+    params = {}
+    if snapshot_date:
+        params["snapshot_date"] = snapshot_date.isoformat()
+    if return_period:
+        params["return_period"] = return_period
     resp = client.get(f"/api/positions/portfolio/{code}/holdings/by-product",
                       headers=headers, params=params)
     assert resp.status_code == 200
@@ -384,6 +390,93 @@ class TestByProduct:
         resp = client.get(f"/api/positions/portfolio/{PORT}/holdings/by-product",
                           headers=viewer_headers)
         assert resp.status_code == 200
+
+    def test_product_interval_return_daily_change_and_cash_not_applicable(
+        self, client, admin_headers, test_db, base_portfolio
+    ):
+        # 行情锚点独立于持仓快照日 D1：用 2026 年行情验证两个日期不混用。
+        for day, nav, pct in (
+            (date(2025, 12, 1), "1.9000", None),
+            (date(2025, 12, 15), "2.0000", None),
+            (date(2026, 1, 2), "2.2000", 1.2345),
+        ):
+            record = create_price_record(test_db, F1, F1M, day, float(nav))
+            record.accumulated_nav = Decimal(nav)
+            record.pct_change = Decimal(str(pct)) if pct is not None else None
+            test_db.commit()
+
+        data = _by_product(client, admin_headers)
+        assert data["return_period"] == "y1"
+        f1 = next(p for p in data["products"] if p["product_code"] == F1)
+        # y1 要求覆盖一年窗口；最新行情不足一年时显式历史不足，不能显示 0。
+        assert f1["interval_return"] is None
+        assert f1["return_reason"] == "history_insufficient"
+        assert f1["return_as_of"] == "2026-01-02"
+        assert f1["latest_value_date"] == "2026-01-02"
+        assert f1["daily_change_percent"] == 1.2345
+        assert f1["nav_lag_days"] == 0
+        assert f1["return_basis"] == "accumulated"
+
+        m1 = _by_product(client, admin_headers, return_period="m1")
+        f1_m1 = next(p for p in m1["products"] if p["product_code"] == F1)
+        assert m1["return_period"] == "m1"
+        assert f1_m1["interval_return"] == 10.0
+        assert f1_m1["return_reason"] is None
+        assert f1_m1["daily_change_percent"] == 1.2345
+
+        cash = next(p for p in data["products"] if p["product_code"] == "CASH")
+        assert cash["interval_return"] is None
+        assert cash["return_reason"] == "not_applicable"
+        assert cash["daily_change_percent"] is None
+
+    def test_ytd_clips_to_first_nav_and_all_five_periods_are_accepted(
+        self, client, admin_headers, test_db, base_portfolio
+    ):
+        record = create_price_record(
+            test_db, F1, F1M, date(2026, 1, 2), 2.0,
+        )
+        record.accumulated_nav = Decimal("2")
+        latest = create_price_record(
+            test_db, F1, F1M, date(2026, 12, 1), 2.4,
+        )
+        latest.accumulated_nav = Decimal("2.4")
+        test_db.commit()
+
+        for period in ("m1", "m3", "y1", "y3", "ytd"):
+            resp = client.get(
+                f"/api/positions/portfolio/{PORT}/holdings/by-product",
+                headers=admin_headers, params={"return_period": period},
+            )
+            assert resp.status_code == 200
+            assert resp.json()["return_period"] == period
+
+        ytd = _by_product(client, admin_headers, return_period="ytd")
+        f1 = next(p for p in ytd["products"] if p["product_code"] == F1)
+        assert f1["interval_return"] == 20.0
+        assert f1["return_reason"] is None
+
+        invalid = client.get(
+            f"/api/positions/portfolio/{PORT}/holdings/by-product",
+            headers=admin_headers, params={"return_period": "m6"},
+        )
+        assert invalid.status_code == 422
+
+    def test_invalid_nav_base_is_explicit_reason_not_zero(
+        self, client, admin_headers, test_db, base_portfolio
+    ):
+        for day, nav in (
+            (date(2022, 12, 1), "0"),
+            (date(2025, 12, 1), "0"),
+            (date(2025, 12, 2), "2"),
+        ):
+            record = create_price_record(test_db, F1, F1M, day, 1.0)
+            record.accumulated_nav = Decimal(nav)
+        test_db.commit()
+
+        data = _by_product(client, admin_headers, return_period="y1")
+        f1 = next(p for p in data["products"] if p["product_code"] == F1)
+        assert f1["interval_return"] is None
+        assert f1["return_reason"] == "invalid_base"
 
 
 class TestByPlatform:

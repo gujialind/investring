@@ -4,6 +4,7 @@ from sqlalchemy import func
 from typing import List, Optional
 from datetime import date
 from decimal import Decimal
+from app.constants.return_periods import HoldingReturnPeriod
 from app.database import get_db
 from app.models.asset_classification import AssetClassification
 from app.models.platform import Platform
@@ -201,6 +202,13 @@ def _shape_product_aggregate(item: dict) -> HoldingProductAggregate:
         holding_profit_percent=_round4(item["holding_profit_percent"]),
         daily_profit=_round4(item["daily_profit"]),
         cumulative_profit=_round4(item["cumulative_profit"]),
+        interval_return=_round4(item.get("interval_return")),
+        return_reason=item.get("return_reason"),
+        return_basis=item.get("return_basis"),
+        return_as_of=item.get("return_as_of"),
+        latest_value_date=item.get("latest_value_date"),
+        daily_change_percent=_round4(item.get("daily_change_percent")),
+        nav_lag_days=item.get("nav_lag_days"),
         platforms=[_shape_product_slice(s) for s in item["platforms"]],
     )
 
@@ -212,6 +220,7 @@ def _shape_product_aggregate(item: dict) -> HoldingProductAggregate:
 def get_holdings_by_product(
     portfolio_code: str,
     snapshot_date: Optional[date] = None,
+    return_period: HoldingReturnPeriod = "y1",
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -222,12 +231,15 @@ def get_holdings_by_product(
     与入参一致（#672）。
     口径（过滤/在途/降级/部分和置 None）见 holding_aggregation_service 模块 docstring。
     """
-    result = aggregate_holdings_by_product(db, portfolio_code, snapshot_date)
+    result = aggregate_holdings_by_product(
+        db, portfolio_code, snapshot_date, return_period=return_period
+    )
     return HoldingsByProductResponse(
         portfolio_code=result["portfolio_code"],
         snapshot_date=result["snapshot_date"],
         total_market_value=_round4(result["total_market_value"]),
         in_transit_market_value=_round4(result["in_transit_market_value"]) or 0.0,
+        return_period=result["return_period"],
         products=[_shape_product_aggregate(p) for p in result["products"]],
     )
 

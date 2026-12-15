@@ -198,6 +198,8 @@ def _fixed_nav_returns(
     accumulated_records: Sequence,
     unit_records: Sequence,
     fields: Sequence[str] = FIXED_INTERVAL_KEYS,
+    *,
+    clip_to_first: bool = False,
 ) -> tuple:
     nav_basis = "accumulated"
     records = accumulated_records
@@ -210,7 +212,8 @@ def _fixed_nav_returns(
     for field in fields:
         if records:
             value, reason = _nav_interval_return(
-                records, window_start(records[-1].price_date, field), column=column
+                records, window_start(records[-1].price_date, field), column=column,
+                clip_to_first=clip_to_first and field == "ytd",
             )
         else:
             value, reason = None, REASON_MISSING
@@ -296,7 +299,12 @@ def get_nav_analysis(
 
 
 def get_product_market_summaries(
-    db: Session, products: Sequence[Product]
+    db: Session,
+    products: Sequence[Product],
+    *,
+    fields: Sequence[str] = SUMMARY_INTERVAL_KEYS,
+    clip_ytd_to_first: bool = False,
+    include_daily_change: bool = False,
 ) -> Dict[Tuple[str, str], dict]:
     summaries = {}
     market_keys = []
@@ -310,26 +318,31 @@ def get_product_market_summaries(
             "latest_value": None,
             "latest_value_date": None,
             "value_basis": None,
-            "interval_returns": dict.fromkeys(SUMMARY_INTERVAL_KEYS),
+            "interval_returns": dict.fromkeys(fields),
             "return_reasons": dict.fromkeys(
-                SUMMARY_INTERVAL_KEYS, REASON_NOT_APPLICABLE if virtual else REASON_MISSING
+                fields, REASON_NOT_APPLICABLE if virtual else REASON_MISSING
             ),
             "return_basis": None,
             "return_as_of": None,
         }
+        if include_daily_change:
+            summaries[key]["daily_change_percent"] = None
         if not virtual:
             market_keys.append(key)
     if not market_keys:
         return summaries
 
+    price_query = db.query(
+        PriceRecord.product_code,
+        PriceRecord.market,
+        PriceRecord.price_date,
+        PriceRecord.unit_price,
+        PriceRecord.accumulated_nav,
+    )
+    if include_daily_change:
+        price_query = price_query.add_columns(PriceRecord.pct_change)
     rows = (
-        db.query(
-            PriceRecord.product_code,
-            PriceRecord.market,
-            PriceRecord.price_date,
-            PriceRecord.unit_price,
-            PriceRecord.accumulated_nav,
-        )
+        price_query
         .filter(tuple_(PriceRecord.product_code, PriceRecord.market).in_(market_keys))
         .order_by(PriceRecord.product_code, PriceRecord.market, PriceRecord.price_date)
         .all()
@@ -341,7 +354,8 @@ def get_product_market_summaries(
         unit_records = [row for row in product_rows if row.unit_price is not None]
         accumulated_records = [row for row in product_rows if row.accumulated_nav is not None]
         records, nav_basis, interval_returns, return_reasons = _fixed_nav_returns(
-            accumulated_records, unit_records, SUMMARY_INTERVAL_KEYS
+            accumulated_records, unit_records, fields,
+            clip_to_first=clip_ytd_to_first,
         )
         summary = summaries[key]
         value_basis = "price" if key[1] == "CN_EXCHANGE" else "unit"
@@ -352,6 +366,10 @@ def get_product_market_summaries(
                 latest_value_date=latest.price_date,
                 value_basis=value_basis,
             )
+            if include_daily_change:
+                summary["daily_change_percent"] = (
+                    float(latest.pct_change) if latest.pct_change is not None else None
+                )
         summary.update(
             interval_returns=interval_returns,
             return_reasons=return_reasons,
