@@ -54,14 +54,16 @@ READ** 下，那条**命中 0 行**的 DELETE 一样会在唯一索引上留下 
 
 接入范围与响应契约
 ------------------
-当前只有 `POST /api/snapshots/generate` 的单日生成端点接入
-（`app/routers/snapshots.py::generate_snapshot`）：重试范围覆盖
-service 的 flush 与 router 的 commit；预算耗尽后继续冒到该端点既有
-`except Exception`，由 `report_unexpected` 留痕并返回 500
-`SNAPSHOT_GENERATION_FAILED`。重试层不吞异常、不改成功响应；仅在还有下一次尝试前
-`db.rollback()`，耗尽或遇到不可重试异常时不替调用点 rollback，由端点既有 except 分支处理。
+`POST /api/snapshots/generate` 的单日生成端点，以及 #997 的申赎、份额事件、
+现金转移三个创建端点已接入。各端点的重试范围均覆盖 service 的 flush 与
+router 的 commit；快照端点预算耗尽后继续冒到既有 `except Exception`，由
+`report_unexpected` 留痕并返回 500 `SNAPSHOT_GENERATION_FAILED`。重试层不吞
+异常、不改成功响应；仅在还有下一次尝试前 `db.rollback()`，耗尽或遇到不可重试
+异常时不替调用点 rollback，由端点既有 except 分支处理。
 
-recalculate / catch-up / generate-next / 调度路径刻意未接：recalculate 整区间单事务，
+recalculate / catch-up / generate-next / 调度路径，以及上述三类记录的
+更新/确认/取消端点刻意未接：这些工作单元的提交、副作用与重试语义须逐项审查。
+recalculate 整区间单事务，
 有 errors 时整体 rollback（响应仍可为 `200 + errors`）；catch-up 逐日 checkpoint/commit；
 generate-next 与调度路径又各有事务边界。套用前必须逐条重审，不能把它们概括成同一种
 “部分成功”；#618 的现场证据只覆盖 generate。helper 可复用不等于所有快照写端点都应自动重试。

@@ -23,6 +23,6 @@ invariants_test: backend/tests/integration/test_subscriptions_first_window.py::T
 
 * 申赎必填 `platform_code`（现金归属平台）；申请日快照按首窗判据，不以“是否第一笔申购”代替。
 
-* **录入防重（#994 Phase A）**：同键重复报 `DUPLICATE_SUBSCRIPTION`（`details.existing_id` 指向原记录），`cancelled` 不阻塞重录；并发竞态留 Phase B（#997）的 `dedupe_key` 唯一索引。**顺序与上限**：查重在可用份额校验后，全额赎回的同键重试可能先报 `INSUFFICIENT_SHARES` 而非重复错误；`allow_duplicate` 不放宽真实可用份额上限。
+* **录入防重（#994/#997）**：同键重复报 `DUPLICATE_SUBSCRIPTION`（`details.existing_id` 指向原记录），`cancelled` 不阻塞重录。普通创建由版本化自然键哈希 `dedupe_key` 和唯一索引兜底并发；`allow_duplicate=true` 与未回填的历史行保持 NULL，NULL 行不因 PUT 自动升级。取消时清空 key，确认/反确认保留；物理删除后可重建。PUT 不另做主动查重，但已托管 key 的行按合并终值重算，撞其他活跃行时返回同一重复码，字段更新与审计整体回滚。**顺序与上限**：查重在可用份额校验后，全额赎回的同键重试可能先报 `INSUFFICIENT_SHARES` 而非重复错误；`allow_duplicate` 不放宽真实可用份额上限。
 
 以上错误码的逐码触发条件见[错误码总表](../reference/business-constraints.md#错误码总表)。

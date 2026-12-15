@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Numeric, Date, DateTime, Integer, ForeignKey, ForeignKeyConstraint, case, func
+from sqlalchemy import Column, String, Text, Numeric, Date, DateTime, Integer, ForeignKey, ForeignKeyConstraint, UniqueConstraint, case, func
 from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import Base
 
@@ -28,6 +28,8 @@ class ShareChangeEvent(Base):
     cash_change = Column(Numeric(15, 4))
     cash_product_code = Column(String(20))
     status = Column(String(20), default="pending")
+    # #997：仅顶层事件写 key；平台子事件、cancelled 与显式放行为 NULL。
+    dedupe_key = Column(String(64), nullable=True)
     tushare_event_id = Column(String(50))
     notes = Column(Text)
     created_at = Column(DateTime, server_default=func.now())
@@ -77,4 +79,5 @@ class ShareChangeEvent(Base):
             ["product_code", "market"],
             ["product.code", "product.market"]
         ),
+        UniqueConstraint("dedupe_key", name="uq_share_change_event_dedupe_key"),
     )

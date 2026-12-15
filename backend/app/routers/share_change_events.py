@@ -14,6 +14,7 @@ from app.schemas.share_change_event import (
     PaginatedShareEventResponse,
 )
 from app.dependencies import get_current_user, get_current_admin
+from app.utils.db_retry import retry_on_deadlock
 from app.services.exceptions import BusinessError
 from app.services.product_service import build_product_label_maps
 from app.services.share_change_event_service import (
@@ -113,35 +114,38 @@ def create_share_change_event(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
-    new_event = create_event_service(
-        db,
-        portfolio_code=event.portfolio_code,
-        event_type=event.event_type,
-        ex_date=event.ex_date,
-        entitlement_date=event.entitlement_date,
-        cash_pay_date=event.cash_pay_date,
-        share_confirm_date=event.share_confirm_date,
-        product_code=event.product_code,
-        market=event.market,
-        platform_code=event.platform_code,
-        entitlement_shares=event.entitlement_shares,
-        shares_before=event.shares_before,
-        shares_change=event.shares_change,
-        shares_after=event.shares_after,
-        cash_change=event.cash_change,
-        cash_product_code=event.cash_product_code,
-        div_cash=event.div_cash,
-        reinvest_nav=event.reinvest_nav,
-        ratio=event.ratio,
-        event_source=event.event_source,
-        tushare_event_id=event.tushare_event_id,
-        notes=event.notes,
-        force_cover=force_cover,
-        allow_duplicate=event.allow_duplicate,
-    )
-    db.commit()
-    db.refresh(new_event)
-    return new_event
+    def unit_of_work():
+        new_event = create_event_service(
+            db,
+            portfolio_code=event.portfolio_code,
+            event_type=event.event_type,
+            ex_date=event.ex_date,
+            entitlement_date=event.entitlement_date,
+            cash_pay_date=event.cash_pay_date,
+            share_confirm_date=event.share_confirm_date,
+            product_code=event.product_code,
+            market=event.market,
+            platform_code=event.platform_code,
+            entitlement_shares=event.entitlement_shares,
+            shares_before=event.shares_before,
+            shares_change=event.shares_change,
+            shares_after=event.shares_after,
+            cash_change=event.cash_change,
+            cash_product_code=event.cash_product_code,
+            div_cash=event.div_cash,
+            reinvest_nav=event.reinvest_nav,
+            ratio=event.ratio,
+            event_source=event.event_source,
+            tushare_event_id=event.tushare_event_id,
+            notes=event.notes,
+            force_cover=force_cover,
+            allow_duplicate=event.allow_duplicate,
+        )
+        db.commit()
+        db.refresh(new_event)
+        return new_event
+
+    return retry_on_deadlock(db, unit_of_work, operation="create_share_change_event")
 
 
 # 注册顺序不承载正确性：Starlette 的 /{id} 只匹配单段路径，/{id}/preview 是

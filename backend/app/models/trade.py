@@ -26,6 +26,8 @@ class Trade(Base):
     trade_date = Column(Date, nullable=False)
     confirm_date = Column(Date)
     status = Column(String(20), default="pending")
+    # #997：仅平台间现金转移的 sell 腿写 key，buy/其他业务组为 NULL。
+    dedupe_key = Column(String(64), nullable=True)
     notes = Column(Text)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
@@ -39,4 +41,5 @@ class Trade(Base):
         # transfer_group NOT NULL，每笔 trade 均属一个业务组；基金腿与 CASH 腿按
         # product_code 区分、现金转移两腿按 trade_type 区分、申赎为单腿 sub_{id}，故无碰撞
         UniqueConstraint('transfer_group', 'product_code', 'trade_type', name='uq_trade_transfer_group'),
+        UniqueConstraint("dedupe_key", name="uq_trade_dedupe_key"),
     )

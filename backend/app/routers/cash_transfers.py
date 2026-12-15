@@ -14,6 +14,7 @@ from app.schemas.cash_transfer import (
     CashTransferListItem,
 )
 from app.dependencies import get_current_admin
+from app.utils.db_retry import retry_on_deadlock
 from app.services.cash_transfer_service import (
     create_cash_transfer as create_transfer_service,
     confirm_cash_transfer as confirm_transfer_service,
@@ -33,19 +34,23 @@ def create_cash_transfer(
     current_user=Depends(get_current_admin),
 ):
     """创建平台间现金转移（当天两腿立即 confirm；跨天时转出方当日 confirm，转入方 pending 至下一交易日确认）。"""
-    result = create_transfer_service(
-        db,
-        portfolio_code=portfolio_code,
-        from_platform=request.from_platform,
-        to_platform=request.to_platform,
-        amount=request.amount,
-        transfer_date=request.transfer_date,
-        cross_day=request.cross_day,
-        notes=request.notes,
-        allow_duplicate=request.allow_duplicate,
-    )
-    db.commit()
-    return CashTransferResponse(**result)
+    def unit_of_work():
+        result = create_transfer_service(
+            db,
+            portfolio_code=portfolio_code,
+            from_platform=request.from_platform,
+            to_platform=request.to_platform,
+            amount=request.amount,
+            transfer_date=request.transfer_date,
+            cross_day=request.cross_day,
+            notes=request.notes,
+            allow_duplicate=request.allow_duplicate,
+        )
+        db.commit()
+        return CashTransferResponse(**result)
+
+    response = retry_on_deadlock(db, unit_of_work, operation="create_cash_transfer")
+    return response
 
 
 @router.post("/{portfolio_code}/cash-transfer/{transfer_group}/confirm")

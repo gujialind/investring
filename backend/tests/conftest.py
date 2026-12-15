@@ -172,19 +172,19 @@ def test_db(test_engine, _seed_base_data) -> Generator[Session, None, None]:
     connection = test_engine.connect()
     transaction = connection.begin()
 
-    TestingSession = sessionmaker(bind=connection, expire_on_commit=False)
-    db = TestingSession()
-
-    # SQLite 需要开启嵌套事务支持
     if IS_SQLITE:
+        # pysqlite 默认在 SAVEPOINT 前不发出 BEGIN，导致 RELEASE 最外层保存点时
+        # 直接提交物理事务；因此 SQLite 还需显式 BEGIN。MySQL 的 connection.begin()
+        # 已建立真实事务，两种方言随后都让 Session 使用 SAVEPOINT。
+        connection.exec_driver_sql("BEGIN")
         connection.execute(text("PRAGMA foreign_keys=ON"))
 
-    nested = connection.begin_nested()
-
-    @event.listens_for(db, "after_transaction_end")
-    def _restart_savepoint(session, transaction):
-        if transaction.nested and not transaction._parent.nested:
-            session.begin_nested()
+    TestingSession = sessionmaker(
+        bind=connection,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    db = TestingSession()
 
     yield db
 

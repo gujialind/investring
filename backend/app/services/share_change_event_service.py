@@ -7,6 +7,7 @@
 service 层只抛领域异常（BusinessError/NotFoundError），不 import fastapi、不 commit。
 """
 import logging
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -29,7 +30,12 @@ from app.services.trading_utils import (
 from app.services.exceptions import BusinessError, NotFoundError
 from app.services.nav_lookup import get_exact_unit_price
 from app.services.null_guard import reject_explicit_nulls
-from app.services.dedupe_guard import find_duplicate_share_event
+from app.services.dedupe_guard import (
+    find_duplicate_share_event,
+    find_dedupe_key_owner,
+    dedupe_write_scope,
+    share_event_dedupe_hash,
+)
 from app.services.product_service import resolve_product_market
 from app.services.reinvest_receivable import reinvest_dividend_amount
 from app.services.audit_service import record_audit, _diff_fields
@@ -1122,8 +1128,48 @@ def create_share_change_event(
                     "platform_code": platform_code,
                 },
             )
-    db.add(new_event)
-    db.flush()
+    dedupe_key = None
+    if not allow_duplicate and new_event.parent_event_id is None:
+        dedupe_key = share_event_dedupe_hash(
+            portfolio_code=portfolio_code,
+            product_code=product_code,
+            market=market,
+            event_type=event_type,
+            ex_date=ex_date,
+            platform_code=platform_code,
+            shares_change=new_event.shares_change,
+            cash_change=new_event.cash_change,
+        )
+    def raise_db_duplicate(_exc) -> None:
+        existing = find_dedupe_key_owner(db, ShareChangeEvent, dedupe_key)
+        raise BusinessError(
+            "DUPLICATE_SHARE_EVENT",
+            "已存在相同参数的份额变动事件，可能是上次提交已成功；请先核对已有记录后再提交。",
+            details={
+                "existing_id": existing.id if existing else None,
+                "existing_status": existing.status if existing else None,
+                "existing_event_type": existing.event_type if existing else None,
+                "portfolio_code": portfolio_code,
+                "product_code": product_code,
+                "market": market,
+                "ex_date": ex_date.isoformat(),
+                "platform_code": platform_code,
+                **({} if existing is not None else {"dedupe_key": dedupe_key}),
+            },
+        )
+
+    if dedupe_key is None:
+        new_event.dedupe_key = None
+        db.add(new_event)
+        db.flush()
+    else:
+        with dedupe_write_scope(
+            db,
+            index_name="uq_share_change_event_dedupe_key",
+            raise_duplicate=raise_db_duplicate,
+        ):
+            new_event.dedupe_key = dedupe_key
+            db.add(new_event)
 
     record_audit(
         db,
@@ -1240,8 +1286,51 @@ def update_share_change_event(
         event.event_type, updates.get("div_cash", event.div_cash)
     )
 
-    for field, value in updates.items():
-        setattr(event, field, value)
+    was_keyed = event.dedupe_key is not None and event.parent_event_id is None
+
+    def raise_update_duplicate(_exc) -> None:
+        existing = find_dedupe_key_owner(db, ShareChangeEvent, attempted_key)
+        raise BusinessError(
+            "DUPLICATE_SHARE_EVENT",
+            "修改后的份额变动参数与已有记录重复，请核对后调整。",
+            details={
+                "existing_id": existing.id if existing else None,
+                "existing_status": existing.status if existing else None,
+                "existing_event_type": existing.event_type if existing else None,
+                "portfolio_code": event.portfolio_code,
+                "product_code": event.product_code,
+                "market": event.market,
+                "ex_date": event.ex_date.isoformat(),
+                "platform_code": event.platform_code,
+            },
+        )
+
+    # #997：仅维护已托管的顶层事件 key；NULL 行不自动升级。savepoint 必须
+    # 在 setattr 前开启，避免 begin_nested 的 autoflush 绕过冲突转换。
+    write_scope = (
+        dedupe_write_scope(
+            db,
+            index_name="uq_share_change_event_dedupe_key",
+            raise_duplicate=raise_update_duplicate,
+        )
+        if was_keyed
+        else nullcontext()
+    )
+    with write_scope:
+        for field, value in updates.items():
+            setattr(event, field, value)
+        if was_keyed:
+            attempted_key = share_event_dedupe_hash(
+                portfolio_code=event.portfolio_code,
+                product_code=event.product_code,
+                market=event.market,
+                event_type=event.event_type,
+                ex_date=event.ex_date,
+                platform_code=event.platform_code,
+                shares_change=event.shares_change,
+                cash_change=event.cash_change,
+            )
+            event.dedupe_key = attempted_key
 
     # 无实际变更不留痕：PUT 整对象重提交是编辑表单常态，否则每次保存都灌一条
     # old/new 皆 NULL 的空载荷行（零取证价值），同「空删除不留痕」口径
@@ -1353,6 +1442,7 @@ def cancel_share_change_event(db: Session, event: ShareChangeEvent) -> ShareChan
         raise BusinessError("INVALID_STATUS", "仅 pending 状态可取消")
     _require_receivable_not_snapshotted(db, event)
     event.status = "cancelled"
+    event.dedupe_key = None
 
     record_audit(
         db,

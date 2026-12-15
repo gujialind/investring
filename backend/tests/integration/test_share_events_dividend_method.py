@@ -736,11 +736,24 @@ def test_unchanged_reinvest_candidate_can_confirm_after_receivable_snapshot(clie
 def test_unconfirm_and_snapshot_cascade_keep_selected_method(client, admin_headers, test_db, base, method):
     date_field = "cash_pay_date" if method == CASH else "share_confirm_date"
     event = _event(test_db, base)
+    from app.services.dedupe_guard import share_event_dedupe_hash
+
+    original_key = share_event_dedupe_hash(
+        portfolio_code=event.portfolio_code,
+        product_code=event.product_code,
+        market=event.market,
+        event_type=PENDING,
+        ex_date=event.ex_date,
+        platform_code=event.platform_code,
+    )
+    assert event.dedupe_key == original_key
     selection = service.DividendSelection(method, **{date_field: APPLY})
     service.confirm_share_change_event(test_db, event, selection=selection)
     test_db.commit()
+    assert event.dedupe_key == original_key
     service.unconfirm_share_change_event(test_db, event)
     test_db.commit()
+    assert event.dedupe_key == original_key
     assert event.status == "pending" and event.event_type == method
     assert getattr(event, date_field) == APPLY
     assert all(getattr(event, field) is None for field in CALCULATED)

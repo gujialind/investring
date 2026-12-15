@@ -27,6 +27,7 @@ from app.schemas.subscription import (
     SubscriptionPreviewResponse,
 )
 from app.dependencies import get_current_user, get_current_admin
+from app.utils.db_retry import retry_on_deadlock
 
 router = APIRouter()
 
@@ -78,21 +79,25 @@ def create_subscription(
     db: Session = Depends(get_db),
     current_user: Investor = Depends(get_current_admin),
 ):
-    new_sub = create_subscription_service(
-        db,
-        portfolio_code=subscription.portfolio_code,
-        investor_code=subscription.investor_code,
-        platform_code=subscription.platform_code,
-        sub_type=subscription.sub_type,
-        apply_date=subscription.apply_date,
-        amount=subscription.amount,
-        shares=subscription.shares,
-        notes=subscription.notes,
-        allow_duplicate=subscription.allow_duplicate,
-    )
-    db.commit()
-    db.refresh(new_sub)
-    return new_sub
+    def unit_of_work():
+        new_sub = create_subscription_service(
+            db,
+            portfolio_code=subscription.portfolio_code,
+            investor_code=subscription.investor_code,
+            platform_code=subscription.platform_code,
+            sub_type=subscription.sub_type,
+            apply_date=subscription.apply_date,
+            amount=subscription.amount,
+            shares=subscription.shares,
+            notes=subscription.notes,
+            allow_duplicate=subscription.allow_duplicate,
+        )
+        db.commit()
+        db.refresh(new_sub)
+        return new_sub
+
+    # #997：1213 可能发生在唯一键插入或 commit；重试必须覆盖整个工作单元。
+    return retry_on_deadlock(db, unit_of_work, operation="create_subscription")
 
 
 # 注意：必须注册在 GET /{id} 之前，避免路径 "preview" 被 /{id} 吞掉
@@ -197,7 +202,15 @@ def update_subscription(
     db: Session = Depends(get_db),
     current_user: Investor = Depends(get_current_admin),
 ):
-    db_subscription = db.query(Subscription).filter(Subscription.id == id).first()
+    # 与 cancel/confirm 一致：锁定后刷新，避免 PUT 用读取时的 pending 旧状态
+    # 覆盖并发取消并把已释放的 dedupe_key 重新写回（#997）。
+    db_subscription = (
+        db.query(Subscription)
+        .filter(Subscription.id == id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
     if not db_subscription:
         raise HTTPException(status_code=404, detail="申赎记录不存在")
 
