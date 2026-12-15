@@ -305,8 +305,8 @@ log.error("提交失败", err);                // Error 的 message + stack 都�
 滥用/限流问题。需要时另开 issue。
 
 **护栏**：`frontend/eslint.config.mjs` 在 `files: ["src/**"]` 上禁裸 `console.*`
-（`no-console: error`）；作用域限定是因为 `frontend/scripts/visual-shot.mjs` 有 23 处
-脚本文本的 `console.*`（2026-12-14 实测 `grep -c 'console\.'`）。唯一豁免是 `src/lib/logger.ts` 与其单测（前者是唯一封装层、
+（`no-console: error`）；作用域限定是因为 `frontend/scripts/visual-shot.mjs` 属于脚本目录、不在 `src/**` 范围内，
+其脚本文本的 `console.*` 不受该规则约束；数量以文件实际内容为准，本文不复述。唯一豁免是 `src/lib/logger.ts` 与其单测（前者是唯一封装层、
 后者需对 console 做 spy）——豁免在 `docs/design/visual-spec.md` §1.5 登记。
 
 ---
