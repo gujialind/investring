@@ -1925,7 +1925,7 @@ ir ledger totals <CODE> [--as-of-date <YYYY-MM-DD>]
 |------|:------:|------|
 | `--as-of-date` | 业务今天 | 汇总截止日 YYYY-MM-DD |
 
-> **口径**：`draft` 各值 `null`；`active` 无记录→市值/收益 `0`（SPEC §5）；`net_inflow` 可为负（撤资>注资），为负时 `warnings` 告警。绩效（区间收益/年化，口径A）见 `ir portfolio performance <CODE>`。
+> **口径**：`draft` 各值 `null`；`active` 无记录→市值/收益 `0`（见[台账收益口径](../docs/rules/rule-ledger-portfolio.md)）；`net_inflow` 可为负（撤资>注资），为负时 `warnings` 告警。绩效（区间收益/年化，口径A）见 `ir portfolio performance <CODE>`。
 
 ---
 
