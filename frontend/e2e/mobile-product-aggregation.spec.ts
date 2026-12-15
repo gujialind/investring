@@ -201,7 +201,7 @@ test('存储不可用不阻断产品行跳转或持仓页（#944 Phase 6.2）', 
 test('同码多市场返回焦点落在原市场行（#944 Phase 6.2）', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', '返回焦点仅移动端启用');
   await page.route(
-    `**/api/positions/portfolio/${E2E_ACTIVE}/holdings/by-product`,
+    `**/api/positions/portfolio/${E2E_ACTIVE}/holdings/by-product?**`,
     async (route) => {
       const response = await route.fetch();
       const data = (await response.json()) as { products: Record<string, unknown>[] };

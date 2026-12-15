@@ -366,7 +366,7 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
   test('桌面产品业绩：五档区间跨组同步，日涨幅、原因与口径浮层齐全（#992）', async ({ page }, testInfo) => {
     if (testInfo.project.name !== 'chromium') {
       // 移动卡明确不新增区间收益字段（#992 非目标）；同一查询的区间状态由桌面用例覆盖。
-      test.skip(true, '移动端持仓卡不展示区间收益率，避免重复桌面交互镜像');
+      test.skip(true, '功能确实缺：移动持仓卡不展示区间收益率，区间交互由桌面用例覆盖');
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     const requestedPeriods: string[] = [];
