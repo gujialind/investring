@@ -162,6 +162,10 @@ def run_nav_sync(db: Session, log_id: int) -> dict:
     永久 pending），只在终态 error_message 留痕，不计入 `failed_products`、不改 status。
     口径取舍见 `_detect_dividends`。
 
+    `dividends_degraded`（#887 PR2 / #1066）是「建了 pending 但未按 explicit 配置或场内
+    强制现金落地」；`dividends_fetch_failed`（#1066）是分红取数异常（源级错误）的产品级
+    留痕；两者同样只在终态 error_message 留痕、不计入 `failed_products`、不改 status。
+
     `new_nav_count`（#747）是本次运行**新增的价格日**总数（增量窗重放回看段不计）：
     调度侧据此判断「是否有新净值值得联动快照」，与 `synced_count`（含幂等重写）分工。
     """
@@ -248,7 +252,9 @@ def run_nav_sync(db: Session, log_id: int) -> dict:
         # 此处保留增量持久化：中途崩溃不丢已同步产品的价格与同步明细
         db.commit()
 
-    dividends_detected, dividends_skipped, dividends_degraded = _detect_dividends(db, products)
+    dividends_detected, dividends_skipped, dividends_degraded, dividends_fetch_failed = (
+        _detect_dividends(db, products)
+    )
 
     return {
         "synced_count": total_synced,
@@ -259,8 +265,10 @@ def run_nav_sync(db: Session, log_id: int) -> dict:
         "dividends_detected": dividends_detected,
         # #771：因 div_cash 缺失/非正而未建事件的公告，供 _derive_log_fields 落终态留痕
         "dividends_skipped": dividends_skipped,
-        # #887 PR2：explicit 配置命中但 pay_date/市场/滞后守卫不满足 → 建 pending 但未按配置落地
+        # #887 PR2 / #1066：explicit 配置或场内强制现金回退待定（建了 pending 但未落地）
         "dividends_degraded": dividends_degraded,
+        # #1066：分红取数异常（源级错误）的产品级留痕，不建事件
+        "dividends_fetch_failed": dividends_fetch_failed,
         "target_date": target_date.isoformat(),
     }
 
@@ -475,28 +483,43 @@ def _generate_snapshots_for_date(db: Session, target_date) -> dict:
     return outcome
 
 
-def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], List[dict]]:
-    """分红检测：按产品 data_source 路由取数器（#881）。无 explicit 配置（含仅 default）时
-    创建 pending dividend_pending（方式待定）事件（A3）；有 explicit 配置时按配置建带类型
-    事件（#887 PR2，A5/A5b 判据见下）。
+def _detect_dividends(
+    db: Session, products: list
+) -> Tuple[int, List[dict], List[dict], List[dict]]:
+    """分红检测（CN_OTC + CN_EXCHANGE，#881/#1066）：按市场与 data_source 路由取数器。
 
-    tushare → fund_div；akshare → 东财「分红送配详情」（get_fund_div_otc）。两源归一化
-    形态对齐（ex_date/record_date/div_cash/pay_date），共享核心完全复用既有事件创建/去重/
-    持仓过滤/div_cash 判据（#771/#766）；pay_date 自 #887 PR2 起由检测器消费（explicit
-    配置命中时作适用日期，A5/A5b；两源各取本值不跨源修正 C1）。akshare 无 div_proc 列——
-    该接口只列已实施分红（预案防线见 get_fund_div_otc），div_proc 过滤对 akshare 行
-    天然放行；无效行（缺发放日/金额解析失败/非现金形态）由取数层归一 div_cash=None，
-    走既有 dividends_skipped 留痕（缺发放日与金额缺失/非正原因文案分立，S3）；缺权益登记日
-    的行由日期门静默跳过、无留痕。explicit 配置命中但 pay_date/市场/滞后守卫不满足 →
-    回退 pending + dividends_degraded 留痕（与 skipped「不建事件」语义分立）。
+    - CN_OTC：无 explicit 配置（含仅 default）时创建 pending dividend_pending（方式待定）
+      事件（A3）；有 explicit 配置时按配置建带类型事件（#887 PR2，A5/A5b 判据见下）。
+      tushare → fund_div（ts_code 剥后缀后补 `.OF`）；akshare → 东财「分红送配详情」
+      （get_fund_div_otc）。
+    - CN_EXCHANGE（#1066）：仅 tushare 覆盖，直接使用机器码 product.code（自带 `.SH`/`.SZ`，
+      #705）作为 ts_code 调 fund_div；不读 dividend-config（写侧恒 CN_OTC），不产生
+      reinvest_dividend（REINVEST_ALLOWED_MARKETS 不含 CN_EXCHANGE）：pay_date 可用且过
+      A5/R8 日期规则即固定建 cash_dividend（cash_pay_date=pay_date）；pay_date 缺失/非法/
+      不满足日期规则 → 回退 dividend_pending + dividends_degraded 留痕。HK_MUTUAL 不参与
+      检测；CN_EXCHANGE 的 akshare 数据源无场内分红接口、缺 `.SH`/`.SZ` 后缀的脏码均按
+      产品级 skipped 留痕跳过（不静默）。
+
+    两源归一化形态对齐（ex_date/record_date/div_cash/pay_date），共享核心完全复用既有事件
+    创建/去重/持仓过滤/div_cash 判据（#771/#766）；pay_date 自 #887 PR2 起由检测器消费
+    （explicit 配置命中时作适用日期，A5/A5b；两源各取本值不跨源修正 C1）。akshare 无
+    div_proc 列——该接口只列已实施分红（预案防线见 get_fund_div_otc），div_proc 过滤对
+    akshare 行天然放行；无效行（缺发放日/金额解析失败/非现金形态）由取数层归一
+    div_cash=None，走既有 dividends_skipped 留痕（缺发放日与金额缺失/非正原因文案分立，S3）；
+    缺权益登记日的行由日期门静默跳过、无留痕。explicit 配置命中但 pay_date/市场/滞后守卫
+    不满足，或场内强制现金的 pay_date 不可用 → 回退 pending + dividends_degraded 留痕
+    （与 skipped「不建事件」语义分立）。
 
     逐产品 commit/rollback 是编排层有意的 checkpoint 语义：逐只远程 API 调用，
     部分成功须保留，单产品失败仅回滚该产品。
 
-    返回 `(detected, skipped, degraded)`：`skipped` 是「公告有效但因 `div_cash` 缺失/非正
-    （含 akshare 缺发放日取数层归一 None）而**刻意不建事件**」的留痕（按 `(产品, 除息日)` 去重）；
-    `degraded` 是「explicit 配置命中但判据不满足，**建了 pending 但未按配置落地**」的留痕
-    （按 `(产品, 除息日, 组合, 平台)` 去重）。两者均供任务日志可见。
+    返回 `(detected, skipped, degraded, fetch_failed)`：`skipped` 是「公告有效但因 `div_cash`
+    缺失/非正（含 akshare 缺发放日取数层归一 None）而**刻意不建事件**」或「产品级不可检测
+    （akshare 场内源未覆盖 / 场内代码缺 .SH/.SZ 后缀）」的留痕（公告级按 `(产品, 市场, 除息日)`
+    去重，跳过/回退条目均带 `market`，同 code 双市场互不覆盖）；`degraded` 是「explicit 配置
+    命中但判据不满足，或场内强制现金缺可用 pay_date，**建了 pending 但未锁定类型/日期**」
+    的留痕（按 `(产品, 市场, 除息日, 组合, 平台)` 去重）；`fetch_failed` 是取数异常
+    （源级错误，`product_code/market/reason`）的产品级留痕。三者均供任务日志可见。
 
     **为什么是「不建事件」而不是「建一条待补录的事件」**（#771）：
     - 建事件需要新状态（或复用 pending + 一个标记列），而 pending 正是病灶本身——
@@ -513,13 +536,15 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
     累计净值降级同一手法——不改 status、不改 records，只让终态可见）。红利本身仍
     可由用户按公告手工录入（走服务层校验，正数即通过）。
 
-    幂等性不变：`div_cash` 修复后重跑检测，同 `(组合, 产品, 除息日, 平台)` 仍由
-    `existing` 判据去重，不重复建；跳过留痕同样按 `(产品, 除息日)` 去重。
+    幂等性不变：`div_cash` 修复后重跑检测，同 `(组合, 产品, 市场, 除息日, 平台)` 仍由
+    `existing` 判据去重（#461：事件以 `event.market` 为边界，一码双市场各建各的，不互相
+    覆盖），不重复建；跳过留痕同样按 `(产品, 市场, 除息日)` 去重。
 
     **同日公告（#766）**：`ex_date == record_date` 是场外分红最常见形态，检测器
     放行并建 `dividend_pending`。死锁（闸门阻断除息日快照 ↔ 确认需除息日基数
     快照）由 snapshot_service 闸门特判放行除息日、reinvest_receivable 临时派生
-    现金在途共同化解；逆序（`ex_date < record_date`）仍属脏数据跳过。
+    现金在途共同化解；逆序（`ex_date < record_date`）仍属脏数据跳过。场内同日
+    现金分红沿用 A5/R8：`cash_pay_date` 必须严格晚于除息日，否则回退待定。
     """
     from app.services.tushare_client import get_fund_div, TushareNotConfiguredError, TushareAPIError
     from app.services.akshare_client import get_fund_div_otc, AkshareAPIError
@@ -534,15 +559,42 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
     detected = 0
     skipped: List[dict] = []
     skipped_keys = set()
-    # #887 PR2：degraded = 建了 pending 但未按 explicit 配置落地（与 skipped「不建事件」分立）
+    # #887 PR2：degraded = 建了 pending 但未按 explicit 配置落地（与 skipped「不建事件」分立）；
+    # #1066：场内强制现金缺可用 pay_date 回退 pending 也走此通道
     degraded: List[dict] = []
     degraded_keys = set()
-    otc_products = [p for p in products if p.market == "CN_OTC"]
+    # #1066：源级取数异常（产品级），不建事件，供任务终态留痕
+    fetch_failed: List[dict] = []
+    # #1066：检测范围 CN_OTC + CN_EXCHANGE；HK_MUTUAL 不参与（无对应分红取数接口）
+    detectable_products = [p for p in products if p.market in ("CN_OTC", "CN_EXCHANGE")]
 
-    for product in otc_products:
+    for product in detectable_products:
         source = product.data_source or "tushare"
-        try:
+        if product.market == "CN_EXCHANGE":
             if source == "akshare":
+                # akshare_client 仅有场外分红接口，无场内分红源：不误调 get_fund_div_otc
+                skipped.append({
+                    "product_code": product.code,
+                    "market": product.market,
+                    "reason": "akshare 场内分红源暂未覆盖，未建事件",
+                })
+                continue
+            if not product.code.endswith((".SH", ".SZ")):
+                # 机器码按 #705 约定自带 .SH/.SZ；缺后缀的脏码不能拼出有效 ts_code
+                skipped.append({
+                    "product_code": product.code,
+                    "market": product.market,
+                    "reason": "场内产品代码缺 .SH/.SZ 后缀，未建事件",
+                })
+                continue
+        try:
+            if product.market == "CN_EXCHANGE":
+                source_errors = (TushareNotConfiguredError, TushareAPIError)
+                # #1066：场内机器码自带交易所后缀（#705），直接作为 ts_code
+                ts_code = product.code
+                dividends = get_fund_div(ts_code)
+                source_note = f"tushare fund_div {ts_code}"
+            elif source == "akshare":
                 source_errors = (AkshareAPIError,)
                 dividends = get_fund_div_otc(product.code)
                 source_note = f"akshare 分红送配详情 {product.code}"
@@ -614,6 +666,10 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                     existing = db.query(ShareChangeEvent).filter(
                         ShareChangeEvent.portfolio_code == pos.portfolio_code,
                         ShareChangeEvent.product_code == product.code,
+                        # #461 / #1125 L2 B1：事件以 event.market 为边界——一码双市场
+                        # （同 code 的 CN_OTC 与 CN_EXCHANGE）须各自成事件，缺 market 时
+                        # 先建的市场会把另一市场误判为「已存在」而静默漏建。
+                        ShareChangeEvent.market == product.market,
                         ShareChangeEvent.ex_date == ex_date,
                         ShareChangeEvent.platform_code == pos.platform_code,
                     ).first()
@@ -624,7 +680,7 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                     if unusable_div_cash:
                         # 留痕只在「本来会建事件」时产生：无持仓/已过除息日/已有事件的
                         # 组合本来就不该有这笔分红，报出来是噪音
-                        key = (product.code, ex_date)
+                        key = (product.code, product.market, ex_date)
                         if key not in skipped_keys:
                             skipped_keys.add(key)
                             # S3：区分跳过原因文案——akshare 缺发放日由取数层归一 div_cash=None，
@@ -636,6 +692,7 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                                 skip_reason = "每份分红金额缺失或非正，未建事件；请核对公告后手工录入"
                             skipped.append({
                                 "product_code": product.code,
+                                "market": product.market,
                                 "ex_date": ex_date.isoformat(),
                                 "div_cash": div_cash,
                                 "reason": skip_reason,
@@ -645,71 +702,110 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                     # #887 PR2：explicit 配置接线（source_filter=explicit；default 视同无配置，A3）。
                     # 账务路径不读配置——这里只决定建何种 pending 事件，确认/自动确认/闸门/重放仍走既有路径。
                     event_type = PENDING_DIVIDEND_TYPE
-                    config = resolve_dividend_method(
-                        db, pos.portfolio_code, product.code, product.market,
-                        pos.platform_code, entitlement_date, source_filter="explicit",
-                    )
                     cash_pay_date = None
                     share_confirm_date = None
                     notes = f"自动检测：{source_note}"
-                    if config is not None:
-                        method = config.dividend_method
-                        pay_raw = div.get("pay_date")
-                        pay_missing = pay_raw is None or str(pay_raw).strip() == ""
-                        pay_date = None
-                        if not pay_missing:
-                            try:
-                                pay_date = datetime.strptime(str(pay_raw).strip(), "%Y%m%d").date()
-                            except ValueError:
-                                pay_date = None
+                    pay_raw = div.get("pay_date")
+                    pay_missing = pay_raw is None or str(pay_raw).strip() == ""
+                    pay_date = None
+                    if not pay_missing:
+                        try:
+                            pay_date = datetime.strptime(str(pay_raw).strip(), "%Y%m%d").date()
+                        except ValueError:
+                            pay_date = None
+
+                    if product.market == "CN_EXCHANGE":
+                        # #1066：场内份额不存在红利再投资机制（REINVEST_ALLOWED_MARKETS 不含
+                        # CN_EXCHANGE），不读 dividend-config（写侧恒 CN_OTC）：pay_date 可用且
+                        # 过 A5/R8 日期规则即直接建 cash_dividend；否则回退 pending + degraded 留痕。
                         degraded_reason = None
-                        if method == "reinvest_dividend" and product.market not in REINVEST_ALLOWED_MARKETS:
-                            degraded_reason = "market_not_allowed"
-                        elif pay_date is None:
+                        if pay_date is None:
                             degraded_reason = "pay_date_missing" if pay_missing else "pay_date_invalid"
-                        elif method == "cash_dividend":
-                            # A5/R8：同日现金严格晚于除息日；非同日允许等于（不比人工路径更严）
-                            same_day = entitlement_date == ex_date
-                            if pay_date < ex_date or (same_day and pay_date == ex_date):
-                                degraded_reason = "pay_date_not_after_ex"
-                            else:
-                                event_type = "cash_dividend"
-                                cash_pay_date = pay_date
-                        elif method == "reinvest_dividend":
-                            exchange = exchange_for_market(product.market)
-                            if pay_date <= ex_date:
-                                degraded_reason = "pay_date_not_after_ex"
-                            elif not is_trading_day(db, pay_date, exchange=exchange):
-                                degraded_reason = "reinvest_non_trading_day"
-                            else:
-                                # A5b：再投滞后守卫 pay >= ex 后第 nav_lag_days+1 个交易日；
-                                # nav_lag_days=0 退化为 pay 晚于 ex（既有人工路径不变）；日历耗尽回退待定
-                                lag_day = try_get_next_trading_day(
-                                    db, ex_date, days=(product.nav_lag_days or 0) + 1, exchange=exchange,
-                                )
-                                if lag_day is None or pay_date < lag_day:
-                                    degraded_reason = "reinvest_nav_lag_window"
-                                else:
-                                    event_type = "reinvest_dividend"
-                                    share_confirm_date = pay_date
+                        elif pay_date < ex_date or (
+                            entitlement_date == ex_date and pay_date == ex_date
+                        ):
+                            degraded_reason = "pay_date_not_after_ex"
+                        else:
+                            event_type = "cash_dividend"
+                            cash_pay_date = pay_date
                         if degraded_reason is not None:
-                            event_type = PENDING_DIVIDEND_TYPE
-                            cash_pay_date = None
-                            share_confirm_date = None
-                            notes = f"自动检测：{source_note}（explicit {method} 回退待定：{degraded_reason}）"
-                            dkey = (product.code, ex_date, pos.portfolio_code, pos.platform_code)
+                            notes = f"自动检测：{source_note}（场内强制现金回退待定：{degraded_reason}）"
+                            dkey = (
+                                product.code, product.market, ex_date,
+                                pos.portfolio_code, pos.platform_code,
+                            )
                             if dkey not in degraded_keys:
                                 degraded_keys.add(dkey)
                                 degraded.append({
                                     "product_code": product.code,
+                                    "market": product.market,
                                     "ex_date": ex_date.isoformat(),
                                     "portfolio_code": pos.portfolio_code,
                                     "platform_code": pos.platform_code,
-                                    "config_method": method,
+                                    "config_method": "cash_dividend",
                                     "reason": degraded_reason,
                                 })
                         else:
-                            notes = f"自动检测：{source_note}（explicit 配置 {method}）"
+                            notes = f"自动检测：{source_note}（场内强制现金）"
+                    else:
+                        config = resolve_dividend_method(
+                            db, pos.portfolio_code, product.code, product.market,
+                            pos.platform_code, entitlement_date, source_filter="explicit",
+                        )
+                        if config is not None:
+                            method = config.dividend_method
+                            degraded_reason = None
+                            if method == "reinvest_dividend" and product.market not in REINVEST_ALLOWED_MARKETS:
+                                degraded_reason = "market_not_allowed"
+                            elif pay_date is None:
+                                degraded_reason = "pay_date_missing" if pay_missing else "pay_date_invalid"
+                            elif method == "cash_dividend":
+                                # A5/R8：同日现金严格晚于除息日；非同日允许等于（不比人工路径更严）
+                                same_day = entitlement_date == ex_date
+                                if pay_date < ex_date or (same_day and pay_date == ex_date):
+                                    degraded_reason = "pay_date_not_after_ex"
+                                else:
+                                    event_type = "cash_dividend"
+                                    cash_pay_date = pay_date
+                            elif method == "reinvest_dividend":
+                                exchange = exchange_for_market(product.market)
+                                if pay_date <= ex_date:
+                                    degraded_reason = "pay_date_not_after_ex"
+                                elif not is_trading_day(db, pay_date, exchange=exchange):
+                                    degraded_reason = "reinvest_non_trading_day"
+                                else:
+                                    # A5b：再投滞后守卫 pay >= ex 后第 nav_lag_days+1 个交易日；
+                                    # nav_lag_days=0 退化为 pay 晚于 ex（既有人工路径不变）；日历耗尽回退待定
+                                    lag_day = try_get_next_trading_day(
+                                        db, ex_date, days=(product.nav_lag_days or 0) + 1, exchange=exchange,
+                                    )
+                                    if lag_day is None or pay_date < lag_day:
+                                        degraded_reason = "reinvest_nav_lag_window"
+                                    else:
+                                        event_type = "reinvest_dividend"
+                                        share_confirm_date = pay_date
+                            if degraded_reason is not None:
+                                event_type = PENDING_DIVIDEND_TYPE
+                                cash_pay_date = None
+                                share_confirm_date = None
+                                notes = f"自动检测：{source_note}（explicit {method} 回退待定：{degraded_reason}）"
+                                dkey = (
+                                    product.code, product.market, ex_date,
+                                    pos.portfolio_code, pos.platform_code,
+                                )
+                                if dkey not in degraded_keys:
+                                    degraded_keys.add(dkey)
+                                    degraded.append({
+                                        "product_code": product.code,
+                                        "market": product.market,
+                                        "ex_date": ex_date.isoformat(),
+                                        "portfolio_code": pos.portfolio_code,
+                                        "platform_code": pos.platform_code,
+                                        "config_method": method,
+                                        "reason": degraded_reason,
+                                    })
+                            else:
+                                notes = f"自动检测：{source_note}（explicit 配置 {method}）"
 
                     event = ShareChangeEvent(
                         portfolio_code=pos.portfolio_code,
@@ -753,6 +849,7 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
                             raise
                         skipped.append({
                             "product_code": product.code,
+                            "market": product.market,
                             "ex_date": ex_date.isoformat(),
                             "portfolio_code": pos.portfolio_code,
                             "platform_code": pos.platform_code,
@@ -766,11 +863,16 @@ def _detect_dividends(db: Session, products: list) -> Tuple[int, List[dict], Lis
         except source_errors as e:
             logger.warning(f"分红检测跳过 {product.code}: {e}")
             db.rollback()
+            fetch_failed.append({
+                "product_code": product.code,
+                "market": product.market,
+                "reason": str(e),
+            })
         except Exception as e:
             logger.error(f"分红检测失败 {product.code}: {e}")
             db.rollback()
 
-    return detected, skipped, degraded
+    return detected, skipped, degraded, fetch_failed
 
 
 def run_calendar_sync(db: Session, year: Optional[int] = None) -> dict:
@@ -843,6 +945,29 @@ def _join_warnings(warnings: List[dict]) -> str:
     )
 
 
+def _product_market_label(item: dict) -> str:
+    """留痕条目的产品标签：带 `market` 时输出 `产品[市场]`（#1125 L2 B1：同 code 双市场
+    的跳过/回退/取数失败条目须能凭标签区分），缺 `market` 的旧形态保持 `产品`。"""
+    code = item.get("product_code", "?")
+    market = item.get("market")
+    return f"{code}[{market}]" if market else code
+
+
+def _format_dividend_skip(item: dict) -> str:
+    """`dividends_skipped` 条目的终态标签。
+
+    公告级跳过含 ex_date/div_cash（形态照旧）；#1066 的产品级跳过（akshare 场内源未覆盖、
+    场内代码缺后缀）没有公告日期，只输出 产品[市场]（原因）。
+    """
+    product = _product_market_label(item)
+    if item.get("ex_date"):
+        return (
+            f"{product}@{item.get('ex_date', '?')} "
+            f"div_cash={item.get('div_cash')}（{item.get('reason', '金额不可用')}）"
+        )
+    return f"{product}（{item.get('reason', '未建事件')}）"
+
+
 def _derive_log_fields(
     task_code: str, result: dict
 ) -> Tuple[str, Optional[int], Optional[int], Optional[int], Optional[str]]:
@@ -877,7 +1002,20 @@ def _derive_log_fields(
         # 分红跳过（#771）同理：公告有效但金额不可用，未建事件不是失败，不记不静默。
         degraded = result.get("degraded_products") or []
         skipped_dividends = result.get("dividends_skipped") or []
+        # #1066：分红检测取数异常（源级错误），产品级留痕，不改 status/records。
+        # #1125 L2 S2：该段是失败信号，前置在 error_message 段首——长前段（累计净值降级
+        # / 分红跳过 / 回退待定）在 ERROR_MESSAGE_MAX 截断下不得把它整体挤出。
+        # #1125 复审 S1：条目已带 market，标签与跳过/回退段同用 产品[市场]（同 code 双市场
+        # 失败可区分）。
+        fetch_failed = result.get("dividends_fetch_failed") or []
         segments = []
+        if fetch_failed:
+            segments.append(
+                "分红检测取数失败: " + "; ".join(
+                    f"{_product_market_label(item)}（{item.get('reason', '未知错误')}）"
+                    for item in fetch_failed
+                )
+            )
         if degraded:
             segments.append(
                 f"累计净值降级: {', '.join(degraded)}（本批未取到累计净值，已有值保留）"
@@ -885,17 +1023,16 @@ def _derive_log_fields(
         if skipped_dividends:
             segments.append(
                 "分红公告跳过: " + "; ".join(
-                    f"{item.get('product_code', '?')}@{item.get('ex_date', '?')} "
-                    f"div_cash={item.get('div_cash')}（{item.get('reason', '金额不可用')}）"
-                    for item in skipped_dividends
+                    _format_dividend_skip(item) for item in skipped_dividends
                 )
             )
-        # #887 PR2：explicit 配置回退待定（建了 pending 但未按配置落地），与跳过语义分立
+        # #887 PR2 / #1066：回退待定（explicit 配置命中或场内强制现金缺可用 pay_date，
+        # 建了 pending 但未落地），与跳过语义分立
         degraded_dividends = result.get("dividends_degraded") or []
         if degraded_dividends:
             segments.append(
-                "分红配置回退待定: " + "; ".join(
-                    f"{item.get('product_code', '?')}@{item.get('ex_date', '?')} "
+                "分红回退待定: " + "; ".join(
+                    f"{_product_market_label(item)}@{item.get('ex_date', '?')} "
                     f"{item.get('portfolio_code', '?')}#{item.get('platform_code', '?')} "
                     f"（{item.get('config_method', '?')} → {item.get('reason', '?')}）"
                     for item in degraded_dividends

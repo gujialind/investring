@@ -1175,7 +1175,7 @@ ir product update <CODE> <MARKET> [--name <名称>] [--product-type <类型>] [-
 > - **创建/换源净值型必须指定 `--market`**：省略 market 创建净值型 → 422 `INVALID_DATA_SOURCE`（reason=market_missing，契约收紧；旧版曾允许落 market="" 的净值型，现拒绝）
 > - **切换前置连通检测**：仅值实际变化时对目标源取一条真实净值，取不到 → 422 `DATA_SOURCE_PROBE_FAILED` 且零写入；无强制保存。切 tushare 需已配置 token（无 token → 422 `INVALID_DATA_SOURCE`，reason=token_missing）
 > - 切换成功后产品数据源状态置「待验证」（`data_source_status=pending`）、清错误信息，最后同步时间保留；下次净值同步按新源路由。日涨跌列口径随源变化仅适用场外（CN_OTC）（tushare 累计净值总收益口径 / akshare 单位净值口径）；场内两源均用上游收盘价涨跌幅、港互认只 akshare，无此差异。属展示口径差异非账务变化
-> - **分红后果**：切到 `akshare` 的场外产品经东财「分红送配详情」检测分红（#881）：若该 (组合, 产品, 市场, 平台) 已有显式分红方式配置，按公告发放日自动建带类型事件（#887 PR2）；未配置时仍建「分红方式待定」事件（事件源标 `akshare`）、确认时人工选方式（A3）。akshare 缺发放日由取数层归一后跳过并留痕（与 tushare 的 pending+degraded 存在差异，统一口径另见 #892）；预案/无效行跳过留痕、结构漂移响亮失败，详见 `docs/runbooks/dividend-detection.md`
+> - **分红后果**：切到 `akshare` 的场外产品经东财「分红送配详情」检测分红（#881）：若该 (组合, 产品, 市场, 平台) 已有显式分红方式配置，按公告发放日自动建带类型事件（#887 PR2）；未配置时仍建「分红方式待定」事件（事件源标 `akshare`）、确认时人工选方式（A3）。akshare 缺发放日由取数层归一后跳过并留痕（与 tushare 的 pending+degraded 存在差异，统一口径另见 #892）；预案/无效行跳过留痕、结构漂移响亮失败，详见 `docs/runbooks/dividend-detection.md`。场内（CN_EXCHANGE）仅 tushare 经 `fund_div` 自动检测且强制现金（#1066，不读分红方式配置）；切到 `akshare` 的场内产品暂不检测、按产品级 skipped 留痕
 > - **硬拦例外**：「港互认只 akshare」仅作用于显式传 `--data-source` 的创建/换源；仅改 market（`--json '{"market":...}'`）不带 data_source 不触发源组合校验（已披露取舍）
 
 #### `ir product delete`
@@ -1208,7 +1208,7 @@ ir product batch-set-data-source --products <CODE|MARKET,CODE|MARKET,...> --data
 > - 单 active 锁（仅 `data_source_switch` 类型）：已有 pending/running 批量切换任务 → 409；与价格同步/快照重算互不阻塞
 > - 逐产品写入同单只切换口径：`data_source_status=pending`（待验证）、清 `sync_error`、`last_sync_at` 保留；diff-only 审计（后台 actor=SYSTEM）；同值条目 no-op（不探/不写/不审计）计成功
 > - **不支持运行中取消**；误操作恢复 = 反向批量切回（台账 `old_source` 清单）+ 必要时 `ir market sync-history`；已烘焙进快照的历史价格需手动重算（不自动触发）
-> - 切换后果与单只一致（日涨跌口径差仅场外、akshare 场外分红检测，见 `ir product update` #880 语义）
+> - 切换后果与单只一致（日涨跌口径差仅场外；分红检测：场外按源切换 tushare/akshare，场内 tushare 走 `fund_div` 强制现金检测、akshare 场内暂不覆盖按 skipped 留痕，见 `ir product update` #880/#1066 语义）
 
 ---
 
