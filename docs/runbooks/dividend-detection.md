@@ -19,7 +19,7 @@
 ### 双源取数口径（#881）
 
 - **akshare（东财「分红送配详情」）**：列为 年份/权益登记日/除息日/每10份分红/分红发放日；金额形如「每10份派现金X元」÷10 折每份（与 tushare `div_cash` 逐条一致，实测 000001 25/25）。归一行保留 `pay_date`（分红发放日），**#887 PR2 起检测器消费**（explicit 配置命中时作适用日期）；两源发放日有 1 天差（实测除息日 20070112：akshare 20070117 vs tushare 20070116），各取本值、不跨源修正（C1）。
-- **预案/无效行防线**：该接口只列已实施分红（实测 000001 含 2007 年分红预案公告历史，详情仍只有 25 行实施记录，与 tushare `div_proc=实施` 一一对应）。**缺发放日**、金额解析失败或非现金形态（送股/拆分）的行由取数层归一 `div_cash=None`，走检测器既有 #771 闸门跳过并 `dividends_skipped` 留痕（**S3 原因文案区分**：缺发放日 → 「缺发放日（取数层归一金额 None）」，金额缺失/非正 → 「每份分红金额缺失或非正」；此路径**不产生 pending+degraded 人工兜底**，与 explicit 配置命中但判据不满足的 degraded 路径分立）；**缺权益登记日**的行由检测器日期门**静默跳过、无 `dividends_skipped` 留痕**（日期门先于留痕分支，与 tushare 同口径）；除息日不可解析的行取数层 WARNING 后丢弃（无法按 (产品, 除息日) 留痕）。
+- **预案/无效行防线**：该接口只列已实施分红（实测 000001 含 2007 年分红预案公告历史，详情仍只有 25 行实施记录，与 tushare `div_proc=实施` 一一对应）。**缺发放日**、金额解析失败或非现金形态（送股/拆分）的行由取数层归一 `div_cash=None`，走检测器既有 #771 闸门跳过并 `dividends_skipped` 留痕（**S3 原因文案区分**：缺发放日 → 「缺发放日（取数层归一金额 None）」，金额缺失/非正 → 「每份分红金额缺失或非正」；此路径**不产生 pending+degraded 人工兜底**，与 explicit 配置命中但判据不满足的 degraded 路径分立）；**缺权益登记日**的行由检测器日期门**静默跳过、无 `dividends_skipped` 留痕**（日期门先于留痕分支，与 tushare 同口径）；除息日不可解析的行取数层 WARNING 后丢弃（无法按 `(产品, 市场, 除息日)` 留痕）。
 - **结构漂移响亮失败**：缺必需列 / 上游有行但除息日整段不可解析 → `AkshareAPIError`，该产品本轮检测跳过（warning + rollback，与 tushare API 错误同形），不静默空集。
 - **tushare 路径**：`get_fund_div` 归一 5 字段（ex_date/record_date/div_cash/div_proc/pay_date，#887 PR2 补取 pay_date，缺值/NaN 归一 None），`div_proc != "实施"` 过滤不变；#771/#766 既有口径对两源同等适用。**源级取数异常留痕（#1066）**：tushare 未配置/API 错误、akshare API 错误按产品记入 `dividends_fetch_failed`（不建事件、rollback 该产品、不改 status/records），经 `_derive_log_fields` 落任务终态 `error_message` 的「分红检测取数失败: 产品[市场]（原因）」段；同批其他产品不受影响。
 - **场内检测（#1066）**：CN_EXCHANGE 仅 tushare `fund_div`，`ts_code` 直接用 `product.code`（如 `563020.SH`/`161017.SZ`，不补 `.OF`）；缺 `.SH`/`.SZ` 后缀的脏码与 `data_source=akshare` 均不取数，按产品级 `dividends_skipped` 留痕跳过（不改 status/records、不建事件）。场内**强制现金、不读 `dividend_method_config`**（即便存在 explicit 配置亦忽略）：`pay_date` 可用且满足日期约束（同日登记须严格晚于除息日，非同日允许等于）时直接建 `cash_dividend`（`cash_pay_date=pay_date`）；`pay_date` 缺失/非法/不满足日期约束时回退 `dividend_pending` 并记 `dividends_degraded`（`config_method="cash_dividend"`，reason：`pay_date_missing`/`pay_date_invalid`/`pay_date_not_after_ex`），由闸门自除息日起阻断；`div_cash` 缺失/非正仍走 #771 跳过。
@@ -27,7 +27,7 @@
 
 ## 2. 错过窗口的后果
 
-- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」以及 `dividends_fetch_failed`/产品级跳过分支，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[分红自动检测规则](../rules/rule-event-detect.md)）。
+- **该公告不会建事件**：检测器对 `ex_date <= 最新快照日` 的组合静默跳过，且**不写 `TaskExecutionLog`、不写 `dividends_skipped`**（留痕只覆盖「本会建事件但 `div_cash` 缺失/非正」、产品级跳过与「同自然键 `dedupe_key` 唯一键冲突」三类 `dividends_skipped`，以及 `dividends_fetch_failed`，见 `backend/app/services/task_runner.py::_detect_dividends` 的 `dividends_skipped` 分支、[分红自动检测规则](../rules/rule-event-detect.md)）。
 - **后续快照没有分红口径**：现金在途/再投资应收不会派生（`backend/app/services/reinvest_receivable.py`），`ex_date` 起的净值缺口不会被补齐；事件列表里也不会有这条记录（[事件规则](../rules/rule-event.md)）。
 - **检测器不会自愈**：重跑 nav_sync 仍会命中同一跳过条件；错过窗口后只能人工补录。
 
@@ -35,7 +35,7 @@
 
 1. 先确认该组合在权益登记日持有该产品且对应平台非空：检测器只对最新快照中 `shares > 0`、`platform_code` 非空的持仓行建事件（`backend/app/services/task_runner.py::_detect_dividends` 的持仓筛选段），未持有/已清仓的组合本就不在建事件范围内，不适用本判定；
 2. 取该组合最新快照日；若 `>=` 公告的 `ex_date`，即已错过检测窗口；
-3. 事件列表按 `(产品, 除息日, 平台)` 查不到对应记录；
+3. 事件列表按 `(产品, 市场, 除息日, 平台)` 查不到对应记录（事件以 `event.market` 为边界，同 code 双市场各建各的）；
 4. 任务日志不会出现该公告的跳过项（这正是本 runbook 要说明的「无痕」）。
 
 ## 3. 人工补救（需授权，生产操作前先确认可回退）
@@ -54,7 +54,7 @@
 
 当前跳过**不落任何记录**；这是 #838 的已知边界，本文件不改行为。若需要事后可检索：
 
-- 备选方案 A：在 `backend/app/services/task_runner.py::_detect_dividends` 的 `continue` 前，把跳过项并入 `skipped`/任务日志（形态对齐 `dividends_skipped`，按 `(产品, 除息日)` 去重）；
+- 备选方案 A：在 `backend/app/services/task_runner.py::_detect_dividends` 的 `continue` 前，把跳过项并入 `skipped`/任务日志（形态对齐 `dividends_skipped`，按 `(产品, 市场, 除息日)` 去重）；
 - 备选方案 B：仅落运行日志（INFO），不进任务终态，避免把正常历史公告变成告警噪音。
 
 二者都需要单独评估（会影响任务日志口径与告警量），不混入本次文档改动。

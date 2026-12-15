@@ -36,13 +36,13 @@
     "docs/rules/rule-trade-read.md|backend/tests/integration/test_trades_list.py::TestListGroupPagination": "e37c7d9fb4fd998c",
     "docs/runbooks/deploy-rollback.md|backend/app/bootstrap.py::status": "d7aa57c5a2669293",
     "docs/runbooks/dividend-detection.md|backend/app/routers/snapshots.py::delete_snapshots_bulk": "c1229d8d33ffd56e",
-    "docs/runbooks/dividend-detection.md|backend/app/services/task_runner.py::_detect_dividends": "7869489508f1ae61",
-    "docs/runbooks/dividend-detection.md|backend/app/services/task_runner.py::run_nav_sync": "44251d0137c65f08",
+    "docs/runbooks/dividend-detection.md|backend/app/services/task_runner.py::_detect_dividends": "3faf8d470c5f9b7e",
+    "docs/runbooks/dividend-detection.md|backend/app/services/task_runner.py::run_nav_sync": "eb2fef173e5540e7",
     "frontend/e2e/AGENTS.md|backend/tests/integration/test_seed_contract.py::TestE2EActiveContract": "2384e69b37c12dd1",
     "ir-cli/AGENTS.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06",
     "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06",
     "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/utils.py::SUMMARY_FIELDS": "3e71eb04b16dd7d0"
   },
-  "selfCheck": "be150f03849e5c61",
+  "selfCheck": "48cc272b30e59d5f",
   "version": 1
 }
