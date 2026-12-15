@@ -77,7 +77,11 @@ class TestManualTrigger:
     def test_success_records_duration_and_counts(self, test_db, nav_sync_task):
         from unittest.mock import patch
 
-        with patch("app.services.market_data_service.sync_product_prices") as mock_sync:
+        # #1066：无 tushare token 时源级取数失败会以非失败留痕写入 error_message；
+        # 本用例只验证任务成功态字段，隔离分红检测避免环境 token 影响 error_message=None
+        with patch("app.services.market_data_service.sync_product_prices") as mock_sync, patch(
+            "app.services.task_runner._detect_dividends", return_value=(0, [], [], [])
+        ):
             mock_sync.return_value = {"success": True, "synced_count": 1, "source": "tushare"}
             result = run_task(test_db, "nav_sync", trigger_type=TRIGGER_MANUAL)
 
