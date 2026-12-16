@@ -120,6 +120,48 @@ class TestProductMarketSummaryList:
         assert response.status_code == 500
         assert response.json() == {"detail": "服务器内部错误，请稍后重试"}
 
+    def test_income_sort_read_failure_not_disguised_as_missing(
+        self, client, admin_headers, ranked_products
+    ):
+        with (
+            TestClient(client.app, raise_server_exceptions=False) as http_client,
+            patch(
+                "app.services.market_data_service.get_product_market_summaries_aggregated",
+                side_effect=RuntimeError("aggregated read failed"),
+            ),
+            patch("app.main.record_system_error"),
+        ):
+            response = self.get(http_client, admin_headers, sort="return_desc")
+        assert response.status_code == 500
+        assert response.json() == {"detail": "服务器内部错误，请稍后重试"}
+
+    def test_income_sort_uses_aggregated_and_snapshot_hook(
+        self, client, admin_headers, ranked_products
+    ):
+        calls = []
+        with (
+            patch(
+                "app.services.market_data_service.get_product_market_summaries",
+                side_effect=AssertionError("income sort must not use legacy selector"),
+            ),
+            patch(
+                "app.routers.products.begin_products_read_snapshot",
+                side_effect=lambda db: calls.append("snapshot"),
+            ),
+        ):
+            response = self.get(client, admin_headers, sort="return_desc")
+        assert response.status_code == 200
+        assert calls == ["snapshot"]
+
+        calls.clear()
+        with patch(
+            "app.routers.products.begin_products_read_snapshot",
+            side_effect=lambda db: calls.append("snapshot"),
+        ):
+            response = self.get(client, admin_headers)
+        assert response.status_code == 200
+        assert calls == []
+
     def test_fifty_products_query_count_and_payload(self, client, admin_headers, test_db):
         rows = []
         for index in range(50):
@@ -148,7 +190,7 @@ class TestProductMarketSummaryList:
         elapsed = time.monotonic() - started
         assert response.status_code == 200
         assert len(response.json()["items"]) == 50
-        assert 1 <= len(queries) <= 2
+        assert 1 <= len(queries) <= 3
         assert len(response.content) < 100_000
         assert "curve" not in response.text
         print(f"50 products / 55000 prices: {elapsed:.3f}s, {len(queries)} price queries, {len(response.content)} bytes")

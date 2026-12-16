@@ -2,11 +2,12 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 import logging
 import math
-from typing import List, Dict, Any, Optional, Tuple, Sequence
+from typing import List, Dict, Any, Optional, Tuple, Sequence, NamedTuple
 from dateutil.relativedelta import relativedelta
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, func, tuple_
+from sqlalchemy import and_, func, text, tuple_
 
+from app.constants.db_charset import DB_CHARSET, DB_COLLATE
 from app.constants.return_periods import (
     FIXED_INTERVAL_KEYS,
     NAV_CURVE_RANGE_MONTHS,
@@ -370,6 +371,292 @@ def get_product_market_summaries(
                 summary["daily_change_percent"] = (
                     float(latest.pct_change) if latest.pct_change is not None else None
                 )
+        summary.update(
+            interval_returns=interval_returns,
+            return_reasons=return_reasons,
+            return_basis=(
+                "accumulated" if nav_basis == "accumulated" else value_basis
+            ) if records else None,
+            return_as_of=records[-1].price_date if records else None,
+        )
+    return summaries
+
+
+class _SparseNavRow(NamedTuple):
+    price_date: date
+    unit_price: Any
+    accumulated_nav: Any
+
+
+def _coerce_sql_date(value: Any) -> Any:
+    if value is None or isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, bytes):
+        value = value.decode()
+    if isinstance(value, str):
+        return date.fromisoformat(value[:10])
+    return value
+
+
+def _request_rows_sql(columns, rows, dialect_name):
+    params = {}
+    selects = []
+    for row_index, values in enumerate(rows):
+        expressions = []
+        for col_index, (col_name, col_kind) in enumerate(columns):
+            param_name = f"req_{row_index}_{col_index}"
+            params[param_name] = values[col_index]
+            placeholder = f":{param_name}"
+            if dialect_name == "mysql":
+                if col_kind == "str":
+                    expression = (
+                        f"CONVERT({placeholder} USING {DB_CHARSET}) "
+                        f"COLLATE {DB_COLLATE}"
+                    )
+                elif col_kind == "date":
+                    expression = f"CAST({placeholder} AS DATE)"
+                else:
+                    expression = placeholder
+            else:
+                expression = placeholder
+            if row_index == 0:
+                expression = f"{expression} AS {col_name}"
+            expressions.append(expression)
+        selects.append("SELECT " + ", ".join(expressions))
+    return " UNION ALL ".join(selects), params
+
+
+def get_product_market_summaries_aggregated(
+    db: Session,
+    products: Sequence[Product],
+) -> Dict[Tuple[str, str], dict]:
+    fields = SUMMARY_INTERVAL_KEYS
+    summaries = {}
+    requests = []
+    from app.services.product_service import VIRTUAL_PRODUCT_TYPES
+
+    for product in products:
+        key = (product.code, product.market)
+        virtual = product.product_type in VIRTUAL_PRODUCT_TYPES
+        summaries[key] = {
+            "latest_value": None,
+            "latest_value_date": None,
+            "value_basis": None,
+            "interval_returns": dict.fromkeys(fields),
+            "return_reasons": dict.fromkeys(
+                fields, REASON_NOT_APPLICABLE if virtual else REASON_MISSING
+            ),
+            "return_basis": None,
+            "return_as_of": None,
+        }
+        if not virtual:
+            requests.append((len(requests), key[0], key[1]))
+    if not requests:
+        return summaries
+
+    dialect_name = db.get_bind().dialect.name
+    request_columns = [("rid", "int"), ("code", "str"), ("market", "str")]
+
+    s1_sql, s1_params = _request_rows_sql(request_columns, requests, dialect_name)
+    s1_rows = db.execute(
+        text(
+            f"""
+            SELECT req.rid AS rid,
+                   COUNT(pr.unit_price) AS unit_count,
+                   COUNT(pr.accumulated_nav) AS accum_count,
+                   MIN(CASE WHEN pr.unit_price IS NOT NULL THEN pr.price_date END) AS unit_first,
+                   MAX(CASE WHEN pr.unit_price IS NOT NULL THEN pr.price_date END) AS unit_last,
+                   MIN(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_first,
+                   MAX(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_last
+            FROM ({s1_sql}) AS req
+            LEFT JOIN price_record AS pr
+              ON pr.product_code = req.code AND pr.market = req.market
+            GROUP BY req.rid
+            """
+        ),
+        s1_params,
+    ).all()
+
+    stats_by_rid = {}
+    for row in s1_rows:
+        stats_by_rid[int(row.rid)] = {
+            "unit_count": int(row.unit_count or 0),
+            "accum_count": int(row.accum_count or 0),
+            "accum_last": _coerce_sql_date(row.accum_last),
+            "unit_last": _coerce_sql_date(row.unit_last),
+        }
+
+    column_by_rid = {}
+    nav_basis_by_rid = {}
+    latest_date_by_rid = {}
+    window_columns = [
+        ("rid", "int"), ("code", "str"), ("market", "str"),
+        ("use_accum", "int"), ("field", "str"), ("start_date", "date"),
+    ]
+    window_requests = []
+    for rid, code, market in requests:
+        stats = stats_by_rid.get(rid, {})
+        accum_count = stats.get("accum_count", 0)
+        unit_count = stats.get("unit_count", 0)
+        nav_basis = "accumulated"
+        if accum_count * 2 < unit_count:
+            nav_basis = "unit"
+        column = _NAV_COLUMN_BY_BASIS[nav_basis]
+        latest_date = stats.get("accum_last" if nav_basis == "accumulated" else "unit_last")
+        column_by_rid[rid] = column
+        nav_basis_by_rid[rid] = nav_basis
+        latest_date_by_rid[rid] = latest_date
+        if latest_date is None:
+            continue
+        use_accum = 1 if nav_basis == "accumulated" else 0
+        for field in fields:
+            window_requests.append(
+                (rid, code, market, use_accum, field, window_start(latest_date, field))
+            )
+
+    sparse_rows_by_rid = {}
+    if window_requests:
+        s2_sql, s2_params = _request_rows_sql(
+            window_columns, window_requests, dialect_name
+        )
+        s2_rows = db.execute(
+            text(
+                f"""
+                SELECT rw.rid AS rid, rw.field AS field, pr.id AS id,
+                       pr.price_date AS price_date, pr.unit_price AS unit_price,
+                       pr.accumulated_nav AS accumulated_nav
+                FROM ({s2_sql}) AS rw
+                JOIN price_record AS pr ON pr.id = (
+                    SELECT p2.id
+                    FROM price_record AS p2
+                    WHERE p2.product_code = rw.code
+                      AND p2.market = rw.market
+                      AND p2.price_date >= rw.start_date
+                      AND (CASE WHEN rw.use_accum = 1
+                                THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
+                    ORDER BY p2.price_date ASC
+                    LIMIT 1
+                )
+                """
+            ),
+            s2_params,
+        ).all()
+        for row in s2_rows:
+            rid = int(row.rid)
+            parsed = _SparseNavRow(
+                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav
+            )
+            sparse_rows_by_rid.setdefault(rid, {})[parsed.price_date] = parsed
+
+    latest_unit_by_rid = {}
+    s3_requests = []
+    for rid, code, market in requests:
+        latest_date = latest_date_by_rid.get(rid)
+        if latest_date is None:
+            continue
+        use_accum = 1 if nav_basis_by_rid[rid] == "accumulated" else 0
+        s3_requests.append((rid, code, market, use_accum))
+
+    if s3_requests:
+        s3_sql, s3_params = _request_rows_sql(
+            request_columns + [("use_accum", "int")],
+            s3_requests,
+            dialect_name,
+        )
+        first_join = """
+            JOIN price_record AS pr ON pr.id = (
+                SELECT p2.id FROM price_record AS p2
+                WHERE p2.product_code = req.code AND p2.market = req.market
+                  AND (CASE WHEN req.use_accum = 1
+                            THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
+                ORDER BY p2.price_date ASC LIMIT 1
+            )
+        """
+        last_join = """
+            JOIN price_record AS pr ON pr.id = (
+                SELECT p2.id FROM price_record AS p2
+                WHERE p2.product_code = req.code AND p2.market = req.market
+                  AND (CASE WHEN req.use_accum = 1
+                            THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
+                ORDER BY p2.price_date DESC LIMIT 1
+            )
+        """
+        unit_last_join = """
+            JOIN price_record AS pr ON pr.id = (
+                SELECT p2.id FROM price_record AS p2
+                WHERE p2.product_code = req.code AND p2.market = req.market
+                  AND p2.unit_price IS NOT NULL
+                ORDER BY p2.price_date DESC LIMIT 1
+            )
+        """
+        s3_rows = db.execute(
+            text(
+                f"""
+                SELECT req.rid AS rid, 0 AS role, pr.id AS id,
+                       pr.price_date AS price_date, pr.unit_price AS unit_price,
+                       pr.accumulated_nav AS accumulated_nav
+                FROM ({s3_sql}) AS req
+                {first_join}
+                UNION ALL
+                SELECT req.rid AS rid, 1 AS role, pr.id AS id,
+                       pr.price_date AS price_date, pr.unit_price AS unit_price,
+                       pr.accumulated_nav AS accumulated_nav
+                FROM ({s3_sql}) AS req
+                {last_join}
+                UNION ALL
+                SELECT req.rid AS rid, 2 AS role, pr.id AS id,
+                       pr.price_date AS price_date, pr.unit_price AS unit_price,
+                       pr.accumulated_nav AS accumulated_nav
+                FROM ({s3_sql}) AS req
+                {unit_last_join}
+                """
+            ),
+            s3_params,
+        ).all()
+        for row in s3_rows:
+            rid = int(row.rid)
+            parsed = _SparseNavRow(
+                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav
+            )
+            if int(row.role) == 2:
+                latest_unit_by_rid[rid] = parsed
+            else:
+                column = column_by_rid.get(rid)
+                if column is not None and getattr(parsed, column) is not None:
+                    sparse_rows_by_rid.setdefault(rid, {})[parsed.price_date] = parsed
+
+    rid_to_request = {rid: (code, market) for rid, code, market in requests}
+    for rid, (code, market) in rid_to_request.items():
+        column = column_by_rid[rid]
+        nav_basis = nav_basis_by_rid[rid]
+        latest_date = latest_date_by_rid[rid]
+        summary = summaries[(code, market)]
+        value_basis = "price" if market == "CN_EXCHANGE" else "unit"
+        latest_unit = latest_unit_by_rid.get(rid)
+        if latest_unit is not None and latest_unit.unit_price is not None:
+            summary.update(
+                latest_value=float(latest_unit.unit_price),
+                latest_value_date=latest_unit.price_date,
+                value_basis=value_basis,
+            )
+        selected_by_date = sparse_rows_by_rid.get(rid, {})
+        records = [selected_by_date[day] for day in sorted(selected_by_date)]
+        interval_returns = {}
+        return_reasons = {}
+        for field in fields:
+            if records:
+                value, reason = _nav_interval_return(
+                    records,
+                    window_start(latest_date, field),
+                    column=column,
+                    clip_to_first=False,
+                )
+            else:
+                value, reason = None, REASON_MISSING
+            interval_returns[field] = value
+            return_reasons[field] = reason
         summary.update(
             interval_returns=interval_returns,
             return_reasons=return_reasons,

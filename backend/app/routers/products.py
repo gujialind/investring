@@ -3,7 +3,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import Literal, Optional
 from app.constants.return_periods import SummaryReturnPeriod
-from app.database import get_db
+from app.database import begin_products_read_snapshot, get_db
 from app.models.product import Product
 from app.schemas.product import (
     ProductCreate,
@@ -56,6 +56,8 @@ def get_products(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
+    if sort != "created":
+        begin_products_read_snapshot(db)
     query = db.query(Product)
     if not include_virtual:
         query = query.filter(Product.product_type.notin_(product_service.VIRTUAL_PRODUCT_TYPES))
