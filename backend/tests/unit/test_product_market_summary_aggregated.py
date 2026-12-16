@@ -581,26 +581,26 @@ class TestAggregatedMysqlDialect:
     def test_equivalent_variant_keys_merge_and_return_request_key(self, test_db):
         self._mysql_only(test_db)
         product = _product(test_db, code="AGGKEYCAFE", market="CN_OTC")
-        variant_product = _product(test_db, code="AGGKEYCASE", market="CN_OTC")
+        no_match_product = _product(test_db, code="AGGKEYCASE", market="CN_OTC")
         other = _product(test_db, code="AGGKEYCAFE", market="CN_EXCHANGE")
         test_db.add_all([
             PriceRecord(
-                product_code="aggkeycase", market="cn_otc",
+                product_code="aggkeycafe", market="cn_otc",
                 price_date=date(2021, 1, 1),
                 unit_price=Decimal("1"), accumulated_nav=Decimal("2"), source="test",
             ),
             PriceRecord(
-                product_code="AGGKEYCASE ", market="CN_OTC ",
+                product_code="AGGKEYCAFE ", market="CN_OTC ",
                 price_date=date(2022, 12, 1),
                 unit_price=Decimal("2"), accumulated_nav=Decimal("4"), source="test",
             ),
             PriceRecord(
-                product_code="AGGKEYCAFÉ", market="cn_otc",
+                product_code="aggkeycafé", market="cn_otc",
                 price_date=date(2024, 12, 1),
                 unit_price=Decimal("3"), accumulated_nav=Decimal("6"), source="test",
             ),
             PriceRecord(
-                product_code=product.code, market=product.market,
+                product_code="AGGKEYCAFÉ", market="CN_OTC",
                 price_date=date(2025, 12, 1),
                 unit_price=Decimal("4"), accumulated_nav=Decimal("8"), source="test",
             ),
@@ -612,18 +612,35 @@ class TestAggregatedMysqlDialect:
         ])
         test_db.flush()
 
-        summaries = _aggregated(test_db, [product, variant_product, other])
+        summaries = _aggregated(test_db, [product, no_match_product, other])
         assert set(summaries) == {
             (product.code, product.market),
-            (variant_product.code, variant_product.market),
+            (no_match_product.code, no_match_product.market),
             (other.code, other.market),
         }
         summary = summaries[(product.code, product.market)]
-        assert summary["latest_value"] == 4.0
-        assert summary["return_basis"] == "accumulated"
-        assert summary["interval_returns"]["y3"] == 300.0
+        assert summary == {
+            "latest_value": 4.0,
+            "latest_value_date": date(2025, 12, 1),
+            "value_basis": "unit",
+            "interval_returns": {
+                "m3": None,
+                "y1": 33.3333,
+                "y3": 100.0,
+            },
+            "return_reasons": {
+                "m3": "history_insufficient",
+                "y1": None,
+                "y3": None,
+            },
+            "return_basis": "accumulated",
+            "return_as_of": date(2025, 12, 1),
+        }
         assert summaries[(other.code, other.market)]["latest_value"] == 99.0
-        assert summaries[(variant_product.code, variant_product.market)]["return_reasons"] == (
+        assert summaries[(other.code, other.market)]["interval_returns"] == (
+            dict.fromkeys(_FIELDS)
+        )
+        assert summaries[(no_match_product.code, no_match_product.market)]["return_reasons"] == (
             dict.fromkeys(_FIELDS, "missing")
         )
         with pytest.raises(KeyError):
@@ -653,22 +670,22 @@ class TestAggregatedMysqlDialect:
         read_product = Product(
             code=code, market="CN_OTC", name=code, product_type="OEF"
         )
-        writer.add(product)
-        writer.add_all([
-            PriceRecord(
-                product_code=code, market="CN_OTC", price_date=day,
-                unit_price=Decimal(str(unit)), accumulated_nav=Decimal(str(acc)),
-                source="test",
-            )
-            for day, unit, acc in [
-                (date(2022, 1, 1), "1", "2"),
-                (date(2024, 12, 1), "2", "4"),
-                (date(2025, 12, 1), "3", "6"),
-            ]
-        ])
-        writer.commit()
-
         try:
+            writer.add(product)
+            writer.commit()
+            writer.add_all([
+                PriceRecord(
+                    product_code=code, market="CN_OTC", price_date=day,
+                    unit_price=Decimal(str(unit)), accumulated_nav=Decimal(str(acc)),
+                    source="test",
+                )
+                for day, unit, acc in [
+                    (date(2022, 1, 1), "1", "2"),
+                    (date(2024, 12, 1), "2", "4"),
+                    (date(2025, 12, 1), "3", "6"),
+                ]
+            ])
+            writer.commit()
             def fresh_read():
                 with database._consistent_read_session(read_engine) as db:
                     database.begin_products_read_snapshot(db)
