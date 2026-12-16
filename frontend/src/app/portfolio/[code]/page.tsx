@@ -29,6 +29,7 @@ import PerformanceMetrics from "@/components/shared/PerformanceMetrics";
 import PortfolioActionButtons from "@/components/shared/PortfolioActionButtons";
 import PortfolioInvestorsList from "@/components/shared/PortfolioInvestorsList";
 import PortfolioHoldings from "@/components/shared/PortfolioHoldings";
+import PortfolioPendingTransactions from "@/components/shared/PortfolioPendingTransactions";
 import DisplayConfigDialog from "@/components/shared/dialogs/DisplayConfigDialog";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
@@ -162,7 +163,10 @@ function PortfolioDetailInner() {
 
   return (
     <MainLayout>
-      <div className="mx-auto w-full max-w-[1600px] space-y-6">
+      <div
+        data-testid={!isDraft && !isLedger && !showInvestors ? "portfolio-detail-ledger" : undefined}
+        className={`mx-auto w-full space-y-6 ${!isDraft && !isLedger && !showInvestors ? "max-w-[1040px]" : "max-w-[1600px]"}`}
+      >
         {snapshotError && (
           <QueryErrorState
             error={snapshotErr}
@@ -250,7 +254,7 @@ function PortfolioDetailInner() {
           /* ?tab=investors 投资人视图（draft 也允许）；占比用后端 ratio，不再传 totalShares（#693） */
           <PortfolioInvestorsList investors={investors} />
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-6">
             <div data-testid="portfolio-detail-stats">
               <PortfolioStatsCards
                 totalValue={!isDraft ? portfolio.total_value ?? snapshot?.total_value ?? null : null}
@@ -260,6 +264,7 @@ function PortfolioDetailInner() {
                 dailyReturn={!isDraft ? dailyReturn : null}
                 holdingDays={!isDraft ? performance?.holding_days ?? null : null}
                 variant="desktop"
+                presentation={isDraft ? "card" : "ledger"}
               />
             </div>
 
@@ -267,63 +272,52 @@ function PortfolioDetailInner() {
               <>
                 <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                   <div data-testid="portfolio-detail-assets">
-                    <AssetCompositionCard items={allocation} forceColumn />
+                    <AssetCompositionCard items={allocation} forceColumn presentation="ledger" />
                   </div>
                   <div data-testid="portfolio-detail-nav">
-                    <PortfolioNavTrendCard code={code} variant="desktop" />
+                    <PortfolioNavTrendCard code={code} variant="desktop" presentation="ledger" />
                   </div>
                 </div>
 
-                <div className="flex min-w-0 flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,1fr)_376px] xl:items-start">
-                  <div data-testid="portfolio-detail-main-column" className="contents xl:flex xl:min-w-0 xl:flex-col xl:gap-4">
-                    <div data-testid="portfolio-detail-holdings" className="order-1 min-w-0">
-                      <PortfolioHoldings
-                        portfolioCode={code}
-                        basePath="/portfolio"
-                        assetClasses={assetClasses}
-                        displayConfig={portfolio.display_config}
-                        dimensionRules={assetClassDict?.dimension_rules}
-                        view={view}
-                        onViewChange={handleViewChange}
-                        subDimOverrides={subDimOverrides}
-                        onSubDimToggle={handleSubDimToggle}
-                        variant="desktop"
-                        action={
-                          isAdmin ? (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setDisplayConfigOpen(true)}
-                            >
-                              <Settings2 className="mr-2 h-4 w-4" />
-                              分组维度
-                            </Button>
-                          ) : undefined
-                        }
-                      />
-                      <DisplayConfigDialog
-                        open={displayConfigOpen}
-                        onOpenChange={setDisplayConfigOpen}
-                        portfolioCode={code}
-                        currentConfig={portfolio.display_config}
-                      />
-                    </div>
+                <div data-testid="portfolio-detail-holdings" className="min-w-0">
+                  <PortfolioHoldings
+                    portfolioCode={code}
+                    basePath="/portfolio"
+                    assetClasses={assetClasses}
+                    displayConfig={portfolio.display_config}
+                    dimensionRules={assetClassDict?.dimension_rules}
+                    view={view}
+                    onViewChange={handleViewChange}
+                    subDimOverrides={subDimOverrides}
+                    onSubDimToggle={handleSubDimToggle}
+                    variant="desktop"
+                    action={
+                      isAdmin ? (
+                        <Button variant="outline" size="sm" onClick={() => setDisplayConfigOpen(true)}>
+                          <Settings2 className="mr-2 h-4 w-4" />
+                          分组维度
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                  <DisplayConfigDialog
+                    open={displayConfigOpen}
+                    onOpenChange={setDisplayConfigOpen}
+                    portfolioCode={code}
+                    currentConfig={portfolio.display_config}
+                  />
+                </div>
 
-                    {entryNav}
-                  </div>
+                <div data-testid="portfolio-detail-performance">
+                  <PerformanceMetrics data={performance} variant="desktop" presentation="ledger" />
+                </div>
 
-                  <aside
-                    data-testid="portfolio-detail-aside"
-                    aria-label="绩效与组合信息"
-                    className="contents min-w-0 xl:sticky xl:top-24 xl:block xl:max-h-[calc(100dvh-7rem)] xl:space-y-4 xl:overflow-y-auto xl:overscroll-contain"
-                  >
-                    <div data-testid="portfolio-detail-performance" className="order-2">
-                      <PerformanceMetrics data={performance} variant="desktop" compactAside />
-                    </div>
-                    <div data-testid="portfolio-detail-info" className="order-4">
-                      <PortfolioInfoCard portfolio={portfolio} />
-                    </div>
-                  </aside>
+                <div data-testid="portfolio-detail-pending">
+                  <PortfolioPendingTransactions key={code} portfolioCode={code} />
+                </div>
+
+                <div data-testid="portfolio-detail-info">
+                  <PortfolioInfoCard portfolio={portfolio} presentation="ledger" />
                 </div>
 
               </>

@@ -176,7 +176,7 @@ test.describe('持仓明细维度二级分组（防 #109 / #114 复发，#128 �
 
     for (let i = 0; i < headerCount; i++) {
       const header = headers.nth(i);
-      const group = header.locator('xpath=ancestor::div[@data-testid="asset-group"]');
+      const group = header.locator('xpath=ancestor::*[@data-testid="asset-group"]');
       const cards = group.locator(
         '[data-testid="holding-product-card"], [data-testid="holding-product-row"]',
       );
@@ -713,11 +713,7 @@ test.describe('组合统计卡累计收益率 chip（#904 P0b）', () => {
   });
 });
 
-/**
- * 组合详情统计卡栅格（#774，双端）：桌面列数按**容器宽**取
- * （`@min-[848px]:grid-cols-4`，#904 P0b mono 化后阈值；推导见组件注释）。
- * 首页已改为 DashboardSummary 的三指标布局，几何守护见本文件末尾「首页汇总宽金额」。
- */
+/** 组合详情统计区的列数与宽金额边界。 */
 const D8 = '-12345678.90';
 const PORTFOLIO_STAT_IDS = ['total_value', 'nav', 'profit', 'holding_days'] as const;
 
@@ -743,7 +739,7 @@ interface StatGridMeasure {
   rows: string[][];
   minGap: number;
   gaps: { pair: string; gap: number }[];
-  inks: { id: string; text: string; width: number }[];
+  inks: { id: string; text: string; width: number; left: number; right: number; boxLeft: number; boxRight: number }[];
   gridWidth: number;
 }
 
@@ -772,13 +768,16 @@ function measureStatGrid(
         // 值 div → CardContent → Card：同排判定用卡片上缘，不用墨迹上缘
         const card = value.parentElement?.parentElement;
         if (!card) throw new Error(`${prefix}-stat-${id} 卡片祖先缺失`);
+        const box = card.getBoundingClientRect();
         return {
           id,
           text: (value.textContent ?? '').trim(),
           left: round(ink.left),
           right: round(ink.right),
           width: round(ink.width),
-          top: round(card.getBoundingClientRect().top),
+          top: round(box.top),
+          boxLeft: round(box.left),
+          boxRight: round(box.right),
         };
       });
       const byRow = new Map<number, typeof cards>();
@@ -803,7 +802,7 @@ function measureStatGrid(
         rows: rows.map((row) => row.map((c) => c.id)),
         minGap: Math.min(...gaps.map((g) => g.gap)),
         gaps,
-        inks: cards.map((c) => ({ id: c.id, text: c.text, width: c.width })),
+        inks: cards.map(({ id, text, width, left, right, boxLeft, boxRight }) => ({ id, text, width, left, right, boxLeft, boxRight })),
         gridWidth: round(grid.getBoundingClientRect().width),
       };
     },
@@ -857,16 +856,20 @@ test.describe('组合统计卡栅格宽视口与移动端（#774）', () => {
 test.describe('组合统计卡栅格桌面 1024 档（#774/#944）', () => {
   test.use({ viewport: { width: 1024, height: 900 } });
 
-  // #944 删除侧栏后，TopNav 不占横向宽度，1024 档组合详情卡片容器约 910px ≥848px，
-  // 从历史两列形态恢复为四列；首页三指标几何由本文件末尾「首页汇总宽金额」保护。
   test('1024 档：组合详情统计卡保持四列，8 位带符号金额不与邻卡墨迹相碰', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'chromium', '桌面 1024 档断言仅针对桌面项目');
     const errors = collectPageErrors(page);
 
-    const portfolio = await measureWithWideAmount(page, PORTFOLIO_STAT_IDS, false);
-    expect(portfolio.columns, fmtStatGrid('portfolio', portfolio)).toBe(4);
-    expect(portfolio.rows, fmtStatGrid('portfolio', portfolio)).toHaveLength(1);
-    expect(portfolio.minGap, fmtStatGrid('portfolio', portfolio)).toBeGreaterThan(0);
+    await measureWithWideAmount(page, PORTFOLIO_STAT_IDS, false);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    for (const [width, columns] of [[900, 2], [1024, 4]]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(async () => {
+        const portfolio = await measureStatGrid(page, 'portfolio', PORTFOLIO_STAT_IDS);
+        return portfolio.columns === columns && portfolio.minGap > 0 &&
+          portfolio.inks.every((ink) => ink.left >= ink.boxLeft - 1 && ink.right <= ink.boxRight + 1);
+      }, { message: `${width}px 摘要金额完整保留在自己的分隔格内` }).toBe(true);
+    }
     expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
   });
 });

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 interface AssetCompositionCardProps {
   items: AllocationItem[];
   variant?: "desktop" | "mobile";
+  presentation?: "card" | "ledger";
   forceColumn?: boolean;
   pieHeight?: number;
 }
@@ -19,6 +20,7 @@ interface AssetCompositionCardProps {
 export default function AssetCompositionCard({
   items,
   variant = "desktop",
+  presentation = "card",
   forceColumn = false,
   pieHeight = 180,
 }: AssetCompositionCardProps) {
@@ -26,16 +28,22 @@ export default function AssetCompositionCard({
   const theme = useChartTheme();
   const presentationItems = sortAllocationItems(items, theme);
   const mobile = variant === "mobile";
+  const isLedger = presentation === "ledger" && !mobile;
+  const Container = isLedger ? "section" : Card;
+  const Content = isLedger ? "div" : CardContent;
 
   return (
-    <Card data-testid="asset-composition-card">
-      <CardContent className={mobile ? "p-4" : "pt-6"}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h3 className="text-sm font-medium">资产分布</h3>
+    <Container
+      data-testid="asset-composition-card"
+      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+    >
+      <Content className={isLedger ? undefined : mobile ? "p-4" : "pt-6"}>
+        <div className={cn("mb-4 flex items-center justify-between gap-3", isLedger && "flex-wrap")}>
+          <h3 className={isLedger ? "text-base font-semibold leading-6" : "text-sm font-medium"}>资产分布</h3>
           <div
             role="group"
             aria-label="资产构成视图"
-            className="flex shrink-0 rounded-md bg-muted p-0.5"
+            className={cn("flex shrink-0", isLedger ? "gap-1" : "rounded-md bg-muted p-0.5")}
           >
             <Button
               type="button"
@@ -46,7 +54,8 @@ export default function AssetCompositionCard({
               className={cn(
                 "px-2 text-xs",
                 mobile ? "h-9" : "h-8",
-                view === "bar" && "bg-card text-foreground shadow-sm"
+                isLedger && "rounded-none border-b-2 border-transparent text-muted-foreground",
+                view === "bar" && (isLedger ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground shadow-sm")
               )}
             >
               条形图
@@ -60,7 +69,8 @@ export default function AssetCompositionCard({
               className={cn(
                 "px-2 text-xs",
                 mobile ? "h-9" : "h-8",
-                view === "pie" && "bg-card text-foreground shadow-sm"
+                isLedger && "rounded-none border-b-2 border-transparent text-muted-foreground",
+                view === "pie" && (isLedger ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground shadow-sm")
               )}
             >
               饼图
@@ -68,7 +78,7 @@ export default function AssetCompositionCard({
           </div>
         </div>
         {view === "bar" ? (
-          <AssetAllocationBar items={presentationItems} variant={variant} />
+          <AssetAllocationBar items={presentationItems} variant={variant} ledger={isLedger} />
         ) : (
           <AssetAllocationPie
             items={presentationItems}
@@ -76,7 +86,7 @@ export default function AssetCompositionCard({
             forceColumn={forceColumn || mobile}
           />
         )}
-      </CardContent>
-    </Card>
+      </Content>
+    </Container>
   );
 }

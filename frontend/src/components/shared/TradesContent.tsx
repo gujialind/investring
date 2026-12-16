@@ -118,6 +118,7 @@ interface TradesContentProps {
    * 不变：仅筛选列表，表单初值仍为空（「查看全部」路径行为零变化）。
    */
   initialAction?: string;
+  initialPendingOnly?: boolean;
 }
 
 interface TradeFilters {
@@ -188,6 +189,7 @@ export default function TradesContent({
   initialPlatform,
   initialTradeType,
   initialAction,
+  initialPendingOnly = false,
 }: TradesContentProps) {
   const theme = useChartTheme();
   const params = useParams();
@@ -242,6 +244,8 @@ export default function TradesContent({
   } = useDraftFilters<TradeFilters>(
     {
       ...filterDefaults,
+      statusFilter: initialPendingOnly ? "pending" : undefined,
+      tradeRange: initialPendingOnly ? undefined : filterDefaults.tradeRange,
       tradeTypeFilter: normalizedInitialTradeType,
       productFilters: normalizedInitialProduct ? [normalizedInitialProduct] : undefined,
       platformFilter: initialPlatform || undefined,

@@ -274,20 +274,26 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       .getByTestId('asset-group')
       .filter({ has: page.getByTestId('asset-group-header') })
       .first();
-    const grid = group.getByTestId('asset-group-cards');
-    await expect(grid).toBeVisible({ timeout: 10_000 });
-
-    const groupBox = await group.boundingBox();
-    const gridBox = await grid.boundingBox();
-    expect(groupBox, '维度组容器未渲染出 boundingBox').not.toBeNull();
-    expect(gridBox, '产品容器未渲染出 boundingBox').not.toBeNull();
-    expect(gridBox!.x - groupBox!.x, '产品容器铺满维度组').toBeLessThanOrEqual(1);
-    await expect(grid).toHaveCSS('border-left-width', '0px');
     if (testInfo.project.name === 'mobile') {
+      const grid = group.getByTestId('asset-group-cards');
+      await expect(grid).toBeVisible({ timeout: 10_000 });
+      const groupBox = await group.boundingBox();
+      const gridBox = await grid.boundingBox();
+      expect(groupBox, '维度组容器未渲染出 boundingBox').not.toBeNull();
+      expect(gridBox, '产品容器未渲染出 boundingBox').not.toBeNull();
+      expect(gridBox!.x - groupBox!.x, '产品容器铺满维度组').toBeLessThanOrEqual(1);
+      await expect(grid).toHaveCSS('border-left-width', '0px');
       await expect(group.getByTestId('holding-product-card').first()).toBeVisible();
     } else {
-      await expect(group.getByTestId('holding-product-table')).toBeVisible();
-      await expect(group.getByTestId('holding-product-row').first()).toBeVisible();
+      const table = page.getByTestId('holding-product-table');
+      await expect(table).toHaveCount(1);
+      const row = group.getByTestId('holding-product-row').first();
+      await expect(row).toBeVisible();
+      await expect(group.getByTestId('asset-group-header').locator('td')).toHaveAttribute('colspan', '6');
+      const [tableBox, cellBox] = await Promise.all([table.boundingBox(), row.locator('td').first().boundingBox()]);
+      expect(tableBox).not.toBeNull();
+      expect(cellBox).not.toBeNull();
+      expect(Math.abs(cellBox!.x - tableBox!.x), '产品列不使用分组缩进').toBeLessThanOrEqual(1);
     }
   });
 
@@ -297,6 +303,22 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     const isMobile = testInfo.project.name === 'mobile';
     if (!isMobile) {
       await page.setViewportSize({ width: 1440, height: 900 });
+      await page.route('**/positions/portfolio/*/holdings/by-product?**', async (route) => {
+        const response = await route.fetch();
+        const body = await response.json() as HoldingsByProductResponse;
+        const product = body.products.find((item) => item.product_code !== 'CASH');
+        expect(product).toBeDefined();
+        Object.assign(product!, {
+          product_name: '大成标普500等权重指数(QDII)-A-CNY 长名称核对',
+          market_value: 12345678.9,
+          cumulative_profit: -12345678.9,
+          daily_profit: -12345.67,
+          daily_change_percent: -12.34,
+          interval_return: null,
+          return_reason: 'history_insufficient',
+        });
+        await route.fulfill({ response, json: body });
+      });
     }
     await gotoPortfolioDetail(page, E2E_ACTIVE);
     const tables = page.getByTestId('holding-product-table');
@@ -306,61 +328,48 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       return;
     }
 
-    await expect(tables.first()).toBeVisible({ timeout: 10_000 });
-    const tableCount = await tables.count();
-    expect(tableCount, '种子应至少有股票与现金两个产品分组').toBeGreaterThanOrEqual(2);
-    await expect(tables.nth(1).locator('tbody tr').first()).toBeVisible();
-    await expect(tables.first()).toHaveCSS('table-layout', 'fixed');
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-    });
-    // 六列共享 colgroup：产品列 clamp(280px, 30cqw, 344px)，数值列固定宽。
-    const expectedNumericWidths = [144, 72, 144, 176, 136];
+    await expect(tables).toHaveCount(1);
+    await expect(tables).toBeVisible({ timeout: 10_000 });
+    await expect(tables.locator('thead')).toHaveCount(1);
+    expect(await tables.getByTestId('asset-group').count(), '种子应包含股票与现金两个分组').toBeGreaterThanOrEqual(2);
+    const wideRow = tables.getByTestId('holding-product-row').filter({ hasText: '长名称核对' });
+    await expect(wideRow).toContainText('¥12,345,678.90');
+    await expect(wideRow.getByTestId('total-profit-value')).toHaveText('-12,345,678.90');
+    await expect(tables).toHaveCSS('table-layout', 'fixed');
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const expectedNumericWidths = [140, 68, 140, 168, 140];
     await expect.poll(async () => {
+      const reference = await columnBoxes(tables.getByRole('columnheader'));
+      const rows = tables.getByTestId('holding-product-row');
       const geometries = await Promise.all(
-        Array.from({ length: tableCount }, (_, index) =>
-          columnBoxes(tables.nth(index).getByRole('columnheader')),
-        ),
+        Array.from({ length: await rows.count() }, (_, index) => columnBoxes(rows.nth(index).locator('td'))),
       );
-      const [reference] = geometries;
-      if (!reference || reference.length !== 6) return false;
-      const numericWidthsFixed = expectedNumericWidths.every(
-        (width, index) => Math.abs(reference[index + 1].width - width) <= 1,
-      );
-      const groupsAligned = geometries.every(
-        (columns) =>
-          columns.length === 6 &&
-          columns.every((column, index) => {
-            const sameStart = Math.abs(column.x - reference[index].x) <= 1;
-            const sameWidth = index === 0 || Math.abs(column.width - reference[index].width) <= 1;
-            return sameStart && sameWidth;
-          }),
-      );
-      return numericWidthsFixed && groupsAligned;
-    }, { message: '跨分组列轨须在字体与布局稳定后一致' }).toBe(true);
+      return reference.length === 6
+        && expectedNumericWidths.every((width, index) => Math.abs(reference[index + 1].width - width) <= 1)
+        && geometries.every((columns) => columns.length === 6 && columns.every((column, index) =>
+          Math.abs(column.x - reference[index].x) <= 1 && Math.abs(column.width - reference[index].width) <= 1));
+    }, { message: '所有分组产品行须与唯一表头共用列轨' }).toBe(true);
 
-    for (const width of [1024, 1280, 1440]) {
+    for (const width of [850, 900, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect.poll(async () => tables.first().evaluate((table, viewportWidth) => {
-        const headers = table.querySelectorAll('thead th');
+      await expect.poll(async () => tables.evaluate((table, viewportWidth) => {
         const scroller = table.parentElement!;
-        const productWidth = headers[0].getBoundingClientRect().width;
-        const expectedOverflow = viewportWidth === 1280
+        const productWidth = table.querySelector('thead th')!.getBoundingClientRect().width;
+        const expectedOverflow = viewportWidth < 1024
           ? scroller.scrollWidth > scroller.clientWidth + 1
           : scroller.scrollWidth <= scroller.clientWidth + 1;
-        return productWidth >= 279
-          && productWidth <= 345
-          && expectedOverflow
+        const valuesFit = Array.from(table.querySelectorAll('[data-testid="holding-product-row"] td')).every((cell, index) => {
+          if (index % 6 === 0 || !cell.textContent?.trim()) return true;
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          const ink = range.getBoundingClientRect();
+          const box = cell.getBoundingClientRect();
+          return ink.left >= box.left - 1 && ink.right <= box.right + 1 && cell.scrollWidth <= cell.clientWidth + 1;
+        });
+        return productWidth >= 279 && productWidth <= 385 && expectedOverflow && valuesFit
           && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1;
-      }, width), { message: `${width}px 产品列须保持 clamp，且不得撑破整页` }).toBe(true);
+      }, width), { message: `${width}px 仅统一账表可横滚，产品列受阅读宽度上限约束` }).toBe(true);
     }
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await expect.poll(() => tables.first().evaluate((table) =>
-      table.querySelectorAll('thead th')[0].getBoundingClientRect().width,
-    )).toBeGreaterThanOrEqual(343);
-    await expect.poll(() => tables.first().evaluate((table) =>
-      table.querySelectorAll('thead th')[0].getBoundingClientRect().width,
-    )).toBeLessThanOrEqual(345);
   });
 
   test('桌面产品业绩：五档区间跨组同步，日涨幅、原因与口径浮层齐全（#992）', async ({ page }, testInfo) => {
@@ -413,8 +422,25 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect.poll(() => requestedPeriods.at(-1)).toBe('m3');
     await expect(firstSelector).toContainText('近3月');
     await expect(page.getByTestId('holding-interval-return').first()).toContainText('+3.30%');
-    for (let index = 0; index < await tables.count(); index += 1) {
-      await expect(tables.nth(index).getByTestId('holding-return-period')).toContainText('近3月');
+    await expect(tables).toHaveCount(1);
+    await expect(page.getByTestId('holding-return-period')).toHaveCount(1);
+    for (const [period, label, value] of [
+      ['m1', '近1月', '+1.10%'],
+      ['y1', '近1年', '+12.34%'],
+      ['y3', '近3年', '+33.30%'],
+      ['ytd', '今年以来', '+5.67%'],
+    ]) {
+      await firstSelector.click();
+      await page.getByRole('option', { name: label, exact: true }).click();
+      await expect.poll(() => requestedPeriods.includes(period)).toBe(true);
+      await expect(firstSelector).toContainText(label);
+      await expect(firstReturn).toContainText(value);
+      const [triggerBox, headerBox] = await Promise.all([
+        firstSelector.boundingBox(), tables.getByRole('columnheader').last().boundingBox(),
+      ]);
+      expect(triggerBox).not.toBeNull();
+      expect(headerBox).not.toBeNull();
+      expect(triggerBox!.x + triggerBox!.width, `${label}选择器不得越出末列表头`).toBeLessThanOrEqual(headerBox!.x + headerBox!.width);
     }
 
     const firstProductRow = page.getByTestId('holding-product-row').filter({ has: firstReturn }).first();
@@ -493,23 +519,12 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       await expect(page.getByTestId('holding-intransit-row')).toHaveCount(0);
     } else {
       await expect(page.getByTestId('holding-intransit-card')).toHaveCount(0);
-      const inTransitTable = page.getByTestId('holding-intransit-table');
-      await expect(inTransitTable).toHaveAttribute('aria-label', '在途资金');
-      // 读屏可获列名：sr-only 列头与产品账表同六列语义
-      await expect(inTransitTable.getByRole('columnheader')).toHaveText([
-        '产品',
-        '市值',
-        '占比',
-        '累计收益',
-        '最新收益',
-        '区间产品业绩',
-      ]);
-      const productCells = page
-        .getByTestId('holding-product-table')
-        .first()
-        .locator('tbody tr')
-        .first()
-        .locator('td');
+      const table = page.getByTestId('holding-product-table');
+      await expect(table).toHaveCount(1);
+      await expect(table.getByTestId('holding-intransit-row')).toHaveCount(1);
+      await expect(page.getByTestId('holding-intransit-table')).toHaveCount(0);
+      await expect(table.getByRole('columnheader')).toHaveCount(6);
+      const productCells = table.getByTestId('holding-product-row').first().locator('td');
       const inTransitCells = inTransit.locator('td');
       await expect(productCells).toHaveCount(6);
       await expect(inTransitCells).toHaveCount(6);

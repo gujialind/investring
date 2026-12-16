@@ -88,6 +88,7 @@ interface SubscriptionsContentProps {
   /** 链接前缀：桌面 "/portfolio"，移动 "/m/portfolio" */
   basePath: string;
   variant?: "desktop" | "mobile";
+  initialPendingOnly?: boolean;
 }
 
 type ConfirmState =
@@ -148,7 +149,7 @@ function isDefaultApplyRange(range: DateRange | undefined): boolean {
  * 抽离自原 app/portfolio/[code]/subscriptions/page.tsx，
  * 用 AlertDialog 替换原生 confirm/alert，删除成功改用 toast 提示。
  */
-export default function SubscriptionsContent({ basePath, variant = "desktop" }: SubscriptionsContentProps) {
+export default function SubscriptionsContent({ basePath, variant = "desktop", initialPendingOnly = false }: SubscriptionsContentProps) {
   const theme = useChartTheme();
   const params = useParams();
   const router = useRouter();
@@ -171,7 +172,11 @@ export default function SubscriptionsContent({ basePath, variant = "desktop" }: 
     resetApplied,
     apply: applyFilters,
   } = useDraftFilters<SubscriptionFilters>(
-    filterDefaults,
+    {
+      ...filterDefaults,
+      status: initialPendingOnly ? "pending" : undefined,
+      applyRange: initialPendingOnly ? undefined : filterDefaults.applyRange,
+    },
     createDefaultSubscriptionFilters,
     (draft) => filterDateRangeError(draft.applyRange, draft.confirmRange)
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { AssetClassificationItem } from "@/types/asset-classification";
@@ -121,8 +121,9 @@ export function cardGridClass(
   return layout === "product-rows" ? "divide-y divide-border" : "space-y-2.5";
 }
 
+const PRODUCT_NUMERIC_COLUMN_WIDTHS = [140, 68, 140, 168, 140] as const;
 const PRODUCT_TABLE_STYLE = {
-  width: "calc(clamp(280px, 30cqw, 344px) + 672px)",
+  minWidth: 280 + PRODUCT_NUMERIC_COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0),
 } as const;
 
 const HOLDING_RETURN_TIP = "产品净值区间涨幅，不含投资人买卖时点；非年化，非投资人持仓收益。";
@@ -130,18 +131,16 @@ const HOLDING_RETURN_TIP = "产品净值区间涨幅，不含投资人买卖时�
 function HoldingReturnPeriodSelect({
   value,
   onChange,
-  labelSuffix,
 }: {
   value: HoldingReturnPeriod;
   onChange: (value: HoldingReturnPeriod) => void;
-  labelSuffix?: string;
 }) {
   return (
     <span className="inline-flex items-center justify-end whitespace-nowrap">
       <Select value={value} onValueChange={(next) => onChange(next as HoldingReturnPeriod)}>
         <SelectTrigger
           className="h-8 w-auto gap-0.5 rounded-sm border-0 bg-transparent px-1 text-sm font-medium text-inherit shadow-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:opacity-70"
-          aria-label={`选择持仓产品业绩区间${labelSuffix ? `：${labelSuffix}` : ""}，当前${returnWindowLabel(value)}`}
+          aria-label={`选择持仓产品业绩区间，当前${returnWindowLabel(value)}`}
           data-testid="holding-return-period"
         >
           <SelectValue />
@@ -217,12 +216,10 @@ function HoldingIntervalReturn({
 function HoldingTableColgroup() {
   return (
     <colgroup>
-      <col style={{ width: "clamp(280px, 30cqw, 344px)" }} />
-      <col style={{ width: 144 }} />
-      <col style={{ width: 72 }} />
-      <col style={{ width: 144 }} />
-      <col style={{ width: 176 }} />
-      <col style={{ width: 136 }} />
+      <col />
+      {PRODUCT_NUMERIC_COLUMN_WIDTHS.map((width, index) => (
+        <col key={index} style={{ width }} />
+      ))}
     </colgroup>
   );
 }
@@ -237,51 +234,29 @@ function DesktopInTransitRow({
 }) {
   const theme = useChartTheme();
   return (
-    <Table
-      data-testid="holding-intransit-table"
-      aria-label="在途资金"
-      className="table-fixed"
-      style={PRODUCT_TABLE_STYLE}
-      containerClassName="mt-3 [container-type:inline-size] lg:max-h-none"
+    <TableRow
+      data-testid="holding-intransit-row"
+      className="border-t border-border hover:bg-transparent"
     >
-      <HoldingTableColgroup />
-      {/* 视觉不新增表头；sr-only 列头仅提供读屏列语义，lg:absolute 抵消 TableHeader 的 sticky */}
-      <TableHeader className="sr-only lg:absolute">
-        <TableRow>
-          <TableHead scope="col">产品</TableHead>
-          <TableHead scope="col">市值</TableHead>
-          <TableHead scope="col">占比</TableHead>
-          <TableHead scope="col">累计收益</TableHead>
-          <TableHead scope="col">最新收益</TableHead>
-          <TableHead scope="col">区间产品业绩</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        <TableRow
-          data-testid="holding-intransit-row"
-          className="border-b-0 hover:bg-transparent"
-        >
-          <TableCell>
-            <span className="inline-flex items-center text-sm font-medium">
-              <span
-                className="mr-1.5 h-2 w-2 rounded-sm"
-                style={{ background: inTransitColor(theme) }}
-              />
-              在途资金
-            </span>
-          </TableCell>
-          <TableCell className="number-cell">
-            {formatCurrency(marketValue)}
-          </TableCell>
-          <TableCell data-testid="holding-ratio-value" className="number-cell">
-            {percent.toFixed(1)}%
-          </TableCell>
-          <TableCell />
-          <TableCell />
-          <TableCell />
-        </TableRow>
-      </TableBody>
-    </Table>
+      <TableCell>
+        <span className="inline-flex items-center text-sm font-medium">
+          <span
+            className="mr-1.5 h-2 w-2 rounded-sm"
+            style={{ background: inTransitColor(theme) }}
+          />
+          在途资金
+        </span>
+      </TableCell>
+      <TableCell className="number-cell">
+        {formatCurrency(marketValue)}
+      </TableCell>
+      <TableCell data-testid="holding-ratio-value" className="number-cell">
+        {percent.toFixed(1)}%
+      </TableCell>
+      <TableCell />
+      <TableCell />
+      <TableCell />
+    </TableRow>
   );
 }
 
@@ -355,131 +330,193 @@ function SubDimSwitchRow({
 }
 
 function DesktopProductTable({
-  products,
+  sections,
   percentOf,
   snapshotDate,
   productLinkPrefix,
   returnPeriod,
   onReturnPeriodChange,
-  sectionLabel,
+  dimensionRules,
+  subDimOverrides,
+  onSubDimToggle,
+  inTransitValue,
+  inTransitPercent,
 }: {
-  products: HoldingProductAggregate[];
+  sections: HoldingProductSection[];
   percentOf: (product: HoldingProductAggregate) => number;
   snapshotDate?: string | null;
   productLinkPrefix: string;
   returnPeriod: HoldingReturnPeriod;
   onReturnPeriodChange: (period: HoldingReturnPeriod) => void;
-  sectionLabel: string;
+  dimensionRules?: DimensionRules | null;
+  subDimOverrides?: SubDimOverrides | null;
+  onSubDimToggle?: (classCode: string, dim: SubDimension | null) => void;
+  inTransitValue: number;
+  inTransitPercent: number;
 }) {
   const mmdd = holdingSnapshotMmdd(snapshotDate);
+  const theme = useChartTheme();
   return (
     <Table
       data-testid="holding-product-table"
-      className="table-fixed"
+      aria-label="按产品持仓明细"
+      className="table-fixed [&_td]:px-2.5 [&_th]:px-2.5"
       style={PRODUCT_TABLE_STYLE}
-      containerClassName="[container-type:inline-size] lg:max-h-none"
+      containerClassName="mt-4 lg:max-h-none"
     >
       <HoldingTableColgroup />
       <TableHeader className="lg:static lg:bg-background">
         <TableRow>
-          <TableHead>产品</TableHead>
-          <TableHead className="number-cell">市值</TableHead>
-          <TableHead className="number-cell">占比</TableHead>
-          <TableHead className="number-cell">
+          <TableHead scope="col">产品</TableHead>
+          <TableHead scope="col" className="number-cell">市值</TableHead>
+          <TableHead scope="col" className="number-cell">占比</TableHead>
+          <TableHead scope="col" className="number-cell">
             <span className="inline-flex items-center">
               累计收益
               <InfoTip {...CUMULATIVE_PROFIT_INFO_TIP} />
             </span>
           </TableHead>
-          <TableHead className="number-cell">
+          <TableHead scope="col" className="number-cell">
             最新收益{mmdd ? `(${mmdd})` : ""}
           </TableHead>
-          <TableHead className="number-cell">
-            <HoldingReturnPeriodSelect
-              value={returnPeriod}
-              onChange={onReturnPeriodChange}
-              labelSuffix={sectionLabel}
-            />
+          <TableHead scope="col" className="number-cell">
+            <HoldingReturnPeriodSelect value={returnPeriod} onChange={onReturnPeriodChange} />
           </TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
-        {products.map((product) => {
-          const isCash = product.product_code === CASH_PRODUCT_CODE;
-          const href = productDetailHref(productLinkPrefix, product);
-          return (
-            <TableRow key={productCardKey(product)} data-testid="holding-product-row">
-              <TableCell>
-                <Link
-                  href={href}
-                  aria-label={`查看${isCash ? "可用现金" : product.product_name || product.product_code}详情`}
-                  data-product-code={product.product_code}
-                  data-product-key={productCardKey(product)}
-                  className="rounded-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {isCash ? (
-                    "可用现金"
-                  ) : (
-                    <ProductCell
-                      code={product.product_code}
-                      name={product.product_name ?? undefined}
-                      market={product.market}
-                      displayCode={product.display_code}
-                    />
-                  )}
-                </Link>
-              </TableCell>
-              <TableCell className="number-cell whitespace-nowrap">
-                {formatCurrency(product.market_value)}
-              </TableCell>
-              <TableCell
-                data-testid="holding-ratio-value"
-                className="number-cell whitespace-nowrap"
-              >
-                {percentOf(product).toFixed(1)}%
-              </TableCell>
-              <TableCell
-                data-testid="total-profit-value"
-                className={cn(
-                  "number-cell whitespace-nowrap",
-                  !isCash && getReturnColorClass(product.cumulative_profit),
+      {sections.map((section) => {
+        const color = section.sortOrder !== null
+          ? assetClassColor(section.sortOrder, theme)
+          : otherColor(theme);
+        const sectionPercent = section.groups.reduce(
+          (sum, group) => sum + sumGroupPercent(group.products, percentOf), 0,
+        );
+        const sectionCode = section.code;
+        const registered = sectionCode ? registeredDimsFor(sectionCode, dimensionRules) : null;
+        const ruleDims = registered ? ruleDimsFor(registered) : [];
+        const showSwitch = !!sectionCode && ruleDims.length > 0 && !!subDimOverrides && !!onSubDimToggle;
+        return (
+          <Fragment key={sectionCode ?? "__other__"}>
+            {section.groups.map((group, index) => (
+              <TableBody key={group.codeKey} data-testid="asset-group">
+                {index === 0 && (
+                  <>
+                    <TableRow className="border-t border-foreground bg-muted/40 hover:bg-muted/40">
+                      <TableHead colSpan={6} scope="rowgroup" className="h-auto py-3 text-foreground">
+                        <div className="flex items-baseline justify-between gap-4">
+                          <span className="flex items-center text-base font-semibold">
+                            <span className="mr-1.5 h-2 w-2 rounded-sm" style={{ background: color }} />
+                            {section.name}
+                          </span>
+                          <span className="number-cell text-sm font-semibold">
+                            {formatNumber(section.total)}
+                            <span className="ml-0.5 text-xs font-normal text-muted-foreground">元</span>
+                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                              {Math.round(sectionPercent)}%
+                            </span>
+                          </span>
+                        </div>
+                      </TableHead>
+                    </TableRow>
+                    {showSwitch && registered && (
+                      <TableRow className="bg-muted/40 hover:bg-muted/40">
+                        <TableCell colSpan={6} className="py-2">
+                          <SubDimSwitchRow
+                            sectionCode={sectionCode}
+                            sectionName={section.name}
+                            registered={registered}
+                            ruleDims={ruleDims}
+                            overrides={subDimOverrides}
+                            onToggle={onSubDimToggle}
+                          />
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </>
                 )}
-              >
-                {isCash ? null : formatHoldingProfit(product.cumulative_profit)}
-              </TableCell>
-              <TableCell
-                data-testid="daily-profit-value"
-                className={cn(
-                  "number-cell whitespace-nowrap",
-                  !isCash && getReturnColorClass(product.daily_profit),
+                {group.name !== section.name && (
+                  <TableRow data-testid="asset-group-header" className="hover:bg-transparent">
+                    <TableCell colSpan={6} className="py-2.5">
+                      <div className="flex items-baseline justify-between gap-4 text-muted-foreground">
+                        <span className="font-medium">{group.name}</span>
+                        <span className="number-cell text-sm">
+                          {formatNumber(group.total)}
+                          <span className="ml-0.5 text-xs">元</span>
+                          <span className="ml-1.5 text-xs">
+                            {Math.round(sumGroupPercent(group.products, percentOf))}%
+                          </span>
+                        </span>
+                      </div>
+                    </TableCell>
+                  </TableRow>
                 )}
-              >
-                {!isCash && (
-                  <span className="inline-flex items-baseline justify-end gap-1.5 whitespace-nowrap">
-                    <span>{formatHoldingProfit(product.daily_profit)}</span>
-                    <span
-                      data-testid="holding-daily-change"
-                      className="text-xs font-normal"
-                      aria-label={`日涨跌幅 ${formatReturnRate(product.daily_change_percent)}`}
-                    >
-                      {formatReturnRate(product.daily_change_percent)}
-                    </span>
-                  </span>
-                )}
-              </TableCell>
-              <TableCell className="number-cell whitespace-nowrap">
-                {isCash ? null : (
-                  <HoldingIntervalReturn
-                    product={product}
-                    period={returnPeriod}
-                    snapshotDate={snapshotDate}
-                  />
-                )}
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
+                {group.products.map((product) => {
+                  const isCash = product.product_code === CASH_PRODUCT_CODE;
+                  return (
+                    <TableRow key={productCardKey(product)} data-testid="holding-product-row" className="[&_td]:py-3">
+                      <TableCell>
+                        <Link
+                          href={productDetailHref(productLinkPrefix, product)}
+                          aria-label={`查看${isCash ? "可用现金" : product.product_name || product.product_code}详情`}
+                          data-product-code={product.product_code}
+                          data-product-key={productCardKey(product)}
+                          className="rounded-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {isCash ? "可用现金" : (
+                            <ProductCell
+                              code={product.product_code}
+                              name={product.product_name ?? undefined}
+                              market={product.market}
+                              displayCode={product.display_code}
+                            />
+                          )}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="number-cell">{formatCurrency(product.market_value)}</TableCell>
+                      <TableCell data-testid="holding-ratio-value" className="number-cell">
+                        {percentOf(product).toFixed(1)}%
+                      </TableCell>
+                      <TableCell
+                        data-testid="total-profit-value"
+                        className={cn("number-cell", !isCash && getReturnColorClass(product.cumulative_profit))}
+                      >
+                        {isCash ? null : formatHoldingProfit(product.cumulative_profit)}
+                      </TableCell>
+                      <TableCell
+                        data-testid="daily-profit-value"
+                        className={cn("number-cell", !isCash && getReturnColorClass(product.daily_profit))}
+                      >
+                        {!isCash && (
+                          <span className="inline-flex items-baseline justify-end gap-1.5 whitespace-nowrap">
+                            <span>{formatHoldingProfit(product.daily_profit)}</span>
+                            <span
+                              data-testid="holding-daily-change"
+                              className="text-xs font-normal"
+                              aria-label={`日涨跌幅 ${formatReturnRate(product.daily_change_percent)}`}
+                            >
+                              {formatReturnRate(product.daily_change_percent)}
+                            </span>
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="number-cell">
+                        {isCash ? null : (
+                          <HoldingIntervalReturn product={product} period={returnPeriod} snapshotDate={snapshotDate} />
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            ))}
+          </Fragment>
+        );
+      })}
+      {inTransitValue > 0 && (
+        <TableBody>
+          <DesktopInTransitRow marketValue={inTransitValue} percent={inTransitPercent} />
+        </TableBody>
+      )}
     </Table>
   );
 }
@@ -565,33 +602,27 @@ function DesktopPlatformTable({
 }
 
 /** 按产品分区渲染：桌面通栏账表，移动分隔线行；#915 分区与子集切换语义不变。 */
-function ProductSections({
+function MobileProductSections({
   portfolioCode,
   sections,
   percentOf,
   snapshotDate,
-  variant,
   productLinkPrefix,
   dimensionRules,
   subDimOverrides,
   onSubDimToggle,
-  returnPeriod,
-  onReturnPeriodChange,
 }: {
   portfolioCode: string;
   sections: HoldingProductSection[];
   /** 行级占比查表（buildCardPercentMap 输出），§4 分区头 = 行占比加总后取整 */
   percentOf: (product: HoldingProductAggregate) => number;
   snapshotDate?: string | null;
-  variant: "desktop" | "mobile";
   /** 产品卡跳转前缀：`${basePath}/${portfolioCode}/product`（market 走 ?market=，现金卡步骤⑤已接线） */
   productLinkPrefix: string;
   /** 维度级适用矩阵（B2 切换 chip 行枚举非禁止维；缺失时不渲染切换行） */
   dimensionRules?: DimensionRules | null;
   subDimOverrides?: SubDimOverrides | null;
   onSubDimToggle?: (classCode: string, dim: SubDimension | null) => void;
-  returnPeriod: HoldingReturnPeriod;
-  onReturnPeriodChange: (period: HoldingReturnPeriod) => void;
 }) {
   const theme = useChartTheme();
   return (
@@ -677,31 +708,19 @@ function ProductSections({
                     )}
                     <div
                       data-testid="asset-group-cards"
-                      className={variant === "desktop" ? "w-full" : cardGridClass("mobile", "product-rows")}
+                      className={cardGridClass("mobile", "product-rows")}
                     >
-                      {variant === "desktop" ? (
-                        <DesktopProductTable
-                          products={g.products}
-                          percentOf={percentOf}
+                      {g.products.map((p) => (
+                        <HoldingProductCard
+                          key={productCardKey(p)}
+                          product={p}
+                          percent={percentOf(p)}
                           snapshotDate={snapshotDate}
-                          productLinkPrefix={productLinkPrefix}
-                          returnPeriod={returnPeriod}
-                          onReturnPeriodChange={onReturnPeriodChange}
-                          sectionLabel={`${section.name}-${g.name}`}
+                          variant="mobile"
+                          returnFocusKey={portfolioCode}
+                          href={productDetailHref(productLinkPrefix, p)}
                         />
-                      ) : (
-                        g.products.map((p) => (
-                          <HoldingProductCard
-                            key={productCardKey(p)}
-                            product={p}
-                            percent={percentOf(p)}
-                            snapshotDate={snapshotDate}
-                            variant="mobile"
-                            returnFocusKey={portfolioCode}
-                            href={productDetailHref(productLinkPrefix, p)}
-                          />
-                        ))
-                      )}
+                      ))}
                     </div>
                   </div>
                 );
@@ -789,19 +808,13 @@ export default function PortfolioHoldings({
 
   const productEmpty = sections.length === 0 && inTransitValue <= 0;
 
-  /** 在途资金呈现：桌面同列轨只读行，移动聚合卡；仅 inTransitValue > 0 时挂载 */
   const inTransitPercent = productPercentMap?.get(PSEUDO_IN_TRANSIT_CODE) ?? 0;
-  const inTransitView =
-    variant === "desktop" ? (
-      <DesktopInTransitRow marketValue={inTransitValue} percent={inTransitPercent} />
-    ) : (
-      <div className={`mt-3 ${cardGridClass("mobile")}`}>
-        <HoldingInTransitCard marketValue={inTransitValue} percent={inTransitPercent} />
-      </div>
-    );
 
   return (
-    <div className="space-y-1" data-testid="portfolio-holdings">
+    <div
+      className={variant === "desktop" ? "border-t-2 border-foreground pt-4" : "space-y-1"}
+      data-testid="portfolio-holdings"
+    >
       <div className="flex items-center justify-between">
         <h3 className="text-base font-semibold leading-6">持仓明细</h3>
         {action}
@@ -809,7 +822,9 @@ export default function PortfolioHoldings({
 
       {/* 视图分段切换（D-7）：持久化在 URL，由页面 onViewChange 回写 */}
       <div
-        className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+        className={variant === "desktop"
+          ? "mt-3 flex gap-6 border-b border-foreground"
+          : "mt-2 grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"}
         data-testid="holdings-view-tabs"
       >
         {VIEW_TABS.map((tab) => (
@@ -819,11 +834,17 @@ export default function PortfolioHoldings({
             data-testid={`holdings-tab-${tab.key}`}
             aria-pressed={view === tab.key}
             onClick={() => onViewChange(tab.key)}
-            className={`rounded-md py-1.5 text-sm transition-colors ${
+            className={cn(
+              "text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              variant === "desktop"
+                ? "min-h-11 border-b-2 px-1 py-2"
+                : "rounded-md py-1.5",
               view === tab.key
-                ? "bg-card font-semibold text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+                ? variant === "desktop"
+                  ? "border-primary font-semibold text-primary"
+                  : "bg-card font-semibold text-foreground shadow-sm"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
           >
             {tab.label}
           </button>
@@ -840,22 +861,37 @@ export default function PortfolioHoldings({
       ) : view === "product" ? (
         productEmpty ? (
           <div className="py-8 text-center text-muted-foreground">暂无持仓记录</div>
+        ) : variant === "desktop" ? (
+          <DesktopProductTable
+            sections={sections}
+            percentOf={percentOfProduct}
+            snapshotDate={productData?.snapshot_date}
+            productLinkPrefix={`${basePath}/${portfolioCode}/product`}
+            dimensionRules={dimensionRules}
+            subDimOverrides={subDimOverrides}
+            onSubDimToggle={onSubDimToggle}
+            returnPeriod={returnPeriod}
+            onReturnPeriodChange={setReturnPeriod}
+            inTransitValue={inTransitValue}
+            inTransitPercent={inTransitPercent}
+          />
         ) : (
           <>
-            <ProductSections
+            <MobileProductSections
               portfolioCode={portfolioCode}
               sections={sections}
               percentOf={percentOfProduct}
               snapshotDate={productData?.snapshot_date}
-              variant={variant}
               productLinkPrefix={`${basePath}/${portfolioCode}/product`}
               dimensionRules={dimensionRules}
               subDimOverrides={subDimOverrides}
               onSubDimToggle={onSubDimToggle}
-              returnPeriod={returnPeriod}
-              onReturnPeriodChange={setReturnPeriod}
             />
-            {inTransitValue > 0 && inTransitView}
+            {inTransitValue > 0 && (
+              <div className={`mt-3 ${cardGridClass("mobile")}`}>
+                <HoldingInTransitCard marketValue={inTransitValue} percent={inTransitPercent} />
+              </div>
+            )}
           </>
         )
       ) : platforms.length === 0 ? (

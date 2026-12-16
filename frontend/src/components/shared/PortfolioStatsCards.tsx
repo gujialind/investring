@@ -19,6 +19,7 @@ interface PortfolioStatsCardsProps {
   dailyReturn?: number | null;
   /** desktop: 标题左/图标右的大卡片；mobile: 2×2 紧凑卡片 */
   variant?: "desktop" | "mobile";
+  presentation?: "card" | "ledger";
 }
 
 function formatProfitAmount(value: number | null): string {
@@ -40,6 +41,7 @@ export default function PortfolioStatsCards({
   cumulativeReturn = null,
   dailyReturn = null,
   variant = "desktop",
+  presentation = "card",
 }: PortfolioStatsCardsProps) {
   const items = [
     {
@@ -125,6 +127,39 @@ export default function PortfolioStatsCards({
           </Card>
         ))}
       </div>
+    );
+  }
+
+  if (presentation === "ledger") {
+    return (
+      <section className="@container min-w-0 border-t-2 border-foreground pt-4">
+        <h3 className="mb-4 text-base font-semibold leading-6">财务摘要</h3>
+        <div
+          className="grid gap-x-4 border-y border-foreground md:grid-cols-2 @min-[928px]:grid-cols-4"
+          data-testid="portfolio-stat-grid"
+        >
+          {items.map((item) => (
+            <div
+              key={item.key}
+              className="min-w-0 border-border px-4 py-4 md:even:border-l @min-[928px]:[&:not(:first-child)]:border-l"
+            >
+              <div className="flex items-center justify-between pb-2">
+                <span className="text-xs text-muted-foreground">{item.key}</span>
+                <item.icon className="h-4 w-4 text-muted-foreground" />
+              </div>
+              <div className="flex flex-col items-start gap-1">
+                <div
+                  className={cn(getNumberCellClass(), "text-left whitespace-nowrap text-2xl font-semibold", item.valueCls)}
+                  data-testid={`portfolio-stat-${item.id}`}
+                >
+                  {item.value}
+                </div>
+                {chipOf(item.chip, item.chipTestId, item.chipLabel)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     );
   }
 
