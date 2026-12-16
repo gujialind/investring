@@ -47,7 +47,7 @@ def _is_income_sorted_products_request(request: Request) -> bool:
     if request.method != "GET":
         return False
     route = request.scope.get("route")
-    path = getattr(route, "path", request.url.path)
+    path = getattr(route, "path", None) or request.url.path
     if path.rstrip("/") != "/api/products":
         return False
     return request.query_params.get("sort") in _INCOME_SORT_VALUES

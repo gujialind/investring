@@ -513,7 +513,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
         summaries = _aggregated(test_db, population)
         assert len(summaries) == len(population)
         assert 1 <= len(recorder.statements) <= 3
-        assert all(count <= 10 * len(population) for count in recorder.returned_rows)
+        assert sum(recorder.returned_rows) <= 10 * len(population)
         first = population[0]
         assert summaries[(first.code, first.market)] == _legacy(
             test_db, [first]
@@ -536,6 +536,40 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
 
     for population in (products[:1], products[:50], products):
         check(population)
+
+
+def test_product_count_compound_select_boundaries(test_db, monkeypatch):
+    products = []
+    base_day = date(2020, 1, 1)
+    for index in range(501):
+        product = _product(test_db, code=f"AGGBOUND{index:03d}")
+        products.append(product)
+        test_db.bulk_insert_mappings(PriceRecord, [
+            {
+                "product_code": product.code,
+                "market": product.market,
+                "price_date": base_day + timedelta(days=day_index),
+                "unit_price": Decimal("1") + Decimal(day_index),
+                "accumulated_nav": Decimal("1") + Decimal(day_index),
+                "source": "test",
+            }
+            for day_index in range(4)
+        ])
+    test_db.flush()
+    recorder = _ExecuteRecorder()
+    recorder.install(monkeypatch, test_db)
+
+    for count, max_statements in ((166, 3), (167, 3), (200, 3), (501, 6)):
+        population = products[:count]
+        recorder.reset()
+        summaries = _aggregated(test_db, population)
+        assert len(summaries) == count
+        assert 1 <= len(recorder.statements) <= max_statements
+        assert sum(recorder.returned_rows) <= 10 * count
+        first = population[0]
+        assert summaries[(first.code, first.market)] == _legacy(
+            test_db, [first]
+        )[(first.code, first.market)]
 
 
 @pytest.mark.dialect

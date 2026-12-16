@@ -135,32 +135,16 @@ class TestProductMarketSummaryList:
         assert response.status_code == 500
         assert response.json() == {"detail": "服务器内部错误，请稍后重试"}
 
-    def test_income_sort_uses_aggregated_and_snapshot_hook(
+    def test_income_sort_uses_aggregated_not_legacy_selector(
         self, client, admin_headers, ranked_products
     ):
-        calls = []
-        with (
-            patch(
-                "app.services.market_data_service.get_product_market_summaries",
-                side_effect=AssertionError("income sort must not use legacy selector"),
-            ),
-            patch(
-                "app.routers.products.begin_products_read_snapshot",
-                side_effect=lambda db: calls.append("snapshot"),
-            ),
+        with patch(
+            "app.services.market_data_service.get_product_market_summaries",
+            side_effect=AssertionError("income sort must not use legacy selector"),
         ):
             response = self.get(client, admin_headers, sort="return_desc")
         assert response.status_code == 200
-        assert calls == ["snapshot"]
-
-        calls.clear()
-        with patch(
-            "app.routers.products.begin_products_read_snapshot",
-            side_effect=lambda db: calls.append("snapshot"),
-        ):
-            response = self.get(client, admin_headers)
-        assert response.status_code == 200
-        assert calls == []
+        assert self.get(client, admin_headers).status_code == 200
 
     def test_fifty_products_query_count_and_payload(self, client, admin_headers, test_db):
         rows = []

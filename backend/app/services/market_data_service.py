@@ -382,6 +382,9 @@ def get_product_market_summaries(
     return summaries
 
 
+_AGGREGATED_BATCH_SIZE = 450
+
+
 class _SparseNavRow(NamedTuple):
     price_date: date
     unit_price: Any
@@ -389,7 +392,7 @@ class _SparseNavRow(NamedTuple):
 
 
 def _coerce_sql_date(value: Any) -> Any:
-    if value is None or isinstance(value, date) and not isinstance(value, datetime):
+    if value is None or (isinstance(value, date) and not isinstance(value, datetime)):
         return value
     if isinstance(value, datetime):
         return value.date()
@@ -458,7 +461,24 @@ def get_product_market_summaries_aggregated(
 
     dialect_name = db.get_bind().dialect.name
     request_columns = [("rid", "int"), ("code", "str"), ("market", "str")]
+    for batch_start in range(0, len(requests), _AGGREGATED_BATCH_SIZE):
+        batch_requests = requests[
+            batch_start:batch_start + _AGGREGATED_BATCH_SIZE
+        ]
+        _aggregate_market_summary_batch(
+            db, dialect_name, batch_requests, request_columns, summaries
+        )
+    return summaries
 
+
+def _aggregate_market_summary_batch(
+    db: Session,
+    dialect_name: str,
+    requests: Sequence[Tuple[int, str, str]],
+    request_columns,
+    summaries: Dict[Tuple[str, str], dict],
+) -> None:
+    fields = SUMMARY_INTERVAL_KEYS
     s1_sql, s1_params = _request_rows_sql(request_columns, requests, dialect_name)
     s1_rows = db.execute(
         text(
@@ -466,9 +486,7 @@ def get_product_market_summaries_aggregated(
             SELECT req.rid AS rid,
                    COUNT(pr.unit_price) AS unit_count,
                    COUNT(pr.accumulated_nav) AS accum_count,
-                   MIN(CASE WHEN pr.unit_price IS NOT NULL THEN pr.price_date END) AS unit_first,
                    MAX(CASE WHEN pr.unit_price IS NOT NULL THEN pr.price_date END) AS unit_last,
-                   MIN(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_first,
                    MAX(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_last
             FROM ({s1_sql}) AS req
             LEFT JOIN price_record AS pr
@@ -492,9 +510,8 @@ def get_product_market_summaries_aggregated(
     nav_basis_by_rid = {}
     latest_date_by_rid = {}
     window_columns = [
-        ("rid", "int"), ("code", "str"), ("market", "str"),
-        ("use_accum", "int"), ("field", "str"), ("start_date", "date"),
-    ]
+        ("rid", "int"), ("code", "str"), ("market", "str"), ("use_accum", "int"),
+    ] + [(f"{field}_start", "date") for field in fields]
     window_requests = []
     for rid, code, market in requests:
         stats = stats_by_rid.get(rid, {})
@@ -511,30 +528,42 @@ def get_product_market_summaries_aggregated(
         if latest_date is None:
             continue
         use_accum = 1 if nav_basis == "accumulated" else 0
-        for field in fields:
-            window_requests.append(
-                (rid, code, market, use_accum, field, window_start(latest_date, field))
-            )
+        window_requests.append(
+            (rid, code, market, use_accum)
+            + tuple(window_start(latest_date, field) for field in fields)
+        )
 
     sparse_rows_by_rid = {}
     if window_requests:
         s2_sql, s2_params = _request_rows_sql(
             window_columns, window_requests, dialect_name
         )
+        window_sql = " UNION ALL ".join(
+            f"SELECT '{field}' AS field, {index} AS window_ord"
+            if index == 0 else f"SELECT '{field}', {index}"
+            for index, field in enumerate(fields)
+        )
+        start_cases = " ".join(
+            f"WHEN {index} THEN req.{field}_start"
+            for index, field in enumerate(fields)
+        )
         s2_rows = db.execute(
             text(
                 f"""
-                SELECT rw.rid AS rid, rw.field AS field, pr.id AS id,
+                SELECT req.rid AS rid, w.field AS field, pr.id AS id,
                        pr.price_date AS price_date, pr.unit_price AS unit_price,
                        pr.accumulated_nav AS accumulated_nav
-                FROM ({s2_sql}) AS rw
+                FROM ({s2_sql}) AS req
+                CROSS JOIN ({window_sql}) AS w
                 JOIN price_record AS pr ON pr.id = (
                     SELECT p2.id
                     FROM price_record AS p2
-                    WHERE p2.product_code = rw.code
-                      AND p2.market = rw.market
-                      AND p2.price_date >= rw.start_date
-                      AND (CASE WHEN rw.use_accum = 1
+                    WHERE p2.product_code = req.code
+                      AND p2.market = req.market
+                      AND p2.price_date >= (
+                          CASE w.window_ord {start_cases} END
+                      )
+                      AND (CASE WHEN req.use_accum = 1
                                 THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
                     ORDER BY p2.price_date ASC
                     LIMIT 1
@@ -623,8 +652,8 @@ def get_product_market_summaries_aggregated(
             if int(row.role) == 2:
                 latest_unit_by_rid[rid] = parsed
             else:
-                column = column_by_rid.get(rid)
-                if column is not None and getattr(parsed, column) is not None:
+                column = column_by_rid[rid]
+                if getattr(parsed, column) is not None:
                     sparse_rows_by_rid.setdefault(rid, {})[parsed.price_date] = parsed
 
     rid_to_request = {rid: (code, market) for rid, code, market in requests}
@@ -665,7 +694,6 @@ def get_product_market_summaries_aggregated(
             ) if records else None,
             return_as_of=records[-1].price_date if records else None,
         )
-    return summaries
 
 
 def get_latest_price(
