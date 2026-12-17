@@ -6,7 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { formatDate, getStatusBadgeVariant } from "@/lib/utils";
+import { cn, formatDate, getStatusBadgeVariant } from "@/lib/utils";
 
 const STATUS_LABELS: Record<string, string> = {
   active: "活跃",
@@ -17,10 +17,16 @@ const STATUS_LABELS: Record<string, string> = {
 export default function PortfolioInfoCard({
   portfolio,
   variant = "desktop",
+  presentation = "card",
 }: {
   portfolio: Portfolio;
   variant?: "desktop" | "mobile";
+  presentation?: "card" | "ledger";
 }) {
+  const isLedger = presentation === "ledger" && variant === "desktop";
+  const Container = isLedger ? "section" : Card;
+  const Header = isLedger ? "div" : CardHeader;
+  const Content = isLedger ? "div" : CardContent;
   const fields = [
     { label: "成立日期", value: formatDate(portfolio.started_at ?? "") },
     {
@@ -36,12 +42,15 @@ export default function PortfolioInfoCard({
   ];
 
   return (
-    <Card data-testid="portfolio-info-card">
-      <CardHeader className={variant === "mobile" ? "p-3" : undefined}>
+    <Container
+      data-testid="portfolio-info-card"
+      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+    >
+      <Header className={isLedger ? "mb-4" : variant === "mobile" ? "p-3" : undefined}>
         <CardTitle>组合信息</CardTitle>
-      </CardHeader>
-      <CardContent className={variant === "mobile" ? "p-3 pt-0" : undefined}>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
+      </Header>
+      <Content className={isLedger ? undefined : variant === "mobile" ? "p-3 pt-0" : undefined}>
+        <dl className={cn("grid grid-cols-2 gap-x-4 gap-y-3", isLedger && "lg:grid-cols-4")}>
           {fields.map(({ label, value, isStatus }) => (
             <div key={label} className="min-w-0">
               <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -57,7 +66,7 @@ export default function PortfolioInfoCard({
             </div>
           ))}
         </dl>
-      </CardContent>
-    </Card>
+      </Content>
+    </Container>
   );
 }

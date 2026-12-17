@@ -14,12 +14,14 @@ import {
 interface AssetAllocationBarProps {
   items: AllocationItem[];
   variant?: "desktop" | "mobile";
+  ledger?: boolean;
 }
 
 const ALLOCATION_GRID_COLUMNS = "grid-cols-[minmax(2.5rem,0.8fr)_minmax(1.5rem,1.2fr)_minmax(3rem,0.9fr)_minmax(4.5rem,1.3fr)]";
 
-export default function AssetAllocationBar({ items, variant = "desktop" }: AssetAllocationBarProps) {
+export default function AssetAllocationBar({ items, variant = "desktop", ledger = false }: AssetAllocationBarProps) {
   const mobile = variant === "mobile";
+  const isLedger = ledger && !mobile;
   if (!items.length) {
     return (
       <div className="flex min-h-24 items-center justify-center text-sm text-muted-foreground">
@@ -32,12 +34,15 @@ export default function AssetAllocationBar({ items, variant = "desktop" }: Asset
     <TooltipProvider delayDuration={200}>
       <div
         data-testid="asset-allocation-bar"
-        className={cn(mobile && "grid grid-cols-[minmax(2.5rem,0.6fr)_minmax(1.5rem,1fr)_max-content] gap-x-2")}
+        className={cn(
+          mobile && "grid grid-cols-[minmax(2.5rem,0.6fr)_minmax(1.5rem,1fr)_max-content] gap-x-2",
+          isLedger && "grid grid-cols-[minmax(2.5rem,0.8fr)_minmax(1.5rem,1.2fr)_max-content_max-content] gap-x-3"
+        )}
       >
         <div
           className={cn("mb-1 grid items-center text-xs text-muted-foreground", mobile
             ? "col-span-3 grid-cols-subgrid"
-            : `${ALLOCATION_GRID_COLUMNS} gap-0.5`)}
+            : isLedger ? "col-span-4 grid-cols-subgrid" : `${ALLOCATION_GRID_COLUMNS} gap-0.5`)}
           aria-hidden="true"
         >
           <span>分类</span>
@@ -54,7 +59,7 @@ export default function AssetAllocationBar({ items, variant = "desktop" }: Asset
             </>
           )}
         </div>
-        <div className={mobile ? "col-span-3 grid grid-cols-subgrid gap-y-1" : "space-y-1"}>
+        <div className={mobile ? "col-span-3 grid grid-cols-subgrid gap-y-1" : isLedger ? "col-span-4 grid grid-cols-subgrid" : "space-y-1"}>
           {items.map((item) => {
             const percent = `${item.percent.toFixed(1)}%`;
             const amount = formatCurrency(item.value);
@@ -123,12 +128,17 @@ export default function AssetAllocationBar({ items, variant = "desktop" }: Asset
                     {...meterProps}
                     data-testid="asset-allocation-row"
                     data-allocation-code={item.code}
-                    className={`grid w-full ${ALLOCATION_GRID_COLUMNS} items-center gap-0.5 rounded-sm py-2 text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card`}
+                    className={cn(
+                      "grid w-full items-center py-2 text-sm outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                      isLedger
+                        ? "col-span-4 grid-cols-subgrid border-b border-border last:border-b-0 focus-visible:ring-offset-background"
+                        : `${ALLOCATION_GRID_COLUMNS} gap-0.5 rounded-sm focus-visible:ring-offset-card`
+                    )}
                   >
-                    <span className="min-w-0 truncate text-foreground-secondary">{item.key}</span>
+                    <span className={cn("min-w-0 text-foreground-secondary", isLedger ? "break-words" : "truncate")}>{item.key}</span>
                     {track}
-                    <span data-testid="asset-allocation-percent" className="text-right font-semibold tabular-nums">{percent}</span>
-                    <span data-testid="asset-allocation-amount" className="min-w-0 truncate text-right tabular-nums">{amount}</span>
+                    <span data-testid="asset-allocation-percent" className={cn("text-right font-semibold tabular-nums", isLedger && "whitespace-nowrap")}>{percent}</span>
+                    <span data-testid="asset-allocation-amount" className={cn("text-right tabular-nums", isLedger ? "whitespace-nowrap" : "min-w-0 truncate")}>{amount}</span>
                   </div>
                 </TooltipTrigger>
                 <TooltipContent side="top">

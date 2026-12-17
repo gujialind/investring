@@ -4,15 +4,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertTriangle, Info } from "lucide-react";
 import InfoTip from "@/components/shared/InfoTip";
-import { formatReturnRate, formatNav, getReturnColorClass } from "@/lib/utils";
+import { cn, formatReturnRate, formatNav, getReturnColorClass } from "@/lib/utils";
 import { returnWindowLabel } from "@/lib/returnPeriods";
 import type { PortfolioPerformance } from "@/types/portfolio";
 
 interface PerformanceMetricsProps {
   data?: PortfolioPerformance;
   variant?: "desktop" | "mobile";
-  /** #992：宽屏固定右栏内固定两列并压缩留白；不影响窄屏/移动端布局。 */
-  compactAside?: boolean;
+  presentation?: "card" | "ledger";
 }
 
 /** 单个指标格：值 + 名称 + 可选说明气泡 */
@@ -21,24 +20,24 @@ function Metric({
   value,
   hint,
   colored = true,
+  ledger = false,
 }: {
   label: string;
   value: number | null | undefined;
   hint?: string;
   /** 是否按涨跌着色（回撤/波动率等非收益指标不着色） */
   colored?: boolean;
+  ledger?: boolean;
 }) {
   const hasValue = value !== null && value !== undefined;
   return (
-    <div className="p-3 border rounded-lg">
+    <div className={ledger ? "min-w-0 border-b border-border py-4" : "p-3 border rounded-lg"}>
       <div className="flex items-center gap-1 text-xs text-muted-foreground">
         {label}
         {hint && <InfoTip label={`查看${label}说明`} content={hint} />}
       </div>
       <div
-        className={`mt-1 text-xl font-bold ${
-          hasValue && colored ? getReturnColorClass(value) : ""
-        }`}
+        className={cn("mt-1 text-xl font-bold", ledger && "whitespace-nowrap", hasValue && colored ? getReturnColorClass(value) : "")}
       >
         {hasValue ? formatReturnRate(value, 2, colored) : "--"}
       </div>
@@ -53,16 +52,20 @@ function Metric({
  * 年化波动率。后端仍返回 1m/3m/ytd/twr 等字段，仅 UI 不展示。
  * #944 Phase 7.2：桌面宿主改为通栏绩效段，lg 起三列、窄屏两列。
  */
-export default function PerformanceMetrics({ data, variant = "desktop", compactAside = false }: PerformanceMetricsProps) {
-  const gridCls = compactAside
-    ? "grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-2 xl:gap-2"
+export default function PerformanceMetrics({ data, variant = "desktop", presentation = "card" }: PerformanceMetricsProps) {
+  const isLedger = presentation === "ledger" && variant === "desktop";
+  const gridCls = isLedger
+    ? "grid grid-cols-2 gap-x-6 lg:grid-cols-3"
     : variant === "mobile"
       ? "grid grid-cols-2 gap-2"
       : "grid grid-cols-2 gap-3 lg:grid-cols-3";
+  const Container = isLedger ? "section" : Card;
+  const Header = isLedger ? "div" : CardHeader;
+  const Content = isLedger ? "div" : CardContent;
 
   return (
-    <Card>
-      <CardHeader className={compactAside ? "xl:p-4 xl:pb-2" : undefined}>
+    <Container className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}>
+      <Header className={isLedger ? "mb-4 flex flex-col gap-1.5" : undefined}>
         <div className="flex items-center gap-1">
           <CardTitle>绩效指标</CardTitle>
           <InfoTip
@@ -73,8 +76,8 @@ export default function PerformanceMetrics({ data, variant = "desktop", compactA
         {data?.holding_days !== null && data?.holding_days !== undefined && (
           <CardDescription>持有 {data.holding_days} 天</CardDescription>
         )}
-      </CardHeader>
-      <CardContent className={compactAside ? "space-y-3 xl:space-y-2 xl:p-4 xl:pt-0" : "space-y-3"}>
+      </Header>
+      <Content className="space-y-3">
         {/* 净值序列自检失败：说明快照有断层或净值异常，指标可能不可信 */}
         {data?.nav_series_consistent === false && (
           <Alert variant="destructive">
@@ -97,26 +100,31 @@ export default function PerformanceMetrics({ data, variant = "desktop", compactA
 
         <div className={gridCls}>
           <Metric
+            ledger={isLedger}
             label={returnWindowLabel("m6")}
             value={data?.return_6m}
             hint="以 6 个月前当日或之后首个快照净值为基准；组合成立不足 6 个月时不展示"
           />
           <Metric
+            ledger={isLedger}
             label={returnWindowLabel("y1")}
             value={data?.return_1y}
             hint="以 1 年前当日或之后首个快照净值为基准；组合成立不足 1 年时不展示"
           />
           <Metric
+            ledger={isLedger}
             label={returnWindowLabel("y3")}
             value={data?.return_3y}
             hint="以 3 年前当日或之后首个快照净值为基准；组合成立不足 3 年时不展示"
           />
           <Metric
+            ledger={isLedger}
             label="MWR 年化"
             value={data?.mwr}
             hint="资金加权收益率（XIRR）：把每笔申赎按发生时点计入现金流求解年化回报，衡量实际投入的钱赚了多少；短期大额申购会使其大幅失真。"
           />
           <Metric
+            ledger={isLedger}
             label="最大回撤"
             value={data?.max_drawdown === null || data?.max_drawdown === undefined ? null : -data.max_drawdown}
             hint={
@@ -126,6 +134,7 @@ export default function PerformanceMetrics({ data, variant = "desktop", compactA
             }
           />
           <Metric
+            ledger={isLedger}
             label="年化波动率"
             value={data?.annualized_volatility}
             colored={false}
@@ -140,7 +149,7 @@ export default function PerformanceMetrics({ data, variant = "desktop", compactA
             <span>计入现金流 {data.cash_flow_count} 笔</span>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </Content>
+    </Container>
   );
 }

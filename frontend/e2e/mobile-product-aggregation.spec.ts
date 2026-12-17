@@ -44,9 +44,11 @@ test('移动产品聚合行保留字段，桌面按产品使用通栏账表（#9
     await expect(card).toContainText(/最新收益\(\d{2}\/\d{2}\)/);
   } else {
     await expect(card).toContainText(/\d+\.\d%/);
-    await expect(
-      card.locator('xpath=ancestor::table[1]').getByRole('columnheader', { name: /最新收益/ }),
-    ).toBeVisible();
+    const table = page.getByTestId('portfolio-holdings').getByTestId('holding-product-table');
+    await expect(table).toHaveCount(1);
+    await expect(table.locator('thead')).toHaveCount(1);
+    await expect(table.getByRole('columnheader')).toHaveCount(6);
+    await expect(table.getByRole('columnheader', { name: /最新收益/ })).toBeVisible();
   }
   await expect(card).not.toContainText('华宝证券');
   await expect(card.getByTestId('total-profit-value')).toBeVisible();
@@ -54,8 +56,8 @@ test('移动产品聚合行保留字段，桌面按产品使用通栏账表（#9
   await expect(cash.getByText('可用现金', { exact: true })).toBeVisible();
   await expect(cash).not.toContainText('华宝证券');
 
-  const groupCards = page.getByTestId('asset-group-cards').first();
   if (isMobile) {
+    const groupCards = page.getByTestId('asset-group-cards').first();
     await expect(card).toHaveCSS('border-top-width', '0px');
     await expect(card).toHaveCSS('border-radius', '0px');
     await expect(row).toHaveCSS('border-top-left-radius', '0px');
@@ -88,7 +90,6 @@ test('移动产品聚合行保留字段，桌面按产品使用通栏账表（#9
   } else {
     await expect(card.locator('xpath=ancestor::table[1]')).toBeVisible();
     await expect(card).toHaveCSS('display', 'table-row');
-    await expect(groupCards).toHaveCSS('display', 'block');
   }
 });
 

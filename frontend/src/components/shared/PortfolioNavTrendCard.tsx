@@ -6,7 +6,7 @@ import NavCurve from "@/components/charts/NavCurve";
 import LoadingState from "@/components/shared/LoadingState";
 import QueryErrorState from "@/components/shared/QueryErrorState";
 import { useNavHistory } from "@/hooks/usePortfolio";
-import { toDateOnly } from "@/lib/utils";
+import { cn, toDateOnly } from "@/lib/utils";
 
 /** 净值走势区间：近6月 / 近1年 / 近3年 / 成立以来 */
 type NavRange = "6m" | "1y" | "3y" | "all";
@@ -32,6 +32,7 @@ interface PortfolioNavTrendCardProps {
   /** 组合代码 */
   code: string;
   variant?: "desktop" | "mobile";
+  presentation?: "card" | "ledger";
 }
 
 /**
@@ -45,6 +46,7 @@ interface PortfolioNavTrendCardProps {
 export default function PortfolioNavTrendCard({
   code,
   variant = "desktop",
+  presentation = "card",
 }: PortfolioNavTrendCardProps) {
   // 区间切换（#99）：start_date 由本组件计算并持有，「成立以来」不传 params（全量）
   const [navRange, setNavRange] = useState<NavRange>("all");
@@ -64,15 +66,21 @@ export default function PortfolioNavTrendCard({
     .map((r) => ({ date: r.snapshot_date, nav: r.unit_price as number }));
 
   const isMobile = variant === "mobile";
+  const isLedger = presentation === "ledger" && !isMobile;
   const curveHeight = isMobile ? 200 : 300;
+  const Container = isLedger ? "section" : Card;
+  const Content = isLedger ? "div" : CardContent;
 
   return (
-    <Card data-testid="portfolio-nav-trend-card">
-      <CardContent className={isMobile ? "p-4" : "pt-6"}>
+    <Container
+      data-testid="portfolio-nav-trend-card"
+      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+    >
+      <Content className={isLedger ? undefined : isMobile ? "p-4" : "pt-6"}>
         {/* 标题与区间组可分行；区间组受 CardContent 内容宽约束，组内按整颗按钮换行。
             按钮文字不拆行、不省略，也不用横向滚动掩盖溢出（overflow 会裁掉焦点环）。 */}
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <h3 className="shrink-0 text-sm font-medium">净值走势</h3>
+        <div className={cn("mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5", isLedger && "mb-4")}>
+          <h3 className={cn("shrink-0", isLedger ? "text-base font-semibold leading-6" : "text-sm font-medium")}>净值走势</h3>
           <div
             className="flex min-w-0 max-w-full flex-wrap gap-x-1.5 gap-y-1.5"
             role="group"
@@ -118,7 +126,7 @@ export default function PortfolioNavTrendCard({
             {navRange === "all" ? "暂无净值数据" : "该区间暂无净值数据"}
           </div>
         )}
-      </CardContent>
-    </Card>
+      </Content>
+    </Container>
   );
 }

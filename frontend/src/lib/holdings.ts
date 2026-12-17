@@ -1,7 +1,7 @@
 /**
  * #595 组合详情页「按产品」视图的分组聚合（纯函数）。
  *
- * 语义与 `PortfolioHoldings.tsx::ProductSections` 的持仓行分组一致（V4 契约见 #595/#109/#114）：
+ * 语义与 `PortfolioHoldings.tsx::DesktopProductTable / MobileProductSections` 的持仓行分组一致（V4 契约见 #595/#109/#114）：
  * - 分区顺序由 asset_class 维度字典 sort_order 驱动（色板序位）；
  * - 二级分组为「维度子集组合键」（#915）：入选子集经 resolveViewSubDims（页面级
  *   临时覆盖优先〔B2，URL 视图状态、不写回配置〕，其次组合级 display_config 显式

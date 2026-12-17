@@ -12,17 +12,19 @@ function ShareChangeEventsInner() {
   const market = searchParams.get("market");
   const platform = searchParams.get("platform");
   const action = searchParams.get("action");
+  const pendingOnly = searchParams.get("status") === "pending";
   const initialProduct = product ? { code: product, market: market ?? "" } : undefined;
   return (
     // key 由预填值组成：initial* 是「一次性初值」契约，同路由仅 query 变化时
     // 不重挂载会把上一个来源页的预填留在表单里（同 trades 页，#638 L2 Nit3）
     <ShareChangeEventsContent
-      key={`${product}|${market}|${platform}|${action}`}
+      key={`${product}|${market}|${platform}|${action}|${pendingOnly}`}
       basePath="/portfolio"
       variant="desktop"
       initialProduct={initialProduct}
       initialPlatform={platform ?? undefined}
       initialAction={action ?? undefined}
+      initialPendingOnly={pendingOnly}
     />
   );
 }

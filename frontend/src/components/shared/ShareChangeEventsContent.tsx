@@ -98,6 +98,7 @@ interface ShareChangeEventsContentProps {
   initialPlatform?: string;
   /** `action=create` = 录入意图：挂载即打开录入 Dialog 并按上面的参数预填表单 */
   initialAction?: string;
+  initialPendingOnly?: boolean;
 }
 
 const PLATFORM_LEVEL_TYPES: EventType[] = ["cash_dividend", "reinvest_dividend", "forced_adjustment"];
@@ -144,6 +145,7 @@ export default function ShareChangeEventsContent({
   initialProduct,
   initialPlatform,
   initialAction,
+  initialPendingOnly = false,
 }: ShareChangeEventsContentProps) {
   const params = useParams();
   const code = params.code as string;
@@ -194,7 +196,7 @@ export default function ShareChangeEventsContent({
     apply: applyFilters,
   } = useDraftFilters<ShareChangeEventFilters>(
     {
-      status: undefined,
+      status: initialPendingOnly ? "pending" : undefined,
       eventType: undefined,
       products: normalizedInitialProduct ? [normalizedInitialProduct] : undefined,
       platform: initialPlatform || undefined,
