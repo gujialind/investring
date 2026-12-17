@@ -1,0 +1,763 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from unittest.mock import Mock
+
+import pytest
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.elements import TextClause
+
+from app.models import PriceRecord, Product
+from app.services import market_data_service
+from app.services.market_data_service import (
+    _nav_records,
+    get_nav_analysis,
+    get_product_market_summaries,
+    get_product_market_summaries_aggregated,
+)
+
+
+_FIELDS = ("m3", "y1", "y3")
+
+
+def _product(db, code="AGG_TEST", market="CN_OTC", product_type="OEF"):
+    product = Product(code=code, market=market, name=code, product_type=product_type)
+    db.add(product)
+    db.flush()
+    return product
+
+
+def _prices(db, product, rows):
+    db.add_all([
+        PriceRecord(
+            product_code=product.code,
+            market=product.market,
+            price_date=day,
+            unit_price=Decimal(str(unit)),
+            accumulated_nav=Decimal(str(accumulated)) if accumulated is not None else None,
+            source="test",
+        )
+        for day, unit, accumulated in rows
+    ])
+    db.flush()
+
+
+def _legacy(db, products):
+    return get_product_market_summaries(db, products)
+
+
+def _aggregated(db, products):
+    return get_product_market_summaries_aggregated(db, products)
+
+
+def _assert_matches_legacy(db, product):
+    old = _legacy(db, [product])[(product.code, product.market)]
+    new = _aggregated(db, [product])[(product.code, product.market)]
+    assert new == old
+    return new
+
+
+def _assert_matches_detail(db, product, summary):
+    detail = get_nav_analysis(db, product.code, product.market, "1y")
+    assert summary["interval_returns"] == {
+        field: detail["interval_returns"][field] for field in _FIELDS
+    }
+    expected_basis = detail["nav_basis"]
+    if expected_basis == "unit" and product.market == "CN_EXCHANGE":
+        expected_basis = "price"
+    assert summary["return_basis"] == expected_basis
+    assert summary["return_as_of"] == detail["curve"][-1]["date"]
+
+
+class _ExecuteRecorder:
+    def __init__(self):
+        self.statements = []
+        self.returned_rows = []
+
+    def reset(self):
+        self.statements = []
+        self.returned_rows = []
+
+    def install(self, monkeypatch, db):
+        original = db.execute
+
+        def wrapped(statement, *args, **kwargs):
+            result = original(statement, *args, **kwargs)
+            sql = str(statement)
+            if (
+                isinstance(statement, TextClause)
+                and "price_record" in sql.lower()
+                and sql.lstrip().upper().startswith("SELECT")
+            ):
+                rows = result.all()
+                self.statements.append(sql)
+                self.returned_rows.append(len(rows))
+
+                class _Replay:
+                    def all(self_inner):
+                        return rows
+
+                return _Replay()
+            return result
+
+        monkeypatch.setattr(db, "execute", wrapped)
+
+
+@pytest.mark.parametrize("market", ["CN_OTC", "CN_EXCHANGE", "HK_MUTUAL"])
+@pytest.mark.parametrize("accumulated", [True, False])
+def test_full_windows_match_legacy_and_detail(test_db, market, accumulated):
+    product = _product(test_db, market=market)
+    rows = [
+        (date(2022, 11, 30), "9", "2"),
+        (date(2022, 12, 1), "1.1", "2.5"),
+        (date(2024, 12, 1), "2", "3"),
+        (date(2025, 9, 1), "2.2", "4"),
+        (date(2025, 9, 2), "2.4", "5"),
+        (date(2025, 12, 1), "3", "6"),
+    ]
+    _prices(test_db, product, [
+        (day, unit, acc if accumulated else None) for day, unit, acc in reversed(rows)
+    ])
+
+    summary = _assert_matches_legacy(test_db, product)
+    value_basis = "price" if market == "CN_EXCHANGE" else "unit"
+    assert summary == {
+        "latest_value": 3.0,
+        "latest_value_date": date(2025, 12, 1),
+        "value_basis": value_basis,
+        "interval_returns": (
+            {"m3": 20.0, "y1": 100.0, "y3": 140.0} if accumulated
+            else {"m3": 25.0, "y1": 50.0, "y3": 172.7273}
+        ),
+        "return_reasons": dict.fromkeys(_FIELDS),
+        "return_basis": "accumulated" if accumulated else value_basis,
+        "return_as_of": date(2025, 12, 1),
+    }
+    _assert_matches_detail(test_db, product, summary)
+
+
+def test_reuses_original_nav_interval_return_and_sparse_sorted_sequence(
+    test_db, monkeypatch
+):
+    product = _product(test_db)
+    _prices(test_db, product, [
+        (date(2022, 1, 1), "1", "2"),
+        (date(2022, 12, 1), "1.5", "3"),
+        (date(2024, 12, 2), "2", "4"),
+        (date(2025, 9, 2), "2.2", "5"),
+        (date(2025, 12, 1), "2.5", "6"),
+    ])
+    expected = _legacy(test_db, [product])[(product.code, product.market)]
+    calls = []
+    original = market_data_service._nav_interval_return
+
+    def spy(records, start, *, column, clip_to_first=False):
+        calls.append({
+            "dates": [row.price_date for row in records],
+            "start": start,
+            "column": column,
+            "clip_to_first": clip_to_first,
+        })
+        return original(records, start, column=column, clip_to_first=clip_to_first)
+
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", spy)
+    summary = _aggregated(test_db, [product])[(product.code, product.market)]
+
+    assert summary == expected
+    assert len(calls) == 3
+    for call in calls:
+        assert call["column"] == "accumulated_nav"
+        assert call["clip_to_first"] is False
+        assert call["dates"] == [
+            date(2022, 1, 1),
+            date(2022, 12, 1),
+            date(2024, 12, 2),
+            date(2025, 9, 2),
+            date(2025, 12, 1),
+        ]
+
+
+@pytest.mark.parametrize("rows, expected_reason", [
+    ([(date(2025, 12, 1), "1", "2")], "history_insufficient"),
+    (
+        [(date(2020, 1, 1), "1", "2"), (date(2020, 6, 1), "2", "3")],
+        "history_insufficient",
+    ),
+    (
+        [(date(2020, 1, 1), "1", "2"), (date(2025, 12, 1), "2", "3")],
+        "history_insufficient",
+    ),
+])
+def test_history_insufficient_forms_match_legacy(test_db, rows, expected_reason):
+    product = _product(test_db)
+    _prices(test_db, product, rows)
+
+    summary = _assert_matches_legacy(test_db, product)
+    assert summary["interval_returns"] == dict.fromkeys(_FIELDS)
+    assert summary["return_reasons"] == dict.fromkeys(_FIELDS, expected_reason)
+    _assert_matches_detail(test_db, product, summary)
+
+
+@pytest.mark.parametrize("base", ["0", "-1"])
+@pytest.mark.parametrize("accumulated", [True, False])
+def test_nonpositive_base_and_priority_match_legacy(test_db, base, accumulated):
+    product = _product(test_db)
+    days = [date(2022, 12, 1), date(2024, 12, 1), date(2025, 9, 2)]
+    rows = [
+        (day, "1" if accumulated else base, base if accumulated else None)
+        for day in days
+    ] + [(date(2025, 12, 1), "2", "2" if accumulated else None)]
+    _prices(test_db, product, rows)
+
+    summary = _assert_matches_legacy(test_db, product)
+    assert summary["interval_returns"] == dict.fromkeys(_FIELDS)
+    assert summary["return_reasons"] == dict.fromkeys(_FIELDS, "invalid_base")
+    _assert_matches_detail(test_db, product, summary)
+
+    short = _product(test_db, code="AGG_SHORT_BASE")
+    _prices(test_db, short, [(date(2025, 12, 1), "0", None)])
+    short_summary = _assert_matches_legacy(test_db, short)
+    assert short_summary["return_reasons"] == dict.fromkeys(
+        _FIELDS, "history_insufficient"
+    )
+
+
+@pytest.mark.parametrize("first_day, expected, reason", [
+    (date(2021, 2, 28), 100.0, None),
+    (date(2021, 3, 1), None, "history_insufficient"),
+])
+def test_zero_return_and_leap_day_boundaries_match_legacy(
+    test_db, first_day, expected, reason
+):
+    flat = _product(test_db, code="AGG_FLAT")
+    _prices(test_db, flat, [
+        (date(2022, 12, 1), "2", None),
+        (date(2024, 12, 1), "2", None),
+        (date(2025, 9, 2), "2", None),
+        (date(2025, 12, 1), "2", None),
+    ])
+    flat_summary = _assert_matches_legacy(test_db, flat)
+    assert flat_summary["interval_returns"] == dict.fromkeys(_FIELDS, 0.0)
+    assert flat_summary["return_reasons"] == dict.fromkeys(_FIELDS)
+
+    leap = _product(test_db, code="AGG_LEAP")
+    _prices(test_db, leap, [
+        (first_day, "1", "2"),
+        (date(2023, 2, 28), "1.5", "3"),
+        (date(2024, 2, 29), "2", "4"),
+    ])
+    leap_summary = _assert_matches_legacy(test_db, leap)
+    assert leap_summary["interval_returns"]["y3"] == expected
+    assert leap_summary["return_reasons"]["y3"] == reason
+    assert leap_summary["interval_returns"]["y1"] == 33.3333
+    _assert_matches_detail(test_db, leap, leap_summary)
+
+
+def test_overlapping_window_bases_dedupe_and_separated_bases_differ(test_db, monkeypatch):
+    overlapped = _product(test_db, code="AGG_OVERLAP")
+    _prices(test_db, overlapped, [
+        (date(2020, 1, 1), "1", "2"),
+        (date(2025, 10, 1), "3", "4"),
+        (date(2025, 12, 1), "5", "6"),
+    ])
+    expected = _legacy(test_db, [overlapped])[(overlapped.code, overlapped.market)]
+    calls = []
+    original = market_data_service._nav_interval_return
+
+    def spy(records, start, *, column, clip_to_first=False):
+        calls.append([row.price_date for row in records])
+        return original(records, start, column=column, clip_to_first=clip_to_first)
+
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", spy)
+    summary = _aggregated(test_db, [overlapped])[(overlapped.code, overlapped.market)]
+    assert summary == expected
+    assert calls == [[date(2020, 1, 1), date(2025, 10, 1), date(2025, 12, 1)]] * 3
+    assert summary["interval_returns"] == {"m3": 50.0, "y1": 50.0, "y3": 50.0}
+
+    separated = _product(test_db, code="AGG_SEPARATED")
+    _prices(test_db, separated, [
+        (date(2020, 1, 1), "1", "2"),
+        (date(2022, 12, 1), "2", "3"),
+        (date(2024, 12, 2), "3", "4"),
+        (date(2025, 9, 3), "4", "5"),
+        (date(2025, 12, 1), "5", "6"),
+    ])
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", original)
+    separated_expected = _legacy(test_db, [separated])[
+        (separated.code, separated.market)
+    ]
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", spy)
+    calls.clear()
+    separated_summary = _aggregated(test_db, [separated])[
+        (separated.code, separated.market)
+    ]
+    assert separated_summary == separated_expected
+    assert len(calls) == 3
+    assert all(len(dates) == 5 for dates in calls)
+    assert separated_summary["interval_returns"] == {"m3": 20.0, "y1": 50.0, "y3": 100.0}
+
+
+@pytest.mark.parametrize("old_accumulated, recent_accumulated, expected_basis", [
+    (None, "20", "unit"),
+    ("10", None, "accumulated"),
+])
+def test_full_history_basis_coverage_matches_legacy(
+    test_db, old_accumulated, recent_accumulated, expected_basis
+):
+    product = _product(test_db)
+    rows = [
+        (date(2018, 1, 1) + timedelta(days=index), "1", old_accumulated)
+        for index in range(5)
+    ] + [
+        (date(2022, 12, 1), "2", recent_accumulated),
+        (date(2025, 9, 2), "3", recent_accumulated),
+        (date(2025, 12, 1), "4", recent_accumulated),
+    ]
+    _prices(test_db, product, rows)
+
+    summary = _assert_matches_legacy(test_db, product)
+    assert summary["return_basis"] == expected_basis
+    assert summary["latest_value"] == 4.0
+    assert summary["latest_value_date"] == date(2025, 12, 1)
+    if expected_basis == "unit":
+        assert summary["interval_returns"]["y3"] == 100.0
+    else:
+        assert summary["return_as_of"] == date(2018, 1, 5)
+        assert summary["return_reasons"] == dict.fromkeys(
+            _FIELDS, "history_insufficient"
+        )
+    _assert_matches_detail(test_db, product, summary)
+
+
+def test_exact_half_coverage_keeps_accumulated_and_earlier_return_date(test_db):
+    product = _product(test_db, market="CN_EXCHANGE")
+    _prices(test_db, product, [
+        (date(2022, 6, 1), "1", "2"),
+        (date(2025, 6, 1), "2", "3"),
+        (date(2025, 8, 1), "3", None),
+        (date(2025, 12, 1), "4", None),
+    ])
+
+    summary = _assert_matches_legacy(test_db, product)
+    assert summary["value_basis"] == "price"
+    assert summary["return_basis"] == "accumulated"
+    assert summary["return_as_of"] == date(2025, 6, 1)
+    assert summary["interval_returns"]["y3"] == 50.0
+    assert summary["return_reasons"] == {
+        "m3": "history_insufficient", "y1": "history_insufficient", "y3": None,
+    }
+    _assert_matches_detail(test_db, product, summary)
+
+
+def test_sparse_endpoints_change_when_new_latest_day_is_added(test_db, monkeypatch):
+    product = _product(test_db, code="AGG_ADD_DAY")
+    _prices(test_db, product, [
+        (date(2020, 1, 1), "1", "2"),
+        (date(2025, 12, 1), "2", "3"),
+    ])
+    calls = []
+    original = market_data_service._nav_interval_return
+
+    def spy(records, start, *, column, clip_to_first=False):
+        calls.append([row.price_date for row in records])
+        return original(records, start, column=column, clip_to_first=clip_to_first)
+
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", spy)
+    _aggregated(test_db, [product])
+    assert calls[0] == [date(2020, 1, 1), date(2025, 12, 1)]
+
+    test_db.add(PriceRecord(
+        product_code=product.code, market=product.market,
+        price_date=date(2026, 1, 2), unit_price=Decimal("4"),
+        accumulated_nav=Decimal("5"), source="test",
+    ))
+    test_db.flush()
+    calls.clear()
+    _aggregated(test_db, [product])
+    assert calls[0] == [
+        date(2020, 1, 1), date(2025, 12, 1), date(2026, 1, 2),
+    ]
+
+
+def test_composite_identity_and_unit_latest_separation_match_legacy(test_db):
+    otc = _product(test_db, code="AGG_DUAL", market="CN_OTC")
+    exchange = _product(test_db, code="AGG_DUAL", market="CN_EXCHANGE")
+    for product, value in [(otc, "2"), (exchange, "8")]:
+        _prices(test_db, product, [
+            (date(2022, 12, 1), "1", None),
+            (date(2024, 12, 1), "1", None),
+            (date(2025, 9, 2), "1", None),
+            (date(2025, 12, 1), value, None),
+        ])
+
+    summaries = _aggregated(test_db, [otc, exchange])
+    assert set(summaries) == {
+        (otc.code, otc.market), (exchange.code, exchange.market),
+    }
+    assert summaries[(otc.code, otc.market)] == _legacy(test_db, [otc])[(otc.code, otc.market)]
+    assert summaries[(exchange.code, exchange.market)] == _legacy(
+        test_db, [exchange]
+    )[(exchange.code, exchange.market)]
+    assert summaries[(otc.code, otc.market)]["latest_value"] == 2.0
+    assert summaries[(exchange.code, exchange.market)]["latest_value"] == 8.0
+    assert summaries[(otc.code, otc.market)]["return_basis"] == "unit"
+    assert summaries[(exchange.code, exchange.market)]["return_basis"] == "price"
+
+    separated = _product(test_db, code="AGG_SEP")
+    _prices(test_db, separated, [
+        (date(2022, 1, 1), "1", "2"),
+        (date(2024, 12, 1), "2", "3"),
+        (date(2025, 12, 1), "5", "9"),
+        (date(2026, 1, 2), "7", None),
+    ])
+    separated_summary = _assert_matches_legacy(test_db, separated)
+    assert separated_summary["latest_value"] == 7.0
+    assert separated_summary["latest_value_date"] == date(2026, 1, 2)
+    assert separated_summary["return_as_of"] == date(2025, 12, 1)
+    assert separated_summary["return_basis"] == "accumulated"
+
+
+def test_empty_virtual_and_no_price_cases(test_db, monkeypatch):
+    db = Mock(spec=Session)
+    db.execute.side_effect = AssertionError("virtual products must not query prices")
+    virtual = [
+        Product(code="CASH", market="", product_type="CASH"),
+        Product(code="IN_TRANSIT_BUY", market="", product_type="IN_TRANSIT"),
+    ]
+    assert _aggregated(db, []) == {}
+    summaries = _aggregated(db, virtual)
+    assert len(summaries) == 2
+    for summary in summaries.values():
+        assert summary == {
+            "latest_value": None,
+            "latest_value_date": None,
+            "value_basis": None,
+            "interval_returns": dict.fromkeys(_FIELDS),
+            "return_reasons": dict.fromkeys(_FIELDS, "not_applicable"),
+            "return_basis": None,
+            "return_as_of": None,
+        }
+    db.execute.assert_not_called()
+
+    missing = _product(test_db, code="AGG_EMPTY")
+    recorder = _ExecuteRecorder()
+    recorder.install(monkeypatch, test_db)
+    summary = _aggregated(test_db, [missing])[(missing.code, missing.market)]
+    assert summary == _legacy(test_db, [missing])[(missing.code, missing.market)]
+    assert summary["return_reasons"] == dict.fromkeys(_FIELDS, "missing")
+    assert len(recorder.statements) == 1
+
+
+def test_new_function_never_commits_rolls_back_or_flushes(test_db, monkeypatch):
+    product = _product(test_db, code="AGG_TX")
+    _prices(test_db, product, [
+        (date(2022, 12, 1), "1", "2"),
+        (date(2025, 12, 1), "2", "3"),
+    ])
+    monkeypatch.setattr(test_db, "autoflush", False)
+    for method in ("commit", "rollback", "flush"):
+        monkeypatch.setattr(
+            test_db, method,
+            Mock(side_effect=AssertionError(f"service must not call {method}")),
+        )
+    summary = _aggregated(test_db, [product])[(product.code, product.market)]
+    assert summary["interval_returns"]["y3"] == 50.0
+
+
+def test_read_failure_is_not_disguised(test_db, monkeypatch):
+    product = _product(test_db, code="AGG_FAIL")
+    _prices(test_db, product, [(date(2025, 12, 1), "1", None)])
+    original = test_db.execute
+    calls = {"count": 0}
+
+    def failing_execute(statement, *args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("read failed")
+        return original(statement, *args, **kwargs)
+
+    monkeypatch.setattr(test_db, "execute", failing_execute)
+    with pytest.raises(RuntimeError, match="read failed"):
+        _aggregated(test_db, [product])
+
+
+def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatch):
+    total_products = 134
+    history_len = 2500
+    products = []
+    base_day = date(2015, 1, 1)
+    for index in range(total_products):
+        market = "CN_EXCHANGE" if index % 3 == 0 else "CN_OTC"
+        product = _product(test_db, code=f"AGGL{index:04d}", market=market)
+        products.append(product)
+        accumulated = index % 2 == 0
+        rows = []
+        for day_index in range(history_len):
+            unit = Decimal("1") + Decimal(day_index) / Decimal("10000")
+            rows.append({
+                "product_code": product.code,
+                "market": product.market,
+                "price_date": base_day + timedelta(days=day_index),
+                "unit_price": unit,
+                "accumulated_nav": unit if accumulated else None,
+                "source": "test",
+            })
+        test_db.bulk_insert_mappings(PriceRecord, rows)
+    test_db.flush()
+
+    recorder = _ExecuteRecorder()
+    recorder.install(monkeypatch, test_db)
+
+    def check(population):
+        recorder.reset()
+        summaries = _aggregated(test_db, population)
+        assert len(summaries) == len(population)
+        assert 1 <= len(recorder.statements) <= 3
+        assert sum(recorder.returned_rows) <= 10 * len(population)
+        first = population[0]
+        assert summaries[(first.code, first.market)] == _legacy(
+            test_db, [first]
+        )[(first.code, first.market)]
+
+    for population in (products[:1], products[:50], products):
+        check(population)
+
+    extra_day = base_day + timedelta(days=history_len)
+    extra_rows = [{
+        "product_code": product.code,
+        "market": product.market,
+        "price_date": extra_day,
+        "unit_price": Decimal("2"),
+        "accumulated_nav": Decimal("2") if index % 2 == 0 else None,
+        "source": "test",
+    } for index, product in enumerate(products)]
+    test_db.bulk_insert_mappings(PriceRecord, extra_rows)
+    test_db.flush()
+
+    for population in (products[:1], products[:50], products):
+        check(population)
+
+
+def test_product_count_compound_select_boundaries(test_db, monkeypatch):
+    products = []
+    base_day = date(2020, 1, 1)
+    for index in range(501):
+        product = _product(test_db, code=f"AGGBOUND{index:03d}")
+        products.append(product)
+        test_db.bulk_insert_mappings(PriceRecord, [
+            {
+                "product_code": product.code,
+                "market": product.market,
+                "price_date": base_day + timedelta(days=day_index),
+                "unit_price": Decimal("1") + Decimal(day_index),
+                "accumulated_nav": Decimal("1") + Decimal(day_index),
+                "source": "test",
+            }
+            for day_index in range(4)
+        ])
+    test_db.flush()
+    recorder = _ExecuteRecorder()
+    recorder.install(monkeypatch, test_db)
+
+    for count, max_statements in ((166, 3), (167, 3), (200, 3), (501, 6)):
+        population = products[:count]
+        recorder.reset()
+        summaries = _aggregated(test_db, population)
+        assert len(summaries) == count
+        assert 1 <= len(recorder.statements) <= max_statements
+        assert sum(recorder.returned_rows) <= 10 * count
+        first = population[0]
+        assert summaries[(first.code, first.market)] == _legacy(
+            test_db, [first]
+        )[(first.code, first.market)]
+
+
+@pytest.mark.dialect
+class TestAggregatedMysqlDialect:
+    def _mysql_only(self, db):
+        if db.get_bind().dialect.name != "mysql":
+            pytest.skip("MySQL 排序规则与跨会话事务语义仅在 MySQL 方言成立")
+
+    def test_equivalent_variant_keys_merge_and_return_request_key(self, test_db):
+        self._mysql_only(test_db)
+        product = _product(test_db, code="AGGKEYCAFE", market="CN_OTC")
+        no_match_product = _product(test_db, code="AGGKEYCASE", market="CN_OTC")
+        other = _product(test_db, code="AGGKEYCAFE", market="CN_EXCHANGE")
+        test_db.add_all([
+            PriceRecord(
+                product_code="aggkeycafe", market="cn_otc",
+                price_date=date(2021, 1, 1),
+                unit_price=Decimal("1"), accumulated_nav=Decimal("2"), source="test",
+            ),
+            PriceRecord(
+                product_code="AGGKEYCAFE ", market="CN_OTC ",
+                price_date=date(2022, 12, 1),
+                unit_price=Decimal("2"), accumulated_nav=Decimal("4"), source="test",
+            ),
+            PriceRecord(
+                product_code="aggkeycafé", market="cn_otc",
+                price_date=date(2024, 12, 1),
+                unit_price=Decimal("3"), accumulated_nav=Decimal("6"), source="test",
+            ),
+            PriceRecord(
+                product_code="AGGKEYCAFÉ", market="CN_OTC",
+                price_date=date(2025, 12, 1),
+                unit_price=Decimal("4"), accumulated_nav=Decimal("8"), source="test",
+            ),
+            PriceRecord(
+                product_code=other.code, market=other.market,
+                price_date=date(2025, 12, 1),
+                unit_price=Decimal("99"), accumulated_nav=Decimal("99"), source="test",
+            ),
+        ])
+        test_db.flush()
+
+        summaries = _aggregated(test_db, [product, no_match_product, other])
+        assert set(summaries) == {
+            (product.code, product.market),
+            (no_match_product.code, no_match_product.market),
+            (other.code, other.market),
+        }
+        summary = summaries[(product.code, product.market)]
+        assert summary == {
+            "latest_value": 4.0,
+            "latest_value_date": date(2025, 12, 1),
+            "value_basis": "unit",
+            "interval_returns": {
+                "m3": None,
+                "y1": 33.3333,
+                "y3": 100.0,
+            },
+            "return_reasons": {
+                "m3": "history_insufficient",
+                "y1": None,
+                "y3": None,
+            },
+            "return_basis": "accumulated",
+            "return_as_of": date(2025, 12, 1),
+        }
+        assert summaries[(other.code, other.market)]["latest_value"] == 99.0
+        assert summaries[(other.code, other.market)]["interval_returns"] == (
+            dict.fromkeys(_FIELDS)
+        )
+        assert summaries[(no_match_product.code, no_match_product.market)]["return_reasons"] == (
+            dict.fromkeys(_FIELDS, "missing")
+        )
+        with pytest.raises(KeyError):
+            get_product_market_summaries(test_db, [product])
+
+    @pytest.mark.parametrize("default_isolation", ["READ COMMITTED", "REPEATABLE READ"])
+    def test_real_cross_session_interleaving_and_isolation_reset(
+        self, test_engine, default_isolation
+    ):
+        if test_engine.dialect.name != "mysql":
+            pytest.skip("真实跨会话事务可见性仅在 MySQL 方言成立")
+        from app import database
+        from tests.conftest import TEST_DB_URL
+
+        code = "AGGRC" + ("C" if default_isolation.startswith("READ") else "R")
+        read_engine = create_engine(
+            TEST_DB_URL,
+            pool_size=1,
+            max_overflow=0,
+            pool_pre_ping=True,
+            isolation_level=default_isolation,
+        )
+        writer = Session(bind=test_engine)
+        product = Product(
+            code=code, market="CN_OTC", name=code, product_type="OEF"
+        )
+        read_product = Product(
+            code=code, market="CN_OTC", name=code, product_type="OEF"
+        )
+        try:
+            writer.add(product)
+            writer.commit()
+            writer.add_all([
+                PriceRecord(
+                    product_code=code, market="CN_OTC", price_date=day,
+                    unit_price=Decimal(str(unit)), accumulated_nav=Decimal(str(acc)),
+                    source="test",
+                )
+                for day, unit, acc in [
+                    (date(2022, 1, 1), "1", "2"),
+                    (date(2024, 12, 1), "2", "4"),
+                    (date(2025, 12, 1), "3", "6"),
+                ]
+            ])
+            writer.commit()
+            def fresh_read():
+                with database._consistent_read_session(read_engine) as db:
+                    database.begin_products_read_snapshot(db)
+                    return _aggregated(db, [read_product])[(code, "CN_OTC")]
+
+            before = fresh_read()
+            statements = []
+            triggered = {"done": False}
+
+            def after_execute(conn, cursor, statement, parameters, context, executemany):
+                if "COUNT(pr.unit_price)" not in statement or triggered["done"]:
+                    return
+                triggered["done"] = True
+                mutation = Session(bind=test_engine)
+                try:
+                    mutation.query(PriceRecord).filter(
+                        PriceRecord.product_code == code,
+                        PriceRecord.market == "CN_OTC",
+                    ).update(
+                        {PriceRecord.accumulated_nav: None},
+                        synchronize_session=False,
+                    )
+                    mutation.add(PriceRecord(
+                        product_code=code, market="CN_OTC",
+                        price_date=date(2026, 1, 2),
+                        unit_price=Decimal("7"), accumulated_nav=None,
+                        source="test",
+                    ))
+                    mutation.commit()
+                finally:
+                    mutation.close()
+
+            def record(conn, cursor, statement, parameters, context, executemany):
+                statements.append(statement)
+
+            event.listen(read_engine, "after_cursor_execute", after_execute)
+            event.listen(read_engine, "before_cursor_execute", record)
+            try:
+                with database._consistent_read_session(read_engine) as db:
+                    database.begin_products_read_snapshot(db)
+                    during = _aggregated(db, [read_product])[(code, "CN_OTC")]
+            finally:
+                event.remove(read_engine, "after_cursor_execute", after_execute)
+                event.remove(read_engine, "before_cursor_execute", record)
+
+            assert during == before
+            assert triggered["done"] is True
+            assert any(
+                stmt.strip().upper().startswith("SET TRANSACTION READ ONLY")
+                for stmt in statements
+            )
+            after = fresh_read()
+            assert after != before
+            assert after["return_basis"] == "unit"
+            assert after["latest_value"] == 7.0
+            assert after["latest_value_date"] == date(2026, 1, 2)
+
+            with read_engine.connect() as conn:
+                isolation = conn.execute(text("SELECT @@session.transaction_isolation")).scalar()
+            normalized = str(isolation).upper().replace("_", "-").replace(" ", "-")
+            assert normalized == default_isolation.replace(" ", "-")
+        finally:
+            cleanup = Session(bind=test_engine)
+            try:
+                cleanup.query(PriceRecord).filter(
+                    PriceRecord.product_code == code
+                ).delete(synchronize_session=False)
+                cleanup.query(Product).filter(Product.code == code).delete(
+                    synchronize_session=False
+                )
+                cleanup.commit()
+            finally:
+                cleanup.close()
+                writer.close()
+                read_engine.dispose()

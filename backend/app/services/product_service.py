@@ -221,7 +221,10 @@ def batch_update_product_tags(db: Session, *, products: list, tags: dict) -> dic
 
 def get_product_page(db: Session, query, *, page: int, page_size: int,
                      include_metrics: bool, sort: str, return_period: str):
-    from app.services.market_data_service import get_product_market_summaries
+    from app.services.market_data_service import (
+        get_product_market_summaries,
+        get_product_market_summaries_aggregated,
+    )
 
     summaries = {}
     if sort == "created":
@@ -232,7 +235,7 @@ def get_product_page(db: Session, query, *, page: int, page_size: int,
             summaries = get_product_market_summaries(db, items)
     else:
         items = query.all()
-        summaries = get_product_market_summaries(db, items)
+        summaries = get_product_market_summaries_aggregated(db, items)
 
         def sort_key(product):
             value = summaries[(product.code, product.market)]["interval_returns"][return_period]

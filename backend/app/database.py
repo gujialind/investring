@@ -1,5 +1,8 @@
+from contextlib import contextmanager
+
+from fastapi import Request
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from app.config import get_settings
 
 settings = get_settings()
@@ -36,7 +39,55 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 # 理由见该模块 docstring。
 
 
-def get_db():
+_INCOME_SORT_VALUES = ("return_desc", "return_asc")
+_CONSISTENT_READ_FLAG = "products_read_consistent_snapshot"
+
+
+def _is_income_sorted_products_request(request: Request) -> bool:
+    if request.method != "GET":
+        return False
+    route = request.scope.get("route")
+    path = getattr(route, "path", None) or request.url.path
+    if path.rstrip("/") != "/api/products":
+        return False
+    return request.query_params.get("sort") in _INCOME_SORT_VALUES
+
+
+@contextmanager
+def _consistent_read_session(bind_engine=None):
+    target_engine = bind_engine or engine
+    if target_engine.dialect.name != "mysql":
+        db = SessionLocal(bind=target_engine) if bind_engine is not None else SessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+        return
+    connection = target_engine.connect()
+    try:
+        connection.execution_options(isolation_level="REPEATABLE READ")
+        db = SessionLocal(bind=connection)
+        db.info[_CONSISTENT_READ_FLAG] = True
+        try:
+            yield db
+        finally:
+            db.close()
+    finally:
+        connection.close()
+
+
+def begin_products_read_snapshot(db: Session) -> None:
+    if not db.info.get(_CONSISTENT_READ_FLAG):
+        return
+    db.commit()
+    db.connection().exec_driver_sql("SET TRANSACTION READ ONLY")
+
+
+def get_db(request: Request):
+    if _is_income_sorted_products_request(request):
+        with _consistent_read_session() as db:
+            yield db
+        return
     db = SessionLocal()
     try:
         yield db
