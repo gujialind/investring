@@ -85,10 +85,15 @@ class _ExecuteRecorder:
         def wrapped(statement, *args, **kwargs):
             result = original(statement, *args, **kwargs)
             sql = str(statement)
+            # MySQL 顶层 UNION ALL 的带 ORDER BY/LIMIT 分支以 `(SELECT` 开头；
+            # 剥掉前导括号后再判 SELECT，避免 S2/S3 逃出统计使守卫恒真。
+            normalized = sql.lstrip()
+            while normalized.startswith("("):
+                normalized = normalized[1:].lstrip()
             if (
                 isinstance(statement, TextClause)
                 and "price_record" in sql.lower()
-                and sql.lstrip().upper().startswith("SELECT")
+                and normalized.upper().startswith("SELECT")
             ):
                 rows = result.all()
                 self.statements.append(sql)
@@ -600,6 +605,27 @@ class TestAggregatedMysqlDialect:
     def _mysql_only(self, db):
         if db.get_bind().dialect.name != "mysql":
             pytest.skip("MySQL 排序规则与跨会话事务语义仅在 MySQL 方言成立")
+
+    def test_query_recorder_counts_mysql_parenthesized_s2_s3(self, test_db, monkeypatch):
+        self._mysql_only(test_db)
+        product = _product(test_db, code="AGGREC0001", market="CN_OTC")
+        _prices(test_db, product, [
+            (date(2022, 1, 1), "1", "2"),
+            (date(2024, 12, 1), "2", "4"),
+            (date(2025, 12, 1), "3", "6"),
+        ])
+        recorder = _ExecuteRecorder()
+        recorder.install(monkeypatch, test_db)
+
+        summaries = _aggregated(test_db, [product])
+
+        assert len(summaries) == 1
+        assert len(recorder.statements) == 3
+        assert recorder.statements[1].lstrip().startswith("(SELECT")
+        assert recorder.statements[2].lstrip().startswith("(SELECT")
+        assert "AS field" in recorder.statements[1]
+        assert "AS role" in recorder.statements[2]
+        assert recorder.returned_rows == [1, 3, 3]
 
     def test_s2_s3_constant_arms_have_unique_params_and_no_derived_req(self, test_db):
         self._mysql_only(test_db)

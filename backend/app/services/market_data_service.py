@@ -659,6 +659,8 @@ def _aggregate_market_summary_batch(
             continue
         active_requests.append((rid, code, market))
         starts = {field: window_start(latest_date, field) for field in fields}
+        # unit_price/price_date 自迁移 0017 起均 NOT NULL；accum_count == unit_count
+        # 等价于累计列全非空，因此只有累计口径部分 NULL 才需要保留非空过滤。
         if nav_basis == "accumulated" and accum_count != unit_count:
             # 累计口径部分 NULL：保留非空过滤兜底（覆盖索引避免回表）。
             filtered_key_requests.append((rid, code, market))
