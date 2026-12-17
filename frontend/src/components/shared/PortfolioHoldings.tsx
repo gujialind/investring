@@ -435,7 +435,7 @@ function DesktopProductTable({
                   </>
                 )}
                 {group.name !== section.name && (
-                  <TableRow data-testid="asset-group-header" className="hover:bg-transparent">
+                  <TableRow data-testid="asset-group-header" className="border-t border-border hover:bg-transparent">
                     <TableCell colSpan={6} className="py-2.5">
                       <div className="flex items-baseline justify-between gap-4 text-muted-foreground">
                         <span className="font-medium">{group.name}</span>
@@ -513,7 +513,9 @@ function DesktopProductTable({
         );
       })}
       {inTransitValue > 0 && (
-        <TableBody>
+        // TableBody 的 tr:last-child:border-0 会连顶部一起抹掉；在途行是单行 tbody，
+        // 同特异性覆写只恢复顶边框（Tailwind 长边工具类排在宽边之后，见编译 CSS 顺序）。
+        <TableBody className="[&_tr:last-child]:border-t">
           <DesktopInTransitRow marketValue={inTransitValue} percent={inTransitPercent} />
         </TableBody>
       )}
@@ -601,7 +603,7 @@ function DesktopPlatformTable({
   );
 }
 
-/** 按产品分区渲染：桌面通栏账表，移动分隔线行；#915 分区与子集切换语义不变。 */
+/** 移动按产品分区渲染：分隔线行；#915 分区与子集切换语义不变。桌面通栏账表见 DesktopProductTable。 */
 function MobileProductSections({
   portfolioCode,
   sections,

@@ -308,6 +308,22 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         const body = await response.json() as HoldingsByProductResponse;
         const product = body.products.find((item) => item.product_code !== 'CASH');
         expect(product).toBeDefined();
+        // #992 评审修复回归：注入同大类第二地区组，组间轻分隔不得被 TableBody last-child 规则抹掉
+        body.products.push({
+          ...product!,
+          product_code: 'E2E_GROUP_DUP',
+          product_name: '分组分隔核对',
+          region_code: 'US',
+          region_name: '美国',
+          segment_code: 'E2E_DUP_SEG',
+          segment_name: '核对细分',
+          market_value: 1000,
+          cumulative_profit: 0,
+          daily_profit: 0,
+          daily_change_percent: 0,
+          interval_return: null,
+          return_reason: null,
+        });
         Object.assign(product!, {
           product_name: '大成标普500等权重指数(QDII)-A-CNY 长名称核对',
           market_value: 12345678.9,
@@ -349,6 +365,16 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         && geometries.every((columns) => columns.length === 6 && columns.every((column, index) =>
           Math.abs(column.x - reference[index].x) <= 1 && Math.abs(column.width - reference[index].width) <= 1));
     }, { message: '所有分组产品行须与唯一表头共用列轨' }).toBe(true);
+
+    // 组间轻分隔：上一组末行 border-b 被 TableBody tr:last-child 规则清零，
+    // 子组头 border-t 须补回 1px（修复前为 0px）。
+    const groupHeaders = tables.getByTestId('asset-group-header');
+    expect(await groupHeaders.count(), '注入的第二地区组应产生多个子组头').toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => {
+      const widths = await groupHeaders.evaluateAll((rows) =>
+        rows.map((row) => getComputedStyle(row).borderTopWidth));
+      return widths.length >= 2 && widths.every((width) => width === '1px');
+    }, { message: '同大类多子组组头须有 1px 轻分隔' }).toBe(true);
 
     for (const width of [850, 900, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
@@ -522,6 +548,8 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       const table = page.getByTestId('holding-product-table');
       await expect(table).toHaveCount(1);
       await expect(table.getByTestId('holding-intransit-row')).toHaveCount(1);
+      // 在途行是单行 tbody：TableBody tr:last-child:border-0 不得抹掉其顶部轻分隔
+      await expect(inTransit).toHaveCSS('border-top-width', '1px');
       await expect(page.getByTestId('holding-intransit-table')).toHaveCount(0);
       await expect(table.getByRole('columnheader')).toHaveCount(6);
       const productCells = table.getByTestId('holding-product-row').first().locator('td');

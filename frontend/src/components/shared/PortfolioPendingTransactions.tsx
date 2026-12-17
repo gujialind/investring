@@ -65,7 +65,7 @@ export default function PortfolioPendingTransactions({ portfolioCode }: { portfo
       kind: "event",
       date: item.ex_date,
       dateLabel: "事件日期",
-      title: `份额事件 · ${EVENT_TYPE_LABELS[item.event_type]}`,
+      title: `份额事件 · ${EVENT_TYPE_LABELS[item.event_type] || item.event_type}`,
       summary: [
         item.product_name,
         item.product_code ? formatProductCodeLabel(item.display_code, item.product_code, item.market) : undefined,
