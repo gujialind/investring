@@ -102,7 +102,7 @@ export default function PortfolioStatsCards({
       </span>
     );
 
-  if (variant === "mobile") {
+  if (variant === "mobile" && presentation !== "ledger") {
     // 移动维持登记档（text-lg font-bold tabular-nums，#725/#730）：mono 化需连带
     // wideValue 串长降列逻辑（现金流水页先例），留 P0b 后续批，避免窄卡溢出回归。
     return (
@@ -127,6 +127,41 @@ export default function PortfolioStatsCards({
           </Card>
         ))}
       </div>
+    );
+  }
+
+  if (variant === "mobile") {
+    // 移动账本条带（#1141）：2×2 固定列，金额保持移动登记档（text-lg），不升桌面 text-2xl。
+    // 值→flex-col→格 三层嵌套是 regression measureStatGrid 的取盒契约，不得改层级。
+    return (
+      <section className="min-w-0 border-t-2 border-foreground pt-4">
+        <h3 className="mb-3 text-base font-semibold leading-6">财务摘要</h3>
+        <div
+          className="grid grid-cols-2 border-y border-foreground"
+          data-testid="portfolio-stat-grid"
+        >
+          {items.map((item) => (
+            <div
+              key={item.key}
+              className="min-w-0 border-border px-3 py-3 even:border-l [&:nth-child(n+3)]:border-t"
+            >
+              <div className="flex items-center justify-between pb-2">
+                <span className="text-xs text-muted-foreground">{item.key}</span>
+                <item.icon className="h-4 w-4 text-muted-foreground" />
+              </div>
+              <div className="flex flex-col items-start gap-1">
+                <div
+                  className={`text-lg font-bold tabular-nums ${item.valueCls}`}
+                  data-testid={`portfolio-stat-${item.id}`}
+                >
+                  {item.value}
+                </div>
+                {chipOf(item.chip, item.chipTestId, item.chipLabel)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
     );
   }
 

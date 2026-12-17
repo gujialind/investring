@@ -30,7 +30,8 @@ import InfoTip from "./InfoTip";
  * `whitespace-nowrap` 不截断（#636 金融数值不可 ellipsis）。
  * 现金为聚合卡（无 row3，双端副标只显「可用现金」，平台构成在产品详情页）。
  * 点击跳转产品详情页由 `href` 承载；链接为独立覆盖层，说明按钮不嵌套进链接。
- * `variant="mobile"` 仅去掉卡壳（组合「按产品」移动列表用分隔线行），字段与链接不变。
+ * `variant="mobile"` 去卡壳与底色（组合「按产品」移动列表用分隔线行，#1141），
+ * 行内不挂累计收益 ⓘ（口径说明单点挂区块标题），字段与链接不变。
  */
 export default function HoldingProductCard({
   product,
@@ -64,10 +65,10 @@ export default function HoldingProductCard({
     <div
       data-testid="holding-product-card"
       className={cn(
-        "isolate relative bg-card",
+        "isolate relative",
         isMobileRow
           ? "px-1 py-3"
-          : "rounded-lg border border-border px-4 py-3",
+          : "rounded-lg border border-border bg-card px-4 py-3",
       )}
     >
       <Link
@@ -122,13 +123,16 @@ export default function HoldingProductCard({
         {!isCash && (
           <div className="mt-2.5 flex border-t border-border pt-2.5">
             <div className="flex-1 min-w-0">
-              {/* 覆盖链接下方的内容不接收指针；InfoTip 触点显式恢复命中与层级。 */}
-              <div className="flex h-11 items-center gap-1 text-xs text-muted-foreground">
+              {/* 覆盖链接下方的内容不接收指针；桌面卡 InfoTip 触点显式恢复命中与层级。
+                  移动行不挂行内 ⓘ（#1141 起单点挂「持仓明细」区块标题），标签行回落自然行高。 */}
+              <div className={cn("flex items-center gap-1 text-xs text-muted-foreground", !isMobileRow && "h-11")}>
                 <span>累计收益</span>
-                <InfoTip
-                  {...CUMULATIVE_PROFIT_INFO_TIP}
-                  triggerClassName="pointer-events-auto relative z-10"
-                />
+                {!isMobileRow && (
+                  <InfoTip
+                    {...CUMULATIVE_PROFIT_INFO_TIP}
+                    triggerClassName="pointer-events-auto relative z-10"
+                  />
+                )}
               </div>
               <div
                 data-testid="total-profit-value"
@@ -140,7 +144,7 @@ export default function HoldingProductCard({
               </div>
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex h-11 items-center text-xs text-muted-foreground">
+              <div className={cn("flex items-center text-xs text-muted-foreground", !isMobileRow && "h-11")}>
                 <span>最新收益{mmdd ? `(${mmdd})` : ""}</span>
               </div>
               <div

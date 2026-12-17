@@ -66,7 +66,7 @@ export default function PortfolioNavTrendCard({
     .map((r) => ({ date: r.snapshot_date, nav: r.unit_price as number }));
 
   const isMobile = variant === "mobile";
-  const isLedger = presentation === "ledger" && !isMobile;
+  const isLedger = presentation === "ledger";
   const curveHeight = isMobile ? 200 : 300;
   const Container = isLedger ? "section" : Card;
   const Content = isLedger ? "div" : CardContent;
@@ -79,7 +79,7 @@ export default function PortfolioNavTrendCard({
       <Content className={isLedger ? undefined : isMobile ? "p-4" : "pt-6"}>
         {/* 标题与区间组可分行；区间组受 CardContent 内容宽约束，组内按整颗按钮换行。
             按钮文字不拆行、不省略，也不用横向滚动掩盖溢出（overflow 会裁掉焦点环）。 */}
-        <div className={cn("mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5", isLedger && "mb-4")}>
+        <div className={cn("mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5", isLedger && !isMobile && "mb-4")}>
           <h3 className={cn("shrink-0", isLedger ? "text-base font-semibold leading-6" : "text-sm font-medium")}>净值走势</h3>
           <div
             className="flex min-w-0 max-w-full flex-wrap gap-x-1.5 gap-y-1.5"

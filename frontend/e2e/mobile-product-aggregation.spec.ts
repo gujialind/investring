@@ -60,6 +60,8 @@ test('移动产品聚合行保留字段，桌面按产品使用通栏账表（#9
     const groupCards = page.getByTestId('asset-group-cards').first();
     await expect(card).toHaveCSS('border-top-width', '0px');
     await expect(card).toHaveCSS('border-radius', '0px');
+    // #1141：移动产品行去卡后落在页面底色上（透明背景）
+    await expect(card).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(row).toHaveCSS('border-top-left-radius', '0px');
     await expect(groupCards).toHaveCSS('display', 'block');
     for (const width of [320, 390, 430]) {

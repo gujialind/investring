@@ -28,7 +28,9 @@ export default function AssetCompositionCard({
   const theme = useChartTheme();
   const presentationItems = sortAllocationItems(items, theme);
   const mobile = variant === "mobile";
-  const isLedger = presentation === "ledger" && !mobile;
+  const isLedger = presentation === "ledger";
+  // 移动保留胶囊分段控件（visual-spec §6 操作收纳差异），下划线式仅桌面账本。
+  const underlineTabs = isLedger && !mobile;
   const Container = isLedger ? "section" : Card;
   const Content = isLedger ? "div" : CardContent;
 
@@ -43,7 +45,7 @@ export default function AssetCompositionCard({
           <div
             role="group"
             aria-label="资产构成视图"
-            className={cn("flex shrink-0", isLedger ? "gap-1" : "rounded-md bg-muted p-0.5")}
+            className={cn("flex shrink-0", underlineTabs ? "gap-1" : "rounded-md bg-muted p-0.5")}
           >
             <Button
               type="button"
@@ -54,8 +56,8 @@ export default function AssetCompositionCard({
               className={cn(
                 "px-2 text-xs",
                 mobile ? "h-9" : "h-8",
-                isLedger && "rounded-none border-b-2 border-transparent text-muted-foreground",
-                view === "bar" && (isLedger ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground shadow-sm")
+                isLedger && !mobile && "rounded-none border-b-2 border-transparent text-muted-foreground",
+                view === "bar" && (underlineTabs ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground")
               )}
             >
               条形图
@@ -69,8 +71,8 @@ export default function AssetCompositionCard({
               className={cn(
                 "px-2 text-xs",
                 mobile ? "h-9" : "h-8",
-                isLedger && "rounded-none border-b-2 border-transparent text-muted-foreground",
-                view === "pie" && (isLedger ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground shadow-sm")
+                isLedger && !mobile && "rounded-none border-b-2 border-transparent text-muted-foreground",
+                view === "pie" && (underlineTabs ? "border-primary text-primary hover:text-primary" : "bg-card text-foreground")
               )}
             >
               饼图

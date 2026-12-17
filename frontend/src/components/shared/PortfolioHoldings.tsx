@@ -652,16 +652,16 @@ function MobileProductSections({
           !!onSubDimToggle;
         return (
           <div key={section.code ?? "__other__"}>
-            {/* 大类分区头：色点 + 大类名 + 合计 + 取整占比 */}
-            <div className="flex items-baseline justify-between px-1 pb-2 pt-4">
-              <span className="flex items-center text-sm font-bold">
+            {/* 大类分区头：色点 + 大类名 + 合计 + 取整占比；账本浅灰底带（#1141，镜像桌面分组行） */}
+            <div className="flex items-baseline justify-between border-t border-foreground bg-muted/40 px-2 py-3">
+              <span className="flex items-center text-base font-semibold">
                 <span
                   className="mr-1.5 h-2 w-2 rounded-sm"
                   style={{ background: color }}
                 />
                 {section.name}
               </span>
-              <span className="text-sm font-bold number-cell">
+              <span className="text-sm font-semibold number-cell">
                 {formatNumber(section.total)}
                 <span className="ml-0.5 text-xs font-normal text-muted-foreground">元</span>
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">
@@ -670,14 +670,16 @@ function MobileProductSections({
               </span>
             </div>
             {showSwitch && registered && (
-              <SubDimSwitchRow
-                sectionCode={sectionCode}
-                sectionName={section.name}
-                registered={registered}
-                ruleDims={ruleDims}
-                overrides={subDimOverrides}
-                onToggle={onSubDimToggle}
-              />
+              <div className="bg-muted/40 px-1 pb-2">
+                <SubDimSwitchRow
+                  sectionCode={sectionCode}
+                  sectionName={section.name}
+                  registered={registered}
+                  ruleDims={ruleDims}
+                  overrides={subDimOverrides}
+                  onToggle={onSubDimToggle}
+                />
+              </div>
             )}
             <div className="space-y-3">
               {section.groups.map((g) => {
@@ -688,7 +690,7 @@ function MobileProductSections({
                     {showChip && (
                       <div
                         data-testid="asset-group-header"
-                        className="mb-2 flex items-center justify-between px-0.5"
+                        className="mb-2 flex items-center justify-between border-t border-border px-0.5 pt-2.5"
                       >
                         <span className="inline-flex items-center rounded bg-muted px-2 py-0.5 text-xs font-semibold text-foreground-secondary">
                           <span
@@ -814,11 +816,17 @@ export default function PortfolioHoldings({
 
   return (
     <div
-      className={variant === "desktop" ? "border-t-2 border-foreground pt-4" : "space-y-1"}
+      className={variant === "desktop" ? "border-t-2 border-foreground pt-4" : "space-y-1 border-t-2 border-foreground pt-4"}
       data-testid="portfolio-holdings"
     >
       <div className="flex items-center justify-between">
-        <h3 className="text-base font-semibold leading-6">持仓明细</h3>
+        <span className="flex items-center">
+          <h3 className="text-base font-semibold leading-6">持仓明细</h3>
+          {/* 移动行内不挂 ⓘ（#1141）：口径说明单点挂标题旁，仅按产品视图（与桌面表头同口径） */}
+          {variant === "mobile" && view === "product" && (
+            <InfoTip {...CUMULATIVE_PROFIT_INFO_TIP} triggerClassName="-ml-1" />
+          )}
+        </span>
         {action}
       </div>
 
@@ -844,7 +852,7 @@ export default function PortfolioHoldings({
               view === tab.key
                 ? variant === "desktop"
                   ? "border-primary font-semibold text-primary"
-                  : "bg-card font-semibold text-foreground shadow-sm"
+                  : "bg-card font-semibold text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
@@ -890,7 +898,7 @@ export default function PortfolioHoldings({
               onSubDimToggle={onSubDimToggle}
             />
             {inTransitValue > 0 && (
-              <div className={`mt-3 ${cardGridClass("mobile")}`}>
+              <div className="border-t border-border">
                 <HoldingInTransitCard marketValue={inTransitValue} percent={inTransitPercent} />
               </div>
             )}
@@ -917,7 +925,7 @@ export default function PortfolioHoldings({
           />
         </div>
       ) : (
-        <div className={`pt-3 ${cardGridClass("mobile")}`}>
+        <div className="pt-3 divide-y divide-border">
           {platforms.map((p, i) => {
             const card = (
               <HoldingPlatformCard
@@ -933,7 +941,7 @@ export default function PortfolioHoldings({
               <Link
                 key={p.platform_code}
                 href={`${basePath}/${portfolioCode}/platforms/${p.platform_code}`}
-                className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {card}
               </Link>

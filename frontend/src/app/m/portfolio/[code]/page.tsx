@@ -33,6 +33,7 @@ import PortfolioInvestorsList from "@/components/shared/PortfolioInvestorsList";
 import PortfolioHoldings from "@/components/shared/PortfolioHoldings";
 import PortfolioNavTrendCard from "@/components/shared/PortfolioNavTrendCard";
 import PortfolioInfoCard from "@/components/shared/PortfolioInfoCard";
+import PortfolioPendingTransactions from "@/components/shared/PortfolioPendingTransactions";
 import SnapshotCatchupAlert from "@/components/shared/SnapshotCatchupAlert";
 import LedgerContent from "@/components/shared/LedgerContent";
 import DisplayConfigDialog from "@/components/shared/dialogs/DisplayConfigDialog";
@@ -155,7 +156,10 @@ function MobilePortfolioDetailInner() {
   );
 
   const detailContent = (
-    <div className="space-y-4 px-4 pt-4 safe-area-pb-16">
+    <div
+      className="space-y-4 px-4 pt-4 safe-area-pb-16"
+      data-testid={!isDraft && !isLedger && !showInvestors ? "portfolio-detail-ledger" : undefined}
+    >
       {snapshotError && (
         <QueryErrorState
           error={snapshotErr}
@@ -232,6 +236,7 @@ function MobilePortfolioDetailInner() {
                 dailyReturn={dailyReturn}
                 holdingDays={performance?.holding_days ?? null}
                 variant="mobile"
+                presentation="ledger"
               />
             </div>
           )}
@@ -258,11 +263,11 @@ function MobilePortfolioDetailInner() {
           {!isDraft && (
             <>
               <div data-testid="portfolio-detail-assets">
-                <AssetCompositionCard items={allocation} variant="mobile" pieHeight={150} />
+                <AssetCompositionCard items={allocation} variant="mobile" presentation="ledger" pieHeight={150} />
               </div>
 
               <div data-testid="portfolio-detail-nav">
-                <PortfolioNavTrendCard code={code} variant="mobile" />
+                <PortfolioNavTrendCard code={code} variant="mobile" presentation="ledger" />
               </div>
 
               <div data-testid="portfolio-detail-holdings">
@@ -299,12 +304,16 @@ function MobilePortfolioDetailInner() {
               </div>
 
               <div data-testid="portfolio-detail-performance">
-                <PerformanceMetrics data={performance} variant="mobile" />
+                <PerformanceMetrics data={performance} variant="mobile" presentation="ledger" />
+              </div>
+
+              <div data-testid="portfolio-detail-pending">
+                <PortfolioPendingTransactions key={code} portfolioCode={code} basePath="/m" variant="mobile" />
               </div>
             </>
           )}
 
-          <PortfolioInfoCard portfolio={portfolio} variant="mobile" />
+          <PortfolioInfoCard portfolio={portfolio} variant="mobile" presentation={isDraft ? "card" : "ledger"} />
         </>
       )}
     </div>

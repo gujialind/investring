@@ -21,7 +21,7 @@ export default function HoldingInTransitCard({
   return (
     <div
       data-testid="holding-intransit-card"
-      className="rounded-lg border border-border bg-card px-4 py-3"
+      className="px-1 py-3"
     >
       <div className="flex items-baseline justify-between gap-2">
         <span className="flex items-center text-sm font-semibold">
