@@ -913,9 +913,10 @@ jobs:
       e2e_morph: ${{ steps.detect.outputs.e2e_morph }}
     steps:
       # #1129：本 job 的 check_context_docs.py 与 ci_gate.py 都走 python3，而
-      # context-anchors.lock.json 由 3.12 生成；钉住解释器，指纹检查才不比出
-      # 3.13 的 ast.dump 差异。放在 Checkout 之前是硬约束：test_ci_path_mapping.py
-      # 断言上下文检查步紧跟 checkout。
+      # context-anchors.lock.json 由 3.12 生成；钉住 3.12 是生成端与检查端的
+      # 权威口径，同时作为未覆盖差异的保险（#1131 已补 3.13 空字段归一化）。
+      # 放在 Checkout 之前是硬约束：test_ci_path_mapping.py 断言上下文检查步
+      # 紧跟 checkout。
       - name: Setup Python 3.12
         uses: actions/setup-python@v7
         with:

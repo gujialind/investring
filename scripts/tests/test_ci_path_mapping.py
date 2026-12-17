@@ -164,6 +164,11 @@ def _assert_context_check_unconditional(text):
     assert not re.search(r"^    (?:if|needs|continue-on-error):", header, re.M)
     steps = re.findall(r"^      - .*?(?=^      - |\Z)", body, re.M | re.S)
     checkout = next(i for i, step in enumerate(steps) if "uses: actions/checkout@" in step)
+    python_steps = [(i, step) for i, step in enumerate(steps) if "uses: actions/setup-python@" in step]
+    assert len(python_steps) == 1
+    python_index, python_step = python_steps[0]
+    assert python_index < checkout
+    assert 'python-version: "3.12"' in python_step
     checks = [(i, step) for i, step in enumerate(steps) if "name: Check context documentation\n" in step]
     assert len(checks) == 1
     index, step = checks[0]
@@ -190,6 +195,20 @@ def test_docs_only_pr_runs_context_check_regardless_of_stacks(path, scopes):
     ("  changes:\n", "  changes:\n    needs: backend-test\n"),
     ("  changes:\n", "  changes:\n    continue-on-error: true\n"),
     ("run: python3 scripts/check_context_docs.py", "run: python3 scripts/check_context_docs.py || true"),
+    (
+        "      - name: Setup Python 3.12\n"
+        "        uses: actions/setup-python@v7\n"
+        "        with:\n"
+        '          python-version: "3.12"\n'
+        "\n"
+        "      - name: Checkout\n",
+        "      - name: Setup Python 3.12\n"
+        "        uses: actions/setup-python@v7\n"
+        "        with:\n"
+        '          python-version: "3.13"\n'
+        "\n"
+        "      - name: Checkout\n",
+    ),
 ])
 def test_context_gate_rejects_bypass_mutations(old, new):
     text = CI_YML.read_text()

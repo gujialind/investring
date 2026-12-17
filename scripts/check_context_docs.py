@@ -286,11 +286,24 @@ def parse_python(path: Path):
 _EMPTY_TYPE_PARAMS = re.compile(r"(?:,\s*type_params=\[\])|(?:type_params=\[\],\s*)")
 
 
+def _dump_anchor(node) -> str:
+    """归一化 ast.dump：剔除空 type_params，并在 3.13+ 显式保留空字段。
+
+    CPython 3.13（gh-116023）让 ast.dump 默认 show_empty=False，不再输出空 []/None
+    字段；3.13+ 显式 show_empty=True 对齐 3.12 的默认输出。已验证 3.11.16 /
+    3.12.14 / 3.13.5 指纹一致；不承诺所有未来版本。锁生成端与 CI 检查端仍以
+    3.12 为准。
+    """
+    kwargs = {"include_attributes": False}
+    if sys.version_info >= (3, 13):
+        kwargs["show_empty"] = True
+    return _EMPTY_TYPE_PARAMS.sub("", ast.dump(node, **kwargs))
+
+
 def fingerprint(node) -> str:
     """归一化指纹：ast.dump 丢弃行号、列号、注释与空白，纯格式化与挪位置不触发；
-    空 type_params 一并剔除，保证指纹跨 Python 版本可复现。"""
-    dumped = _EMPTY_TYPE_PARAMS.sub("", ast.dump(node, include_attributes=False))
-    return hashlib.sha256(dumped.encode("utf-8")).hexdigest()[:16]
+    空 type_params 与 3.13 默认省略的空字段一并归一化。"""
+    return hashlib.sha256(_dump_anchor(node).encode("utf-8")).hexdigest()[:16]
 
 
 def anchor_records(root: Path, texts: dict) -> list[dict]:

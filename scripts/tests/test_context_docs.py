@@ -1,6 +1,7 @@
 import ast
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -601,6 +602,74 @@ def test_non_empty_type_params_still_takes_part_in_the_fingerprint():
     """归一化只剔除**空** type_params：真泛型参数仍参与哈希，不掩盖真实漂移。"""
     dumped = "FunctionDef(name='f', type_params=[TypeVar(name='T')])"
     assert docs._EMPTY_TYPE_PARAMS.sub("", dumped) == dumped
+
+
+GOLD_SOURCE = """\
+CONSTANT = 42
+
+
+def present():
+    present()
+
+
+class Holder:
+    pass
+"""
+
+
+def test_golden_fingerprints_are_stable_across_versions():
+    """金标准指纹（所有版本常跑）：无参调用、无参函数、无基类空类。
+
+    3.11.16 / 3.12.14 / 3.13.5 上结果一致；期望值由 CPython 3.12.14 生成。
+    """
+    tree = ast.parse(GOLD_SOURCE)
+    assert docs.fingerprint(docs.find_symbol(tree, "CONSTANT")) == "95db9dad73f45a48"
+    assert docs.fingerprint(docs.find_symbol(tree, "present")) == "87e171deba7015a9"
+    assert docs.fingerprint(docs.find_symbol(tree, "Holder")) == "bb5766e55fb9790f"
+
+
+def test_dump_anchor_preserves_empty_fields():
+    """3.13 默认省略空字段（gh-116023），归一化后的 dump 仍须保留空 [] 字段。"""
+    func = ast.parse("def f():\n    pass\n").body[0]
+    dumped = docs._dump_anchor(func)
+    assert "posonlyargs=[]" in dumped
+    assert "args=[]" in dumped
+    call = ast.parse("f()").body[0].value
+    dumped_call = docs._dump_anchor(call)
+    assert "args=[]" in dumped_call
+    assert "keywords=[]" in dumped_call
+
+
+def _cross_version_interpreters():
+    py312 = os.environ.get("IR_TEST_PY312") or shutil.which("python3.12")
+    py313 = os.environ.get("IR_TEST_PY313") or shutil.which("python3.13")
+    if not (py312 and py313):
+        pytest.skip("需要 3.12 与 3.13 两个解释器（可用 IR_TEST_PY312 / IR_TEST_PY313 指定）")
+    return py312, py313
+
+
+_CROSS_VERSION_PROBE = """\
+import ast, importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("check_context_docs", sys.argv[1])
+docs = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(docs)
+tree = ast.parse(sys.argv[2])
+names = ("CONSTANT", "present", "Holder")
+print(json.dumps({name: docs.fingerprint(docs.find_symbol(tree, name)) for name in names}, sort_keys=True))
+"""
+
+
+def test_fingerprints_match_across_312_and_313_subprocesses():
+    """跨解释器回归：同一份源码在 3.12 与 3.13 子进程下指纹一致（stdlib + pytest）。"""
+    py312, py313 = _cross_version_interpreters()
+    outputs = [
+        subprocess.run(
+            [interp, "-c", _CROSS_VERSION_PROBE, str(SCRIPT), GOLD_SOURCE],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        for interp in (py312, py313)
+    ]
+    assert outputs[0] == outputs[1]
 
 
 def test_new_anchor_without_baseline_warns(doc_tree):
