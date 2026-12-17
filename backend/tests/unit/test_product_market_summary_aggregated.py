@@ -486,20 +486,30 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
     history_len = 2500
     products = []
     base_day = date(2015, 1, 1)
+
+    def accumulated_for(index, day_index):
+        shape = index % 3
+        if shape == 0:
+            return True  # 全非空
+        if shape == 1:
+            return False  # 全 NULL（回退单位口径）
+        # 部分 NULL：首尾各 250 行为空，中间 2000 行非空，仍按累计口径
+        return 250 <= day_index < history_len - 250
+
     for index in range(total_products):
         market = "CN_EXCHANGE" if index % 3 == 0 else "CN_OTC"
         product = _product(test_db, code=f"AGGL{index:04d}", market=market)
         products.append(product)
-        accumulated = index % 2 == 0
         rows = []
         for day_index in range(history_len):
             unit = Decimal("1") + Decimal(day_index) / Decimal("10000")
+            has_accum = accumulated_for(index, day_index)
             rows.append({
                 "product_code": product.code,
                 "market": product.market,
                 "price_date": base_day + timedelta(days=day_index),
                 "unit_price": unit,
-                "accumulated_nav": unit if accumulated else None,
+                "accumulated_nav": unit if has_accum else None,
                 "source": "test",
             })
         test_db.bulk_insert_mappings(PriceRecord, rows)
@@ -519,8 +529,19 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
             test_db, [first]
         )[(first.code, first.market)]
 
+    def check_production_shapes():
+        for index, expected_basis in ((0, "accumulated"), (1, "unit"), (2, "accumulated")):
+            product = products[index]
+            recorder.reset()
+            summary = _aggregated(test_db, [product])[(product.code, product.market)]
+            assert summary == _legacy(test_db, [product])[(product.code, product.market)]
+            assert summary["return_basis"] == expected_basis
+            assert 1 <= len(recorder.statements) <= 3
+            assert sum(recorder.returned_rows) <= 10
+
     for population in (products[:1], products[:50], products):
         check(population)
+    check_production_shapes()
 
     extra_day = base_day + timedelta(days=history_len)
     extra_rows = [{
@@ -528,7 +549,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
         "market": product.market,
         "price_date": extra_day,
         "unit_price": Decimal("2"),
-        "accumulated_nav": Decimal("2") if index % 2 == 0 else None,
+        "accumulated_nav": Decimal("2") if index % 3 == 0 else None,
         "source": "test",
     } for index, product in enumerate(products)]
     test_db.bulk_insert_mappings(PriceRecord, extra_rows)
@@ -536,6 +557,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
 
     for population in (products[:1], products[:50], products):
         check(population)
+    check_production_shapes()
 
 
 def test_product_count_compound_select_boundaries(test_db, monkeypatch):
@@ -696,7 +718,7 @@ class TestAggregatedMysqlDialect:
             triggered = {"done": False}
 
             def after_execute(conn, cursor, statement, parameters, context, executemany):
-                if "COUNT(pr.unit_price)" not in statement or triggered["done"]:
+                if "COUNT(pr.price_date)" not in statement or triggered["done"]:
                     return
                 triggered["done"] = True
                 mutation = Session(bind=test_engine)

@@ -1,4 +1,7 @@
-from sqlalchemy import Column, String, Numeric, Date, DateTime, Integer, ForeignKeyConstraint, func, UniqueConstraint
+from sqlalchemy import (
+    Column, String, Numeric, Date, DateTime, Integer, ForeignKeyConstraint, Index,
+    func, UniqueConstraint,
+)
 from app.models.base import Base
 
 
@@ -27,4 +30,9 @@ class PriceRecord(Base):
             ["product.code", "product.market"]
         ),
         UniqueConstraint('product_code', 'market', 'price_date', name='uix_price_record'),
+        # #1077：产品列表收益排序的全历史计数与取点避免回表（迁移 0032）。
+        Index(
+            'ix_price_record_cover_nav',
+            'product_code', 'market', 'price_date', 'accumulated_nav',
+        ),
     )

@@ -17,6 +17,8 @@
 
 * **台账两表**（#905 PR2）：`ledger_entry` / `ledger_flow` 与净值型三表相反，**可 update/delete、无 ORM 禁改 hook**（D5），且不被现金/在途/快照口径消费（D1 隔离）。表契约与列语义见 [`ledger_entry.py`](../app/models/ledger_entry.py) / [`ledger_flow.py`](../app/models/ledger_flow.py) docstring。
 
+* **`price_record` 覆盖索引（#1077，迁移 0032）**：`ix_price_record_cover_nav (product_code, market, price_date, accumulated_nav)` 服务产品列表收益排序的 S1 全历史计数与 S2/S3 非空端点定位，避免回表；唯一约束仍由 `uix_price_record` 承担。downgrade 仅删索引、无损，MySQL 在线增删使用 `ALGORITHM=INPLACE, LOCK=NONE`。
+
 * **`price_record` 写入判据分三层**（#580/#692/#701）：取数层 `akshare_client._finite_number` 判「有限数」；写入层 `market_data_service._usable_price` 判「上游给没给值」，是 `pct_change` 的唯一判据（平盘 `0.0` 必须保留）；`_usable_nav` 在其上再判「像不像净值」（`quantize_nav` 收口后 `> 0`），管 `unit_price`（整行跳过 + WARNING）与 `accumulated_nav`（只丢该列）。**改任一层须同时复核另两层**，并跑 `tests/unit/test_sync_product_prices.py` 的 `TestUnusablePriceFiltered` / `TestZeroPriceNotCountedAsCovered`。三层理由与 #704 `accum_degraded` 的冲突保留例外（只到降级批次、与「上游合法缺序列」可区分）见各函数 docstring；业务后果见[快照](../../docs/reference/business-constraints.md#rule-snapshot)。
 
 * **外键约束名以模型 `ForeignKey(name=...)` 为规范名**（#434）：MySQL 不做同列对重复外键去重，后续按显式名 `DROP FOREIGN KEY` 只删一条、前提静默失真。**新加外键一律显式 `name=`** 且与迁移 `create_foreign_key` 同名；0001 刻意不改，存量收敛由 0016 负责（downgrade 刻意 no-op）。根因、三条分支与「不做通用去重」的边界见 [0016 docstring](../alembic/versions/0016_dedupe_nav_sync_detail_job_id_fk.py)，守门 `test_migration_0016.py`。
