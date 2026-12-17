@@ -147,6 +147,8 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect(area).not.toContainText('暂无持仓记录');
     const retry = area.getByRole('button', { name: '重试' });
     await expect(retry).toBeVisible();
+    // #1141：失败态不挂累计收益说明触点（移动标题 ⓘ 与桌面表头 ⓘ 均随数据渲染，空/失败态收敛）
+    await expect(area.getByRole('button', { name: '查看累计收益说明' })).toHaveCount(0);
     const refetched = page.waitForRequest(
       (r) => r.method() === 'GET' && /holdings\/by-product/.test(r.url()),
       { timeout: 10_000 },

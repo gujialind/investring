@@ -287,7 +287,7 @@ test('活跃组合详情：双端账本连续纵滚，移动单列同序且无�
       await expectLedgerSurface(root);
       await expect(root).toHaveCSS('border-top-width', '2px');
     }
-    // 移动金额登记档不随账本化抬高（visual-spec §9：18px）
+    // 移动金额登记档不随账本化抬高（visual-spec §5：18px）
     await expect(page.getByTestId('portfolio-stat-total_value')).toHaveCSS('font-size', '18px');
 
     // ⓘ 只保留「持仓明细」标题一处（按产品视图），行级零 ⓘ；平台视图无累计收益列 → 无 ⓘ

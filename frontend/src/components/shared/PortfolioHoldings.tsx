@@ -107,9 +107,9 @@ const VIEW_TABS: { key: HoldingsView; label: string }[] = [
 ];
 
 /**
- * 卡片栅格：桌面用于在途卡与 PlatformDetailContent 持仓明细；移动产品列表传
- * "product-rows" 分隔线行，其余平台卡/在途卡沿用 "cards" 间距。
- * PortfolioHoldings 桌面产品/平台视图已改为通栏账表，不再消费该栅格。
+ * 卡片栅格：PlatformDetailContent 持仓明细按 variant 取桌面栅格或移动 "cards" 间距；
+ * PortfolioHoldings 移动产品列表传 "product-rows" 分隔线行。
+ * PortfolioHoldings 桌面产品/平台视图已改通栏账表、移动在途/平台包裹改分隔线行，均不再消费该栅格。
  */
 export function cardGridClass(
   variant: "desktop" | "mobile",
@@ -822,8 +822,9 @@ export default function PortfolioHoldings({
       <div className="flex items-center justify-between">
         <span className="flex items-center">
           <h3 className="text-base font-semibold leading-6">持仓明细</h3>
-          {/* 移动行内不挂 ⓘ（#1141）：口径说明单点挂标题旁，仅按产品视图（与桌面表头同口径） */}
-          {variant === "mobile" && view === "product" && (
+          {/* 移动行内不挂 ⓘ（#1141）：口径说明单点挂标题旁，仅按产品视图且有数据时渲染
+              （与桌面表头同口径——表头随表渲染，加载/失败/空态不挂解释不存在列的触点） */}
+          {variant === "mobile" && view === "product" && !activeQuery.isLoading && !activeQuery.isError && !productEmpty && (
             <InfoTip {...CUMULATIVE_PROFIT_INFO_TIP} triggerClassName="-ml-1" />
           )}
         </span>
