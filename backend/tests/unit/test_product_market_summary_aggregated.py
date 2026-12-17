@@ -530,10 +530,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
         assert len(summaries) == len(population)
         assert 1 <= len(recorder.statements) <= 3
         assert sum(recorder.returned_rows) <= 10 * len(population)
-        first = population[0]
-        assert summaries[(first.code, first.market)] == _legacy(
-            test_db, [first]
-        )[(first.code, first.market)]
+        assert summaries == _legacy(test_db, population)
 
     def check_production_shapes():
         for index, expected_basis in ((0, "accumulated"), (1, "unit"), (2, "accumulated")):
@@ -594,10 +591,7 @@ def test_product_count_compound_select_boundaries(test_db, monkeypatch):
         assert len(summaries) == count
         assert 1 <= len(recorder.statements) <= max_statements
         assert sum(recorder.returned_rows) <= 10 * count
-        first = population[0]
-        assert summaries[(first.code, first.market)] == _legacy(
-            test_db, [first]
-        )[(first.code, first.market)]
+        assert summaries == _legacy(test_db, population)
 
 
 @pytest.mark.dialect
