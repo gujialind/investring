@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import Mock
@@ -599,6 +600,34 @@ class TestAggregatedMysqlDialect:
     def _mysql_only(self, db):
         if db.get_bind().dialect.name != "mysql":
             pytest.skip("MySQL 排序规则与跨会话事务语义仅在 MySQL 方言成立")
+
+    def test_s2_s3_constant_arms_have_unique_params_and_no_derived_req(self, test_db):
+        self._mysql_only(test_db)
+        rows = [
+            (0, "AGGKEYCAFE", "CN_OTC", date(2025, 12, 1)),
+            (1, "AGGKEYCASE", "CN_EXCHANGE", date(2024, 1, 1)),
+        ]
+        s2_sql, s2_params = market_data_service._window_point_branch_sql(
+            "mysql", "m3", rows, prefix="s2d_m3", filter_accumulated=False
+        )
+        s3_sql, s3_params = market_data_service._endpoint_branch_sql(
+            "mysql",
+            [(rid, code, market) for rid, code, market, _ in rows],
+            prefix="s3d_0",
+            role=0,
+            first=True,
+            filter_accumulated=False,
+        )
+        for sql in (s2_sql, s3_sql):
+            assert " AS req" not in sql
+            assert "FROM (SELECT" not in sql
+            assert "JOIN price_record AS pr" not in sql
+            assert "CONVERT(" in sql and "COLLATE" in sql
+        combined_sql = f"{s2_sql} UNION ALL {s3_sql}"
+        placeholders = set(re.findall(r":([A-Za-z_][A-Za-z0-9_]*)", combined_sql))
+        assert placeholders == set(s2_params) | set(s3_params)
+        assert len(placeholders) == len(s2_params) + len(s3_params)
+        assert all(name.startswith(("c", "m", "d")) for name in placeholders)
 
     def test_equivalent_variant_keys_merge_and_return_request_key(self, test_db):
         self._mysql_only(test_db)

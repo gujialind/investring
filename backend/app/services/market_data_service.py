@@ -471,6 +471,60 @@ def get_product_market_summaries_aggregated(
     return summaries
 
 
+def _bind_expression(dialect_name: str, param_name: str, kind: str) -> str:
+    placeholder = f":{param_name}"
+    if dialect_name == "mysql":
+        if kind == "str":
+            return f"CONVERT({placeholder} USING {DB_CHARSET}) COLLATE {DB_COLLATE}"
+        if kind == "date":
+            return f"CAST({placeholder} AS DATE)"
+    return placeholder
+
+
+def _constant_request_arm_sql(
+    dialect_name: str,
+    *,
+    prefix: str,
+    index: int,
+    rid: int,
+    label_sql: str,
+    code: str,
+    market: str,
+    start_date: date | None = None,
+    filter_accumulated: bool = False,
+    order_direction: str = "ASC",
+):
+    """每请求常量臂：按常量索引条件直接排序取一条记录。
+
+    参数按分支前缀 + 臂序号命名（c{n}/m{n}/d{n}），由调用方保证同批 SQL 内
+    全局唯一；不再生成多行 req 派生表或相关标量子查询，让 MySQL 将日期条件
+    作为索引范围边界并在索引顺序上早停。
+    """
+    arm_key = f"{prefix}_{index}"
+    code_param = f"c{arm_key}"
+    market_param = f"m{arm_key}"
+    params = {code_param: code, market_param: market}
+    conditions = [
+        f"p2.product_code = {_bind_expression(dialect_name, code_param, 'str')}",
+        f"p2.market = {_bind_expression(dialect_name, market_param, 'str')}",
+    ]
+    if start_date is not None:
+        date_param = f"d{arm_key}"
+        params[date_param] = start_date
+        conditions.append(
+            f"p2.price_date >= {_bind_expression(dialect_name, date_param, 'date')}"
+        )
+    if filter_accumulated:
+        conditions.append("p2.accumulated_nav IS NOT NULL")
+    sql = (
+        f"SELECT {rid} AS rid, {label_sql}, p2.id, p2.price_date, "
+        f"p2.unit_price, p2.accumulated_nav "
+        f"FROM price_record AS p2 WHERE {' AND '.join(conditions)} "
+        f"ORDER BY p2.price_date {order_direction} LIMIT 1"
+    )
+    return sql, params
+
+
 def _window_point_branch_sql(
     dialect_name: str,
     field: str,
@@ -479,34 +533,33 @@ def _window_point_branch_sql(
     prefix: str,
     filter_accumulated: bool,
 ):
-    """S2 单窗口分支：每个请求按日期下界取所选序列首条基准行。
-
-    显式分支避免 `CASE` 同时参与范围条件与非空判断，让数据库按索引顺序早停；
-    只有累计口径且部分 NULL 的产品才附加非空过滤。
-    """
-    req_sql, params = _request_rows_sql(
-        [("rid", "int"), ("code", "str"), ("market", "str"), ("start_date", "date")],
-        rows,
-        dialect_name,
-        prefix=prefix,
-    )
-    non_null = " AND p2.accumulated_nav IS NOT NULL" if filter_accumulated else ""
-    sql = f"""
-        SELECT req.rid AS rid, '{field}' AS field, pr.id AS id,
-               pr.price_date AS price_date, pr.unit_price AS unit_price,
-               pr.accumulated_nav AS accumulated_nav
-        FROM ({req_sql}) AS req
-        JOIN price_record AS pr ON pr.id = (
-            SELECT p2.id
-            FROM price_record AS p2
-            WHERE p2.product_code = req.code
-              AND p2.market = req.market
-              AND p2.price_date >= req.start_date{non_null}
-            ORDER BY p2.price_date ASC
-            LIMIT 1
+    """S2 单窗口分支：每请求一条常量臂，顶层 UNION ALL 聚合同批请求。"""
+    arms = []
+    params = {}
+    for index, (rid, code, market, start_date) in enumerate(rows):
+        arm_sql, arm_params = _constant_request_arm_sql(
+            dialect_name,
+            prefix=prefix,
+            index=index,
+            rid=rid,
+            label_sql=f"'{field}' AS field",
+            code=code,
+            market=market,
+            start_date=start_date,
+            filter_accumulated=filter_accumulated,
+            order_direction="ASC",
         )
-    """
-    return sql, params
+        arms.append(arm_sql)
+        params.update(arm_params)
+    if dialect_name == "mysql":
+        # MySQL 复合 SELECT 的单个分支带 ORDER BY/LIMIT 时必须括起。
+        return " UNION ALL ".join(f"({arm})" for arm in arms), params
+    # SQLite 单条复合 SELECT 最多 500 项且不支持括号分支；每臂包派生表，
+    # 分支内 ≤450 项，再包一层分支派生表避免合并后超硬上限。
+    arm_terms = " UNION ALL ".join(
+        f"SELECT * FROM ({arm}) AS point_arm" for arm in arms
+    )
+    return f"SELECT * FROM ({arm_terms}) AS point_branch", params
 
 
 def _endpoint_branch_sql(
@@ -518,30 +571,31 @@ def _endpoint_branch_sql(
     first: bool,
     filter_accumulated: bool,
 ):
-    """S3 单端点分支：按日期索引正/反向取首条或末条，或取单位净值末行。"""
-    req_sql, params = _request_rows_sql(
-        [("rid", "int"), ("code", "str"), ("market", "str")],
-        rows,
-        dialect_name,
-        prefix=prefix,
-    )
-    non_null = " AND p2.accumulated_nav IS NOT NULL" if filter_accumulated else ""
+    """S3 单端点分支：每请求一条常量臂，按日期索引正/反向取端点或单位末行。"""
     direction = "ASC" if first else "DESC"
-    sql = f"""
-        SELECT req.rid AS rid, {role} AS role, pr.id AS id,
-               pr.price_date AS price_date, pr.unit_price AS unit_price,
-               pr.accumulated_nav AS accumulated_nav
-        FROM ({req_sql}) AS req
-        JOIN price_record AS pr ON pr.id = (
-            SELECT p2.id
-            FROM price_record AS p2
-            WHERE p2.product_code = req.code
-              AND p2.market = req.market{non_null}
-            ORDER BY p2.price_date {direction}
-            LIMIT 1
+    arms = []
+    params = {}
+    for index, (rid, code, market) in enumerate(rows):
+        arm_sql, arm_params = _constant_request_arm_sql(
+            dialect_name,
+            prefix=prefix,
+            index=index,
+            rid=rid,
+            label_sql=f"{role} AS role",
+            code=code,
+            market=market,
+            start_date=None,
+            filter_accumulated=filter_accumulated,
+            order_direction=direction,
         )
-    """
-    return sql, params
+        arms.append(arm_sql)
+        params.update(arm_params)
+    if dialect_name == "mysql":
+        return " UNION ALL ".join(f"({arm})" for arm in arms), params
+    arm_terms = " UNION ALL ".join(
+        f"SELECT * FROM ({arm}) AS point_arm" for arm in arms
+    )
+    return f"SELECT * FROM ({arm_terms}) AS point_branch", params
 
 
 def _aggregate_market_summary_batch(
