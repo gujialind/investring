@@ -682,7 +682,7 @@ def test_fingerprints_match_across_312_and_313_subprocesses():
     assert outputs[0] == outputs[1]
 
 
-def test_new_anchor_without_baseline_is_red(doc_tree):
+def test_new_anchor_without_baseline_is_red(doc_tree, capsys):
     _write_source(doc_tree)
     _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
     _, _, entries = docs.report(doc_tree)
@@ -691,6 +691,10 @@ def test_new_anchor_without_baseline_is_red(doc_tree):
     errors, tier2, _ = docs.report(doc_tree)
     assert errors == []
     assert any("无指纹基线" in e and "Holder.method" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    captured = capsys.readouterr()
+    assert "无指纹基线" in captured.err
+    assert "::warning::" not in captured.err
 
 
 def test_missing_lockfile_is_red_and_refresh_recovers(doc_tree, capsys):

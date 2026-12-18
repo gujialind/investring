@@ -511,6 +511,7 @@ def check_service_slices(root: Path, texts: dict, links: dict) -> list[str]:
 
 
 def check(root: Path = REPO_ROOT) -> list[str]:
+    """仅返回 Tier1 与既有硬错误；Tier2 基线错误在 report() 第二位，判绿与退出码请用 main()。"""
     return report(root)[0]
 
 
