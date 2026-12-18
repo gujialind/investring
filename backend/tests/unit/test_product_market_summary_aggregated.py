@@ -1,3 +1,4 @@
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import Mock
@@ -84,10 +85,15 @@ class _ExecuteRecorder:
         def wrapped(statement, *args, **kwargs):
             result = original(statement, *args, **kwargs)
             sql = str(statement)
+            # MySQL 顶层 UNION ALL 的带 ORDER BY/LIMIT 分支以 `(SELECT` 开头；
+            # 剥掉前导括号后再判 SELECT，避免 S2/S3 逃出统计使守卫恒真。
+            normalized = sql.lstrip()
+            while normalized.startswith("("):
+                normalized = normalized[1:].lstrip()
             if (
                 isinstance(statement, TextClause)
                 and "price_record" in sql.lower()
-                and sql.lstrip().upper().startswith("SELECT")
+                and normalized.upper().startswith("SELECT")
             ):
                 rows = result.all()
                 self.statements.append(sql)
@@ -486,20 +492,30 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
     history_len = 2500
     products = []
     base_day = date(2015, 1, 1)
+
+    def accumulated_for(index, day_index):
+        shape = index % 3
+        if shape == 0:
+            return True  # 全非空
+        if shape == 1:
+            return False  # 全 NULL（回退单位口径）
+        # 部分 NULL：首尾各 250 行为空，中间 2000 行非空，仍按累计口径
+        return 250 <= day_index < history_len - 250
+
     for index in range(total_products):
         market = "CN_EXCHANGE" if index % 3 == 0 else "CN_OTC"
         product = _product(test_db, code=f"AGGL{index:04d}", market=market)
         products.append(product)
-        accumulated = index % 2 == 0
         rows = []
         for day_index in range(history_len):
             unit = Decimal("1") + Decimal(day_index) / Decimal("10000")
+            has_accum = accumulated_for(index, day_index)
             rows.append({
                 "product_code": product.code,
                 "market": product.market,
                 "price_date": base_day + timedelta(days=day_index),
                 "unit_price": unit,
-                "accumulated_nav": unit if accumulated else None,
+                "accumulated_nav": unit if has_accum else None,
                 "source": "test",
             })
         test_db.bulk_insert_mappings(PriceRecord, rows)
@@ -514,13 +530,21 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
         assert len(summaries) == len(population)
         assert 1 <= len(recorder.statements) <= 3
         assert sum(recorder.returned_rows) <= 10 * len(population)
-        first = population[0]
-        assert summaries[(first.code, first.market)] == _legacy(
-            test_db, [first]
-        )[(first.code, first.market)]
+        assert summaries == _legacy(test_db, population)
+
+    def check_production_shapes():
+        for index, expected_basis in ((0, "accumulated"), (1, "unit"), (2, "accumulated")):
+            product = products[index]
+            recorder.reset()
+            summary = _aggregated(test_db, [product])[(product.code, product.market)]
+            assert summary == _legacy(test_db, [product])[(product.code, product.market)]
+            assert summary["return_basis"] == expected_basis
+            assert 1 <= len(recorder.statements) <= 3
+            assert sum(recorder.returned_rows) <= 10
 
     for population in (products[:1], products[:50], products):
         check(population)
+    check_production_shapes()
 
     extra_day = base_day + timedelta(days=history_len)
     extra_rows = [{
@@ -528,7 +552,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
         "market": product.market,
         "price_date": extra_day,
         "unit_price": Decimal("2"),
-        "accumulated_nav": Decimal("2") if index % 2 == 0 else None,
+        "accumulated_nav": Decimal("2") if index % 3 == 0 else None,
         "source": "test",
     } for index, product in enumerate(products)]
     test_db.bulk_insert_mappings(PriceRecord, extra_rows)
@@ -536,6 +560,7 @@ def test_query_and_returned_row_bounds_for_large_populations(test_db, monkeypatc
 
     for population in (products[:1], products[:50], products):
         check(population)
+    check_production_shapes()
 
 
 def test_product_count_compound_select_boundaries(test_db, monkeypatch):
@@ -566,10 +591,7 @@ def test_product_count_compound_select_boundaries(test_db, monkeypatch):
         assert len(summaries) == count
         assert 1 <= len(recorder.statements) <= max_statements
         assert sum(recorder.returned_rows) <= 10 * count
-        first = population[0]
-        assert summaries[(first.code, first.market)] == _legacy(
-            test_db, [first]
-        )[(first.code, first.market)]
+        assert summaries == _legacy(test_db, population)
 
 
 @pytest.mark.dialect
@@ -577,6 +599,55 @@ class TestAggregatedMysqlDialect:
     def _mysql_only(self, db):
         if db.get_bind().dialect.name != "mysql":
             pytest.skip("MySQL 排序规则与跨会话事务语义仅在 MySQL 方言成立")
+
+    def test_query_recorder_counts_mysql_parenthesized_s2_s3(self, test_db, monkeypatch):
+        self._mysql_only(test_db)
+        product = _product(test_db, code="AGGREC0001", market="CN_OTC")
+        _prices(test_db, product, [
+            (date(2022, 1, 1), "1", "2"),
+            (date(2024, 12, 1), "2", "4"),
+            (date(2025, 12, 1), "3", "6"),
+        ])
+        recorder = _ExecuteRecorder()
+        recorder.install(monkeypatch, test_db)
+
+        summaries = _aggregated(test_db, [product])
+
+        assert len(summaries) == 1
+        assert len(recorder.statements) == 3
+        assert recorder.statements[1].lstrip().startswith("(SELECT")
+        assert recorder.statements[2].lstrip().startswith("(SELECT")
+        assert "AS field" in recorder.statements[1]
+        assert "AS role" in recorder.statements[2]
+        assert recorder.returned_rows == [1, 3, 3]
+
+    def test_s2_s3_constant_arms_have_unique_params_and_no_derived_req(self, test_db):
+        self._mysql_only(test_db)
+        rows = [
+            (0, "AGGKEYCAFE", "CN_OTC", date(2025, 12, 1)),
+            (1, "AGGKEYCASE", "CN_EXCHANGE", date(2024, 1, 1)),
+        ]
+        s2_sql, s2_params = market_data_service._window_point_branch_sql(
+            "mysql", "m3", rows, prefix="s2d_m3", filter_accumulated=False
+        )
+        s3_sql, s3_params = market_data_service._endpoint_branch_sql(
+            "mysql",
+            [(rid, code, market) for rid, code, market, _ in rows],
+            prefix="s3d_0",
+            role=0,
+            first=True,
+            filter_accumulated=False,
+        )
+        for sql in (s2_sql, s3_sql):
+            assert " AS req" not in sql
+            assert "FROM (SELECT" not in sql
+            assert "JOIN price_record AS pr" not in sql
+            assert "CONVERT(" in sql and "COLLATE" in sql
+        combined_sql = f"{s2_sql} UNION ALL {s3_sql}"
+        placeholders = set(re.findall(r":([A-Za-z_][A-Za-z0-9_]*)", combined_sql))
+        assert placeholders == set(s2_params) | set(s3_params)
+        assert len(placeholders) == len(s2_params) + len(s3_params)
+        assert all(name.startswith(("c", "m", "d")) for name in placeholders)
 
     def test_equivalent_variant_keys_merge_and_return_request_key(self, test_db):
         self._mysql_only(test_db)
@@ -696,7 +767,7 @@ class TestAggregatedMysqlDialect:
             triggered = {"done": False}
 
             def after_execute(conn, cursor, statement, parameters, context, executemany):
-                if "COUNT(pr.unit_price)" not in statement or triggered["done"]:
+                if "COUNT(pr.price_date)" not in statement or triggered["done"]:
                     return
                 triggered["done"] = True
                 mutation = Session(bind=test_engine)

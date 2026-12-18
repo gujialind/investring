@@ -403,13 +403,13 @@ def _coerce_sql_date(value: Any) -> Any:
     return value
 
 
-def _request_rows_sql(columns, rows, dialect_name):
+def _request_rows_sql(columns, rows, dialect_name, *, prefix="req"):
     params = {}
     selects = []
     for row_index, values in enumerate(rows):
         expressions = []
         for col_index, (col_name, col_kind) in enumerate(columns):
-            param_name = f"req_{row_index}_{col_index}"
+            param_name = f"{prefix}_{row_index}_{col_index}"
             params[param_name] = values[col_index]
             placeholder = f":{param_name}"
             if dialect_name == "mysql":
@@ -471,6 +471,133 @@ def get_product_market_summaries_aggregated(
     return summaries
 
 
+def _bind_expression(dialect_name: str, param_name: str, kind: str) -> str:
+    placeholder = f":{param_name}"
+    if dialect_name == "mysql":
+        if kind == "str":
+            return f"CONVERT({placeholder} USING {DB_CHARSET}) COLLATE {DB_COLLATE}"
+        if kind == "date":
+            return f"CAST({placeholder} AS DATE)"
+    return placeholder
+
+
+def _constant_request_arm_sql(
+    dialect_name: str,
+    *,
+    prefix: str,
+    index: int,
+    rid: int,
+    label_sql: str,
+    code: str,
+    market: str,
+    start_date: date | None = None,
+    filter_accumulated: bool = False,
+    order_direction: str = "ASC",
+):
+    """每请求常量臂：按常量索引条件直接排序取一条记录。
+
+    参数按分支前缀 + 臂序号命名（c{n}/m{n}/d{n}），由调用方保证同批 SQL 内
+    全局唯一；不再生成多行 req 派生表或相关标量子查询，让 MySQL 将日期条件
+    作为索引范围边界并在索引顺序上早停。
+    """
+    arm_key = f"{prefix}_{index}"
+    code_param = f"c{arm_key}"
+    market_param = f"m{arm_key}"
+    params = {code_param: code, market_param: market}
+    conditions = [
+        f"p2.product_code = {_bind_expression(dialect_name, code_param, 'str')}",
+        f"p2.market = {_bind_expression(dialect_name, market_param, 'str')}",
+    ]
+    if start_date is not None:
+        date_param = f"d{arm_key}"
+        params[date_param] = start_date
+        conditions.append(
+            f"p2.price_date >= {_bind_expression(dialect_name, date_param, 'date')}"
+        )
+    if filter_accumulated:
+        conditions.append("p2.accumulated_nav IS NOT NULL")
+    sql = (
+        f"SELECT {rid} AS rid, {label_sql}, p2.id, p2.price_date, "
+        f"p2.unit_price, p2.accumulated_nav "
+        f"FROM price_record AS p2 WHERE {' AND '.join(conditions)} "
+        f"ORDER BY p2.price_date {order_direction} LIMIT 1"
+    )
+    return sql, params
+
+
+def _window_point_branch_sql(
+    dialect_name: str,
+    field: str,
+    rows: Sequence[Tuple[int, str, str, date]],
+    *,
+    prefix: str,
+    filter_accumulated: bool,
+):
+    """S2 单窗口分支：每请求一条常量臂，顶层 UNION ALL 聚合同批请求。"""
+    arms = []
+    params = {}
+    for index, (rid, code, market, start_date) in enumerate(rows):
+        arm_sql, arm_params = _constant_request_arm_sql(
+            dialect_name,
+            prefix=prefix,
+            index=index,
+            rid=rid,
+            label_sql=f"'{field}' AS field",
+            code=code,
+            market=market,
+            start_date=start_date,
+            filter_accumulated=filter_accumulated,
+            order_direction="ASC",
+        )
+        arms.append(arm_sql)
+        params.update(arm_params)
+    if dialect_name == "mysql":
+        # MySQL 复合 SELECT 的单个分支带 ORDER BY/LIMIT 时必须括起。
+        return " UNION ALL ".join(f"({arm})" for arm in arms), params
+    # SQLite 单条复合 SELECT 最多 500 项且不支持括号分支；每臂包派生表，
+    # 分支内 ≤450 项，再包一层分支派生表避免合并后超硬上限。
+    arm_terms = " UNION ALL ".join(
+        f"SELECT * FROM ({arm}) AS point_arm" for arm in arms
+    )
+    return f"SELECT * FROM ({arm_terms}) AS point_branch", params
+
+
+def _endpoint_branch_sql(
+    dialect_name: str,
+    rows: Sequence[Tuple[int, str, str]],
+    *,
+    prefix: str,
+    role: int,
+    first: bool,
+    filter_accumulated: bool,
+):
+    """S3 单端点分支：每请求一条常量臂，按日期索引正/反向取端点或单位末行。"""
+    direction = "ASC" if first else "DESC"
+    arms = []
+    params = {}
+    for index, (rid, code, market) in enumerate(rows):
+        arm_sql, arm_params = _constant_request_arm_sql(
+            dialect_name,
+            prefix=prefix,
+            index=index,
+            rid=rid,
+            label_sql=f"{role} AS role",
+            code=code,
+            market=market,
+            start_date=None,
+            filter_accumulated=filter_accumulated,
+            order_direction=direction,
+        )
+        arms.append(arm_sql)
+        params.update(arm_params)
+    if dialect_name == "mysql":
+        return " UNION ALL ".join(f"({arm})" for arm in arms), params
+    arm_terms = " UNION ALL ".join(
+        f"SELECT * FROM ({arm}) AS point_arm" for arm in arms
+    )
+    return f"SELECT * FROM ({arm_terms}) AS point_branch", params
+
+
 def _aggregate_market_summary_batch(
     db: Session,
     dialect_name: str,
@@ -480,14 +607,16 @@ def _aggregate_market_summary_batch(
 ) -> None:
     fields = SUMMARY_INTERVAL_KEYS
     s1_sql, s1_params = _request_rows_sql(request_columns, requests, dialect_name)
+    # unit_price 自迁移 0017 起 NOT NULL，因此行数（COUNT(price_date)）即单位序列长度，
+    # MAX(price_date) 即单位末日；避免读取不在覆盖索引内的 unit_price 列。
     s1_rows = db.execute(
         text(
             f"""
             SELECT req.rid AS rid,
-                   COUNT(pr.unit_price) AS unit_count,
+                   COUNT(pr.price_date) AS unit_count,
                    COUNT(pr.accumulated_nav) AS accum_count,
-                   MAX(CASE WHEN pr.unit_price IS NOT NULL THEN pr.price_date END) AS unit_last,
-                   MAX(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_last
+                   MAX(CASE WHEN pr.accumulated_nav IS NOT NULL THEN pr.price_date END) AS accum_last,
+                   MAX(pr.price_date) AS unit_last
             FROM ({s1_sql}) AS req
             LEFT JOIN price_record AS pr
               ON pr.product_code = req.code AND pr.market = req.market
@@ -509,10 +638,11 @@ def _aggregate_market_summary_batch(
     column_by_rid = {}
     nav_basis_by_rid = {}
     latest_date_by_rid = {}
-    window_columns = [
-        ("rid", "int"), ("code", "str"), ("market", "str"), ("use_accum", "int"),
-    ] + [(f"{field}_start", "date") for field in fields]
-    window_requests = []
+    direct_key_requests = []
+    filtered_key_requests = []
+    direct_windows = []
+    filtered_windows = []
+    active_requests = []
     for rid, code, market in requests:
         stats = stats_by_rid.get(rid, {})
         accum_count = stats.get("accum_count", 0)
@@ -527,51 +657,42 @@ def _aggregate_market_summary_batch(
         latest_date_by_rid[rid] = latest_date
         if latest_date is None:
             continue
-        use_accum = 1 if nav_basis == "accumulated" else 0
-        window_requests.append(
-            (rid, code, market, use_accum)
-            + tuple(window_start(latest_date, field) for field in fields)
-        )
+        active_requests.append((rid, code, market))
+        starts = {field: window_start(latest_date, field) for field in fields}
+        # unit_price/price_date 自迁移 0017 起均 NOT NULL；accum_count == unit_count
+        # 等价于累计列全非空，因此只有累计口径部分 NULL 才需要保留非空过滤。
+        if nav_basis == "accumulated" and accum_count != unit_count:
+            # 累计口径部分 NULL：保留非空过滤兜底（覆盖索引避免回表）。
+            filtered_key_requests.append((rid, code, market))
+            filtered_windows.append((rid, code, market, starts))
+        else:
+            direct_key_requests.append((rid, code, market))
+            direct_windows.append((rid, code, market, starts))
 
     sparse_rows_by_rid = {}
-    if window_requests:
-        s2_sql, s2_params = _request_rows_sql(
-            window_columns, window_requests, dialect_name
-        )
-        window_sql = " UNION ALL ".join(
-            f"SELECT '{field}' AS field, {index} AS window_ord"
-            if index == 0 else f"SELECT '{field}', {index}"
-            for index, field in enumerate(fields)
-        )
-        start_cases = " ".join(
-            f"WHEN {index} THEN req.{field}_start"
-            for index, field in enumerate(fields)
-        )
-        s2_rows = db.execute(
-            text(
-                f"""
-                SELECT req.rid AS rid, w.field AS field, pr.id AS id,
-                       pr.price_date AS price_date, pr.unit_price AS unit_price,
-                       pr.accumulated_nav AS accumulated_nav
-                FROM ({s2_sql}) AS req
-                CROSS JOIN ({window_sql}) AS w
-                JOIN price_record AS pr ON pr.id = (
-                    SELECT p2.id
-                    FROM price_record AS p2
-                    WHERE p2.product_code = req.code
-                      AND p2.market = req.market
-                      AND p2.price_date >= (
-                          CASE w.window_ord {start_cases} END
-                      )
-                      AND (CASE WHEN req.use_accum = 1
-                                THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
-                    ORDER BY p2.price_date ASC
-                    LIMIT 1
-                )
-                """
-            ),
-            s2_params,
-        ).all()
+    s2_parts = []
+    s2_params = {}
+    for group, filter_accumulated, prefix_base in (
+        (direct_windows, False, "s2d"),
+        (filtered_windows, True, "s2f"),
+    ):
+        for field in fields:
+            if not group:
+                continue
+            branch_rows = [
+                (rid, code, market, starts[field]) for rid, code, market, starts in group
+            ]
+            branch_sql, branch_params = _window_point_branch_sql(
+                dialect_name,
+                field,
+                branch_rows,
+                prefix=f"{prefix_base}_{field}",
+                filter_accumulated=filter_accumulated,
+            )
+            s2_parts.append(branch_sql)
+            s2_params.update(branch_params)
+    if s2_parts:
+        s2_rows = db.execute(text(" UNION ALL ".join(s2_parts)), s2_params).all()
         for row in s2_rows:
             rid = int(row.rid)
             parsed = _SparseNavRow(
@@ -580,70 +701,38 @@ def _aggregate_market_summary_batch(
             sparse_rows_by_rid.setdefault(rid, {})[parsed.price_date] = parsed
 
     latest_unit_by_rid = {}
-    s3_requests = []
-    for rid, code, market in requests:
-        latest_date = latest_date_by_rid.get(rid)
-        if latest_date is None:
+    s3_parts = []
+    s3_params = {}
+    for group, filter_accumulated, prefix_base in (
+        (direct_key_requests, False, "s3d"),
+        (filtered_key_requests, True, "s3f"),
+    ):
+        if not group:
             continue
-        use_accum = 1 if nav_basis_by_rid[rid] == "accumulated" else 0
-        s3_requests.append((rid, code, market, use_accum))
-
-    if s3_requests:
-        s3_sql, s3_params = _request_rows_sql(
-            request_columns + [("use_accum", "int")],
-            s3_requests,
+        for role, first in ((0, True), (1, False)):
+            branch_sql, branch_params = _endpoint_branch_sql(
+                dialect_name,
+                group,
+                prefix=f"{prefix_base}_{role}",
+                role=role,
+                first=first,
+                filter_accumulated=filter_accumulated,
+            )
+            s3_parts.append(branch_sql)
+            s3_params.update(branch_params)
+    if active_requests:
+        branch_sql, branch_params = _endpoint_branch_sql(
             dialect_name,
+            active_requests,
+            prefix="s3u",
+            role=2,
+            first=False,
+            filter_accumulated=False,
         )
-        first_join = """
-            JOIN price_record AS pr ON pr.id = (
-                SELECT p2.id FROM price_record AS p2
-                WHERE p2.product_code = req.code AND p2.market = req.market
-                  AND (CASE WHEN req.use_accum = 1
-                            THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
-                ORDER BY p2.price_date ASC LIMIT 1
-            )
-        """
-        last_join = """
-            JOIN price_record AS pr ON pr.id = (
-                SELECT p2.id FROM price_record AS p2
-                WHERE p2.product_code = req.code AND p2.market = req.market
-                  AND (CASE WHEN req.use_accum = 1
-                            THEN p2.accumulated_nav ELSE p2.unit_price END) IS NOT NULL
-                ORDER BY p2.price_date DESC LIMIT 1
-            )
-        """
-        unit_last_join = """
-            JOIN price_record AS pr ON pr.id = (
-                SELECT p2.id FROM price_record AS p2
-                WHERE p2.product_code = req.code AND p2.market = req.market
-                  AND p2.unit_price IS NOT NULL
-                ORDER BY p2.price_date DESC LIMIT 1
-            )
-        """
-        s3_rows = db.execute(
-            text(
-                f"""
-                SELECT req.rid AS rid, 0 AS role, pr.id AS id,
-                       pr.price_date AS price_date, pr.unit_price AS unit_price,
-                       pr.accumulated_nav AS accumulated_nav
-                FROM ({s3_sql}) AS req
-                {first_join}
-                UNION ALL
-                SELECT req.rid AS rid, 1 AS role, pr.id AS id,
-                       pr.price_date AS price_date, pr.unit_price AS unit_price,
-                       pr.accumulated_nav AS accumulated_nav
-                FROM ({s3_sql}) AS req
-                {last_join}
-                UNION ALL
-                SELECT req.rid AS rid, 2 AS role, pr.id AS id,
-                       pr.price_date AS price_date, pr.unit_price AS unit_price,
-                       pr.accumulated_nav AS accumulated_nav
-                FROM ({s3_sql}) AS req
-                {unit_last_join}
-                """
-            ),
-            s3_params,
-        ).all()
+        s3_parts.append(branch_sql)
+        s3_params.update(branch_params)
+    if s3_parts:
+        s3_rows = db.execute(text(" UNION ALL ".join(s3_parts)), s3_params).all()
         for row in s3_rows:
             rid = int(row.rid)
             parsed = _SparseNavRow(
