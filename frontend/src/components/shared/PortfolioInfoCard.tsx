@@ -44,7 +44,7 @@ export default function PortfolioInfoCard({
   return (
     <Container
       data-testid="portfolio-info-card"
-      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+      className={isLedger ? "min-w-0 border-t border-foreground/60 pt-4" : undefined}
     >
       <Header className={isLedger ? "mb-4" : variant === "mobile" ? "p-3" : undefined}>
         <CardTitle>组合信息</CardTitle>

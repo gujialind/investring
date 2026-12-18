@@ -94,7 +94,7 @@ export default function PortfolioPendingTransactions({
     <section
       data-testid="portfolio-pending-transactions"
       aria-busy={isFetching}
-      className="min-w-0 border-t-2 border-foreground pt-4"
+      className="min-w-0 border-t border-foreground/60 pt-4"
     >
       <div className="mb-4 flex items-center justify-between gap-4">
         <h3 className="text-base font-semibold leading-6">待确认事务</h3>

@@ -47,6 +47,7 @@ export default function PortfolioStatsCards({
     {
       key: "总资产",
       id: "total_value",
+      unit: "元",
       icon: Wallet,
       value: totalValue === null ? "--" : formatNumber(totalValue),
       valueCls: "",
@@ -67,6 +68,7 @@ export default function PortfolioStatsCards({
     {
       key: "累计收益",
       id: "profit",
+      unit: "元",
       icon: Coins,
       value: formatProfitAmount(totalProfit),
       valueCls: totalProfit === null ? "" : getReturnColorClass(totalProfit),
@@ -134,10 +136,10 @@ export default function PortfolioStatsCards({
     // 移动账本条带（#1141）：2×2 固定列，金额保持移动登记档（text-lg），不升桌面 text-2xl。
     // 值→flex-col→格 三层嵌套是 regression measureStatGrid 的取盒契约，不得改层级。
     return (
-      <section className="min-w-0 border-t-2 border-foreground pt-4">
-        <h3 className="mb-3 text-base font-semibold leading-6">财务摘要</h3>
+      <section className="min-w-0 border-t border-foreground/60 pt-4">
+        <h3 className="mb-3 text-base font-semibold leading-6">组合摘要</h3>
         <div
-          className="grid grid-cols-2 border-y border-foreground"
+          className="grid grid-cols-2 border-b border-foreground/60"
           data-testid="portfolio-stat-grid"
         >
           {items.map((item) => (
@@ -146,7 +148,7 @@ export default function PortfolioStatsCards({
               className="min-w-0 border-border px-3 py-3 even:border-l [&:nth-child(n+3)]:border-t"
             >
               <div className="flex items-center justify-between pb-2">
-                <span className="text-xs text-muted-foreground">{item.key}</span>
+                <span className="text-xs text-muted-foreground">{item.key}{item.unit && `（${item.unit}）`}</span>
                 <item.icon className="h-4 w-4 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-start gap-1">
@@ -167,10 +169,10 @@ export default function PortfolioStatsCards({
 
   if (presentation === "ledger") {
     return (
-      <section className="@container min-w-0 border-t-2 border-foreground pt-4">
-        <h3 className="mb-4 text-base font-semibold leading-6">财务摘要</h3>
+      <section className="@container min-w-0 border-t border-foreground/60 pt-4">
+        <h3 className="mb-4 text-base font-semibold leading-6">组合摘要</h3>
         <div
-          className="grid gap-x-4 border-y border-foreground md:grid-cols-2 @min-[928px]:grid-cols-4"
+          className="grid gap-x-4 border-b border-foreground/60 md:grid-cols-2 @min-[928px]:grid-cols-4"
           data-testid="portfolio-stat-grid"
         >
           {items.map((item) => (
@@ -179,7 +181,7 @@ export default function PortfolioStatsCards({
               className="min-w-0 border-border px-4 py-4 md:even:border-l @min-[928px]:[&:not(:first-child)]:border-l"
             >
               <div className="flex items-center justify-between pb-2">
-                <span className="text-xs text-muted-foreground">{item.key}</span>
+                <span className="text-xs text-muted-foreground">{item.key}{item.unit && `（${item.unit}）`}</span>
                 <item.icon className="h-4 w-4 text-muted-foreground" />
               </div>
               <div className="flex flex-col items-start gap-1">

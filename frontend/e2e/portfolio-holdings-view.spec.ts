@@ -223,7 +223,7 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         /最新收益\(\d{2}\/\d{2}\)/,
         /近1年/,
       ]);
-      await expect(table.getByRole('columnheader', { name: /累计收益/ })).toHaveClass(/number-cell/);
+      await expect(table.getByRole('columnheader', { name: /累计收益/ })).toHaveCSS('text-align', 'right');
       const tableGeometry = await table.evaluate((element) => {
         const container = element.parentElement!;
         return { clientHeight: container.clientHeight, scrollHeight: container.scrollHeight };
@@ -296,7 +296,10 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       await expect(table).toHaveCount(1);
       const row = group.getByTestId('holding-product-row').first();
       await expect(row).toBeVisible();
-      await expect(group.getByTestId('asset-group-header').locator('td')).toHaveAttribute('colspan', '6');
+      const groupCells = group.getByTestId('asset-group-header').locator('td');
+      await expect(groupCells).toHaveCount(6);
+      await expect(groupCells.nth(1)).toContainText('元');
+      await expect(groupCells.nth(2)).toContainText('%');
       const [tableBox, cellBox] = await Promise.all([table.boundingBox(), row.locator('td').first().boundingBox()]);
       expect(tableBox).not.toBeNull();
       expect(cellBox).not.toBeNull();
@@ -354,18 +357,35 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect(tables).toHaveCount(1);
     await expect(tables).toBeVisible({ timeout: 10_000 });
     await expect(tables.locator('thead')).toHaveCount(1);
+    const headers = tables.getByRole('columnheader');
+    await expect(headers.first()).toHaveCSS('text-align', 'left');
+    for (let index = 1; index < 6; index += 1) {
+      await expect(headers.nth(index)).toHaveCSS('text-align', 'right');
+    }
     expect(await tables.getByTestId('asset-group').count(), '种子应包含股票与现金两个分组').toBeGreaterThanOrEqual(2);
     const wideRow = tables.getByTestId('holding-product-row').filter({ hasText: '长名称核对' });
     await expect(wideRow).toContainText('¥12,345,678.90');
     await expect(wideRow.getByTestId('total-profit-value')).toHaveText('-12,345,678.90');
+    const stockTotal = tables.locator('tbody > tr:has(th[scope="rowgroup"])').filter({ hasText: '股票' });
+    await expect(stockTotal.locator('td').first()).toContainText('12,346,678.90');
+    for (const summary of [stockTotal, tables.getByTestId('asset-group-header').first()]) {
+      const cells = summary.locator('th, td');
+      await expect(cells).toHaveCount(6);
+      for (const index of [1, 2]) {
+        await expect(cells.nth(index)).toHaveCSS('text-align', 'right');
+      }
+      for (const index of [3, 4, 5]) {
+        await expect(cells.nth(index)).toBeEmpty();
+      }
+    }
     await expect(tables).toHaveCSS('table-layout', 'fixed');
     await page.evaluate(async () => { await document.fonts.ready; });
     const expectedNumericWidths = [140, 68, 140, 168, 140];
     await expect.poll(async () => {
       const reference = await columnBoxes(tables.getByRole('columnheader'));
-      const rows = tables.getByTestId('holding-product-row');
+      const rows = tables.locator('tbody > tr:has(th[scope="rowgroup"]), [data-testid="asset-group-header"], [data-testid="holding-product-row"]');
       const geometries = await Promise.all(
-        Array.from({ length: await rows.count() }, (_, index) => columnBoxes(rows.nth(index).locator('td'))),
+        Array.from({ length: await rows.count() }, (_, index) => columnBoxes(rows.nth(index).locator('th, td'))),
       );
       return reference.length === 6
         && expectedNumericWidths.every((width, index) => Math.abs(reference[index + 1].width - width) <= 1)
@@ -632,6 +652,12 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         '持有收益',
         '产品与现金',
       ]);
+      const headers = table.getByRole('columnheader');
+      await expect(headers.first()).toHaveCSS('text-align', 'left');
+      await expect(headers.nth(4)).toHaveCSS('text-align', 'left');
+      for (const index of [1, 2, 3]) {
+        await expect(headers.nth(index)).toHaveCSS('text-align', 'right');
+      }
       await expect(page.getByTestId('platform-group-header')).toContainText('平台合计');
     }
   });
