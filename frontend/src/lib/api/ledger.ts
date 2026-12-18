@@ -8,12 +8,17 @@ import {
   LedgerFlowUpdate,
   LedgerFlowWriteResult,
   LedgerTotals,
+  LedgerUpdateCreate,
+  LedgerUpdateResponse,
 } from "@/types/ledger";
 
 // 平台市值台账型组合（issue #905 PR3）API。
 // 端点与后端 routers/ledgers.py 逐条对齐（挂 /api/portfolios/{code}/ledger/*）；
 // 写侧 admin、读侧登录用户（S8），后端 403/422 兜底，前端按角色不渲染写入口。
 export const ledgerApi = {
+  createUpdate: (code: string, data: LedgerUpdateCreate) =>
+    request<LedgerUpdateResponse>({ method: "POST", url: `/portfolios/${code}/ledger/updates`, data }),
+
   // ---- 市值台账 ledger_entry ----
   listEntries: (code: string, params?: { platform_code?: string }) =>
     request<LedgerEntry[]>({ method: "GET", url: `/portfolios/${code}/ledger/entries`, params }),

@@ -58,6 +58,7 @@ COMMAND_SCHEMA_MAP = [
     ("ledger", "flow-add", "LedgerFlowWriteResponse", "object", None),
     ("ledger", "flow-update", "LedgerFlowWriteResponse", "object", None),
     ("ledger", "totals", "LedgerTotalsResponse", "object", None),
+    ("ledger", "update", "LedgerUpdateResponse", "object", None),
 ]
 
 # 人工标注层：openapi 无法表达的业务语义（键为 "group.sub" 或 "group.sub.field"）
@@ -70,7 +71,9 @@ NOTES_OVERRIDES = {
     "portfolio.update.display_config": "维度子集覆盖（逗号分隔维度名，如'region,segment'）；显式传null=清空配置；不传=不修改（exclude_unset 语义）",
     "portfolio.performance": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null",
     "portfolio.performance.twr": "时间加权收益率，消除资金进出影响；净值化记账下与累计净值增长率等价",
-    "portfolio.performance.twr_chained": "逐期几何连乘的TWR，与twr应相等；不等说明净值序列异常",
+    "portfolio.performance.twr_chained": "累计分段几何连乘TWR；净值型与twr应相等，台账型按估值日Modified Dietz链式计算，断链为null",
+    "portfolio.performance.as_of_date": "台账型最后估值日，MWR和计入的流水均截至该日；净值型可为null",
+    "portfolio.performance.twr_chained_reason": "台账型累计TWR不可算原因：insufficient_history/invalid_base/missing_valuation；可算时null",
     "portfolio.performance.mwr": "资金加权收益率(XIRR，年化)，考虑申赎时点；低于twr说明大部分资金买在高位。无现金流或无解时为null",
     "portfolio.performance.max_drawdown": "正值表示回撤幅度（如8.07表示最大跌8.07%），全程上涨时0",
     "portfolio.performance.annualized_volatility": "日收益率标准差按252交易日年化（收益率则按365日历日，口径不同）",
@@ -90,9 +93,11 @@ NOTES_OVERRIDES = {
     "ledger.entry-list": "每平台每日一行绝对市值（唯一键 portfolio+platform+value_date）；非分页列表，一次返回全部",
     "ledger.entry-list.market_value": "绝对市值（Numeric(15,4)，4位小数），手动登记非计算值",
     "ledger.entry-list.asset_kind": "展示分类 cash/non_cash；隔离不依赖此标签（台账表不被净值型现金/在途口径消费，D1）",
-    "ledger.flow-add": "同平台同日可多笔；净入金为负时 warnings 附告警（S4，不硬拒不静默）",
+    "ledger.entry-list.prev_return": "同平台较上次更新Modified Dietz收益率；现金/首条/基数异常/流水缺配对估值为null，原因见prev_return_reason",
+    "ledger.flow-add": "同平台同日可多笔，但须已有同日市值，否则LEDGER_FLOW_REQUIRES_VALUATION；净入金为负时warnings告警",
+    "ledger.update": "共用value_date批量写entries与flows，任一校验失败整体回滚；同日已存在市值不覆盖，可仅新增flows",
     "ledger.flow-add.direction": "inflow=注资/outflow=撤资；amount 恒>0",
-    "ledger.totals": "收益=当前市值−净入金（step-forward 取≤D每平台最近一条市值）；draft 各值 null，active 无记录→0；绩效口径A 另见 ir portfolio performance",
+    "ledger.totals": "收益=最后估值日市值−截至该日净入金；as_of_date仅作上限，实际日期见响应；draft各值null，active无估值→0；MWR与累计TWR见ir portfolio performance",
     "ledger.totals.net_inflow": "≤D 累计流入−流出；可为负（撤资>注资），为负时 warnings 告警",
 }
 

@@ -11,6 +11,10 @@ export interface LedgerEntry {
   platform_code: string;
   value_date: string;
   market_value: number;
+  /** 相对严格前序估值的收益；缺失不折算为零 */
+  prev_return: number | null;
+  prev_value_date: string | null;
+  prev_return_reason: string | null;
   /** 展示分类标签：cash / non_cash（隔离不依赖此标签，依赖独立表不被现金口径消费） */
   asset_kind: string;
   note?: string | null;
@@ -66,6 +70,30 @@ export interface LedgerFlowUpdate {
 
 /** 进出写入响应附告警（S4：净入金为负时提示，不硬拒不静默） */
 export interface LedgerFlowWriteResult extends LedgerFlow {
+  warnings: string[];
+}
+
+/** 一次更新共用自然日，绝对市值与本金进出原子写入 */
+export interface LedgerUpdateCreate {
+  value_date: string;
+  entries: {
+    platform_code: string;
+    market_value: number;
+    asset_kind: "cash" | "non_cash";
+    note?: string | null;
+  }[];
+  flows: {
+    platform_code: string;
+    direction: "inflow" | "outflow";
+    amount: number;
+    note?: string | null;
+  }[];
+}
+
+export interface LedgerUpdateResponse {
+  value_date: string;
+  entries: LedgerEntry[];
+  flows: LedgerFlow[];
   warnings: string[];
 }
 

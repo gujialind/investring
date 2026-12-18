@@ -1,16 +1,10 @@
 "use client";
 
+import { differenceInCalendarDays } from "date-fns";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { Info } from "lucide-react";
-import { formatReturnRate, getReturnColorClass } from "@/lib/utils";
-import { returnWindowLabel } from "@/lib/returnPeriods";
+import { formatDate, formatReturnRate, getReturnColorClass, parseDateOnly } from "@/lib/utils";
 import type { PortfolioPerformance } from "@/types/portfolio";
 
 interface LedgerPerformanceProps {
@@ -18,66 +12,54 @@ interface LedgerPerformanceProps {
   variant?: "desktop" | "mobile";
 }
 
-/** 单个指标格（与 PerformanceMetrics 同形）：值 + 名称 + 可选说明气泡 */
-function Metric({
-  label,
-  value,
-  hint,
-}: {
+function Metric({ label, value, hint, testId }: {
   label: string;
   value: number | null | undefined;
-  hint?: string;
+  hint: string;
+  testId: string;
 }) {
-  const hasValue = value !== null && value !== undefined;
+  const hasValue = value != null && Number.isFinite(value);
   return (
-    <div className="p-3 border rounded-lg">
-      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        {label}
-        {hint && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Info className="h-3 w-3 cursor-help" />
-              </TooltipTrigger>
-              <TooltipContent className="max-w-[260px]">{hint}</TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
+    <div className="space-y-1 rounded-lg border p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div data-testid={testId} className={`text-xl font-bold tabular-nums ${getReturnColorClass(hasValue ? value : null)}`}>
+        {hasValue ? formatReturnRate(value) : "--"}
       </div>
-      <div className={`mt-1 text-xl font-bold ${hasValue ? getReturnColorClass(value) : ""}`}>
-        {hasValue ? formatReturnRate(value, 2, true) : "--"}
-      </div>
+      <p className="text-xs text-muted-foreground">{hint}</p>
     </div>
   );
 }
 
-const DIETZ_HINT =
-  "Modified Dietz 按日折算：(期末市值 − 期初市值 − 区间净入金) / (期初市值 + 按发生时点加权的净入金)。" +
-  "期初/期末市值取 ≤ 锚点最近一条记录（step-forward）；起点无市值记录或历史不足窗口期时不展示。";
+const TWR_REASONS: Record<string, string> = {
+  first_record: "首次估值，尚无前序记录，无法计算累计 TWR。",
+  insufficient_history: "估值历史不足，无法计算累计 TWR。",
+  invalid_base: "计算基准无效，无法计算累计 TWR。",
+  missing_valuation: "计算范围内资金进出缺少同平台同日估值，请核对历史记录。",
+  not_applicable: "现金类不适用累计 TWR。",
+};
 
-/**
- * 台账型绩效面板（issue #905 PR3，P1=口径A 定案）。
- *
- * **只渲染**区间收益 return_1m/3m/6m/ytd/1y/3y（Modified Dietz）与年化 mwr（XIRR）。
- * TWR / 波动率 / 最大回撤（及峰谷日）/ initial_nav / current_nav / nav_series_consistent
- * 后端恒返 None，**一律不渲染**——台账稀疏记录无逐日净值序列，给值会把「没记」读成「没波动」
- * （口径B 已否决）。不新增 data_sparse 字段、不给指标加 blanket「仅供参考」标注；
- * 披露仅沿用现有 annualization_reliable 布尔位（持有期 <90 天 Alert，净值型同形先例）。
- */
+/** 台账只展示 MWR 年化与累计 TWR；不把稀疏估值日理解成零收益日。 */
 export default function LedgerPerformance({ data, variant = "desktop" }: LedgerPerformanceProps) {
-  const gridCls = variant === "mobile" ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-3";
+  const asOf = data?.as_of_date ? parseDateOnly(data.as_of_date) : undefined;
+  const age = asOf ? differenceInCalendarDays(new Date(), asOf) : null;
+  const twrHint = data?.twr_chained == null
+    ? TWR_REASONS[data?.twr_chained_reason ?? ""] ?? (asOf ? "暂无可计算的累计 TWR。" : "暂无估值记录。")
+    : "按估值区间串联，扣除本金进出影响；无资金进出的稀疏估值可跨日计算，不补造每日零收益。";
 
   return (
-    <Card>
+    <Card data-testid="ledger-performance">
       <CardHeader>
-        <CardTitle>区间收益与年化</CardTitle>
+        <CardTitle>台账绩效</CardTitle>
         <CardDescription>
-          台账型按市值与本金进出计算（Modified Dietz / XIRR），无净值序列、不展示 TWR/波动率/回撤
-          {data?.holding_days ? `；持有 ${data.holding_days} 天` : ""}
+          按实际市值与本金进出计算，不展示净值、波动率或回撤。
+          {data?.holding_days != null ? `持有 ${data.holding_days} 天。` : ""}
         </CardDescription>
+        <p data-testid="ledger-performance-as-of" className="text-xs text-muted-foreground">
+          截至 {asOf ? formatDate(asOf) : "--"}
+          {age !== null ? age >= 0 ? ` · ${age}天前更新` : " · 估值日期在未来" : ""}
+        </p>
       </CardHeader>
       <CardContent className="space-y-3">
-        {/* 持有期过短：年化属大幅外推（沿用净值型 annualization_reliable 先例；台账无回撤，措辞不含回撤） */}
         {data && data.annualization_reliable === false && data.holding_days !== null && (
           <Alert>
             <Info className="h-4 w-4" />
@@ -86,24 +68,16 @@ export default function LedgerPerformance({ data, variant = "desktop" }: LedgerP
             </AlertDescription>
           </Alert>
         )}
-
-        <div className={gridCls}>
-          <Metric label={returnWindowLabel("m1")} value={data?.return_1m} hint={DIETZ_HINT} />
-          <Metric label={returnWindowLabel("m3")} value={data?.return_3m} hint={DIETZ_HINT} />
-          <Metric label={returnWindowLabel("m6")} value={data?.return_6m} hint={DIETZ_HINT} />
-          <Metric label={returnWindowLabel("ytd")} value={data?.return_ytd} hint={DIETZ_HINT} />
-          <Metric label={returnWindowLabel("y1")} value={data?.return_1y} hint={DIETZ_HINT} />
-          <Metric label={returnWindowLabel("y3")} value={data?.return_3y} hint={DIETZ_HINT} />
+        <div className={variant === "mobile" ? "grid grid-cols-2 gap-2" : "grid grid-cols-2 gap-3"}>
           <Metric
             label="MWR 年化"
             value={data?.mwr}
-            hint="资金加权收益率（XIRR）：把每笔本金进出按发生时点计入现金流、加期末市值求解年化回报，衡量实际投入的钱赚了多少；短期大额进出会使其大幅失真。"
+            testId="ledger-performance-mwr"
+            hint="资金加权收益率（XIRR）：按每笔本金进出时点与期末市值求解，衡量实际投入资金的年化回报。"
           />
+          <Metric label="累计 TWR" value={data?.twr_chained} testId="ledger-performance-twr" hint={twrHint} />
         </div>
-
-        {data && data.cash_flow_count > 0 && (
-          <div className="text-xs text-muted-foreground">计入本金进出 {data.cash_flow_count} 笔</div>
-        )}
+        {data && <p className="text-xs text-muted-foreground">计入本金进出 {data.cash_flow_count} 笔</p>}
       </CardContent>
     </Card>
   );

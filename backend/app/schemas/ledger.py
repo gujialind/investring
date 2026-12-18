@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import date, datetime
 from decimal import Decimal
@@ -26,6 +26,9 @@ class LedgerEntryResponse(BaseModel):
     value_date: date
     market_value: float
     asset_kind: str
+    prev_return: Optional[float] = None
+    prev_value_date: Optional[date] = None
+    prev_return_reason: Optional[str] = None
     note: Optional[str] = None
     created_by: Optional[str] = None
     created_at: Optional[datetime] = None
@@ -78,3 +81,30 @@ class LedgerTotalsResponse(BaseModel):
 class LedgerFlowWriteResponse(LedgerFlowResponse):
     # 写入响应附告警（S4：净入金为负时提示，不硬拒不静默）
     warnings: List[str] = []
+
+
+class LedgerUpdateEntryCreate(BaseModel):
+    platform_code: str
+    market_value: Decimal
+    asset_kind: str = "non_cash"
+    note: Optional[str] = None
+
+
+class LedgerUpdateFlowCreate(BaseModel):
+    platform_code: str
+    direction: str
+    amount: Decimal
+    note: Optional[str] = None
+
+
+class LedgerUpdateCreate(BaseModel):
+    value_date: date
+    entries: List[LedgerUpdateEntryCreate] = Field(default_factory=list)
+    flows: List[LedgerUpdateFlowCreate] = Field(default_factory=list)
+
+
+class LedgerUpdateResponse(BaseModel):
+    value_date: date
+    entries: List[LedgerEntryResponse]
+    flows: List[LedgerFlowResponse]
+    warnings: List[str] = Field(default_factory=list)

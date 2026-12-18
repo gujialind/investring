@@ -114,6 +114,8 @@ export interface PortfolioPerformance {
   portfolio_code: string;
   twr: number | null;
   twr_chained: number | null;
+  as_of_date?: string | null;
+  twr_chained_reason?: string | null;
   annualized_twr: number | null;
   mwr: number | null;
   initial_nav: number | null;

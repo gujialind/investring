@@ -13,12 +13,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Plus, Pencil, Trash2, AlertTriangle } from "lucide-react";
+import { Plus, Pencil, Trash2, AlertTriangle, Loader2 } from "lucide-react";
 import QueryErrorState from "@/components/shared/QueryErrorState";
 import EmptyState from "@/components/shared/EmptyState";
 import ConfirmDialog from "@/components/shared/dialogs/ConfirmDialog";
 import LedgerEntryDialog from "@/components/shared/dialogs/LedgerEntryDialog";
 import LedgerFlowDialog from "@/components/shared/dialogs/LedgerFlowDialog";
+import LedgerUpdateDialog from "@/components/shared/dialogs/LedgerUpdateDialog";
+import RowActionButton from "@/components/shared/RowActionButton";
 import LedgerPerformance from "@/components/shared/LedgerPerformance";
 import {
   useLedgerEntries,
@@ -30,9 +32,17 @@ import {
 import { usePortfolioPerformance } from "@/hooks/usePortfolio";
 import { useRoleCheck } from "@/hooks/useAuth";
 import { usePlatformList } from "@/hooks/usePlatform";
-import { formatAmount4, formatCurrency, getNumberCellClass } from "@/lib/utils";
+import { formatAmount4, formatCurrency, formatDate, formatReturnRate, getNumberCellClass, getReturnColorClass } from "@/lib/utils";
 import type { Portfolio } from "@/types/portfolio";
 import type { LedgerEntry, LedgerFlow } from "@/types/ledger";
+
+const PREV_RETURN_REASONS: Record<string, string> = {
+  first_record: "首次记录，无前序估值",
+  invalid_base: "前序估值无效，无法计算",
+  missing_valuation: "资金进出缺少同平台同日估值",
+  not_applicable: "现金类不适用",
+  insufficient_history: "估值历史不足",
+};
 
 interface LedgerContentProps {
   portfolio: Portfolio;
@@ -48,16 +58,6 @@ function StatBox({ label, value }: { label: string; value: string }) {
   );
 }
 
-/**
- * 平台市值台账型组合视图（issue #905 PR3）。
- *
- * 按平台列示当前市值、登记市值（可改某日并留痕）、登记本金进出（同日多笔）；
- * 收益=当前市值−净入金（step-forward，后端派生）；绩效口径A（LedgerPerformance）。
- * - S3：draft 不可预录——未激活只给激活引导，不渲染登记入口；写侧仅 active 放行。
- * - S8：写入口按 isAdmin 条件渲染（viewer 只见读侧，不复刻 #642 见按钮缺口）；后端 403 兜底。
- * - S4：净入金为负时 totals.warnings 如实展示，不静默。
- * - 读侧失败态走 QueryErrorState（isError 优先于空态，失败≠空态）。
- */
 export default function LedgerContent({ portfolio, variant = "desktop" }: LedgerContentProps) {
   const code = portfolio.code;
   const isDraft = portfolio.status === "draft";
@@ -65,7 +65,8 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
   const { isAdmin } = useRoleCheck();
   const canWrite = isAdmin && isActive; // S3 + S8
 
-  const { data: platformsData } = usePlatformList({ page_size: 100 });
+  const platforms = usePlatformList({ page_size: 100 });
+  const platformsData = platforms.data;
   const platformName = (c: string) =>
     platformsData?.items?.find((p) => p.code === c)?.name ?? c;
 
@@ -76,6 +77,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
   const deleteEntry = useDeleteLedgerEntry(code);
   const deleteFlow = useDeleteLedgerFlow(code);
 
+  const [updateDialogOpen, setUpdateDialogOpen] = useState(false);
   const [entryDialogOpen, setEntryDialogOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | undefined>(undefined);
   const [flowDialogOpen, setFlowDialogOpen] = useState(false);
@@ -86,9 +88,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
   const gridCls = variant === "mobile" ? "grid grid-cols-1 gap-2" : "grid grid-cols-3 gap-3";
   const t = totals.data;
 
-  const openAddEntry = () => { setEditingEntry(undefined); setEntryDialogOpen(true); };
   const openEditEntry = (e: LedgerEntry) => { setEditingEntry(e); setEntryDialogOpen(true); };
-  const openAddFlow = () => { setEditingFlow(undefined); setFlowDialogOpen(true); };
   const openEditFlow = (f: LedgerFlow) => { setEditingFlow(f); setFlowDialogOpen(true); };
 
   return (
@@ -102,6 +102,13 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
           </AlertDescription>
         </Alert>
       )}
+
+      {canWrite && (
+        <Button data-testid="ledger-update-add" onClick={() => setUpdateDialogOpen(true)}>
+          <Plus className="mr-2 h-4 w-4" />更新收益
+        </Button>
+      )}
+      {platforms.isError && <QueryErrorState error={platforms.error} onRetry={() => platforms.refetch()} />}
 
       {/* 收益汇总（读侧 draft/active/closed 均可读；draft 各值 None → "--"） */}
       <Card>
@@ -118,6 +125,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
                 <StatBox label="净入金" value={formatCurrency(t?.net_inflow)} />
                 <StatBox label="累计收益" value={formatAmount4(t?.total_profit)} />
               </div>
+              <p data-testid="ledger-totals-as-of" className="text-xs text-muted-foreground">截至 {t?.as_of_date ? formatDate(t.as_of_date) : "--"}</p>
               {/* S4：净入金为负告警，如实展示不静默 */}
               {t?.warnings && t.warnings.length > 0 && (
                 <Alert className="border-warning/30 bg-warning-soft text-warning-foreground">
@@ -141,18 +149,17 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <CardTitle>平台市值</CardTitle>
-          {canWrite && (
-            <Button size="sm" data-testid="ledger-entry-add" onClick={openAddEntry}>
-              <Plus className="mr-2 h-4 w-4" />
-              登记市值
-            </Button>
-          )}
+
         </CardHeader>
         <CardContent>
           {entries.isError ? (
             <QueryErrorState error={entries.error} onRetry={() => entries.refetch()} className="mt-3" />
+          ) : entries.isPending ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground" aria-busy="true">
+              <Loader2 className="h-4 w-4 animate-spin" />正在加载市值记录
+            </div>
           ) : (entries.data?.length ?? 0) === 0 ? (
-            <EmptyState message="暂无市值记录" description={canWrite ? "点击「登记市值」按平台记录某日市值" : "激活后由管理员登记"} />
+            <EmptyState message="暂无市值记录" description={canWrite ? "点击「更新收益」按平台记录某日市值" : "激活后由管理员登记"} />
           ) : (
             <div className={variant === "mobile" ? "overflow-x-auto" : undefined}>
             <Table className={variant === "mobile" ? "min-w-[640px]" : undefined}>
@@ -161,6 +168,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
                   <TableHead>平台</TableHead>
                   <TableHead>日期</TableHead>
                   <TableHead className="text-right">市值</TableHead>
+                  <TableHead className="text-right">较上次</TableHead>
                   <TableHead>分类</TableHead>
                   <TableHead>备注</TableHead>
                   {canWrite && <TableHead className="text-right">操作</TableHead>}
@@ -168,22 +176,28 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
               </TableHeader>
               <TableBody>
                 {entries.data?.map((e) => (
-                  <TableRow key={e.id} data-testid={`ledger-entry-row-${e.id}`}>
-                    <TableCell>{platformName(e.platform_code)}</TableCell>
-                    <TableCell>{e.value_date}</TableCell>
+                  <TableRow key={e.id} data-testid={`ledger-entry-row-${e.id}`} data-platform-code={e.platform_code} data-value-date={e.value_date}>
+                    <TableCell className="whitespace-nowrap">{platformName(e.platform_code)}</TableCell>
+                    <TableCell className="whitespace-nowrap">{e.value_date}</TableCell>
                     <TableCell className={getNumberCellClass()}>{formatAmount4(e.market_value)}</TableCell>
+                    <TableCell className={getNumberCellClass()}>
+                      <div data-testid="ledger-entry-prev-return" className={`whitespace-nowrap ${getReturnColorClass(e.asset_kind === "cash" ? null : e.prev_return)}`}>
+                        {e.asset_kind === "cash" ? "--" : formatReturnRate(e.prev_return)}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {e.asset_kind === "cash" ? "现金类不适用" : e.prev_return != null
+                          ? `参照 ${e.prev_value_date ? formatDate(e.prev_value_date) : "--"}`
+                          : PREV_RETURN_REASONS[e.prev_return_reason ?? ""] ?? "暂无可计算收益"}
+                      </div>
+                    </TableCell>
                     <TableCell>
                       <Badge variant="outline">{e.asset_kind === "cash" ? "现金类" : "非现金类"}</Badge>
                     </TableCell>
                     <TableCell className="max-w-[200px] truncate text-muted-foreground">{e.note || "--"}</TableCell>
                     {canWrite && (
                       <TableCell className="text-right">
-                        <Button variant="ghost" size="sm" data-testid={`ledger-entry-edit-${e.id}`} onClick={() => openEditEntry(e)}>
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="sm" data-testid={`ledger-entry-delete-${e.id}`} onClick={() => setPendingDeleteEntry(e)}>
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        <RowActionButton icon={Pencil} label="编辑" testId={`ledger-entry-edit-${e.id}`} onClick={() => openEditEntry(e)} />
+                        <RowActionButton icon={Trash2} label="删除" destructive testId={`ledger-entry-delete-${e.id}`} onClick={() => setPendingDeleteEntry(e)} />
                       </TableCell>
                     )}
                   </TableRow>
@@ -199,18 +213,17 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <CardTitle>本金进出</CardTitle>
-          {canWrite && (
-            <Button size="sm" data-testid="ledger-flow-add" onClick={openAddFlow}>
-              <Plus className="mr-2 h-4 w-4" />
-              登记进出
-            </Button>
-          )}
+
         </CardHeader>
         <CardContent>
           {flows.isError ? (
             <QueryErrorState error={flows.error} onRetry={() => flows.refetch()} className="mt-3" />
+          ) : flows.isPending ? (
+            <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground" aria-busy="true">
+              <Loader2 className="h-4 w-4 animate-spin" />正在加载进出记录
+            </div>
           ) : (flows.data?.length ?? 0) === 0 ? (
-            <EmptyState message="暂无进出记录" description={canWrite ? "点击「登记进出」记录本金流入/流出" : "激活后由管理员登记"} />
+            <EmptyState message="暂无进出记录" description={canWrite ? "点击「更新收益」记录本金流入/流出" : "激活后由管理员登记"} />
           ) : (
             <div className={variant === "mobile" ? "overflow-x-auto" : undefined}>
             <Table className={variant === "mobile" ? "min-w-[640px]" : undefined}>
@@ -227,8 +240,8 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
               <TableBody>
                 {flows.data?.map((f) => (
                   <TableRow key={f.id} data-testid={`ledger-flow-row-${f.id}`}>
-                    <TableCell>{platformName(f.platform_code)}</TableCell>
-                    <TableCell>{f.flow_date}</TableCell>
+                    <TableCell className="whitespace-nowrap">{platformName(f.platform_code)}</TableCell>
+                    <TableCell className="whitespace-nowrap">{f.flow_date}</TableCell>
                     <TableCell>
                       <Badge variant={f.direction === "inflow" ? "default" : "secondary"}>
                         {f.direction === "inflow" ? "流入" : "流出"}
@@ -238,12 +251,8 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
                     <TableCell className="max-w-[200px] truncate text-muted-foreground">{f.note || "--"}</TableCell>
                     {canWrite && (
                       <TableCell className="text-right">
-                        <Button variant="ghost" size="sm" data-testid={`ledger-flow-edit-${f.id}`} onClick={() => openEditFlow(f)}>
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="sm" data-testid={`ledger-flow-delete-${f.id}`} onClick={() => setPendingDeleteFlow(f)}>
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
+                        <RowActionButton icon={Pencil} label="编辑" testId={`ledger-flow-edit-${f.id}`} onClick={() => openEditFlow(f)} />
+                        <RowActionButton icon={Trash2} label="删除" destructive testId={`ledger-flow-delete-${f.id}`} onClick={() => setPendingDeleteFlow(f)} />
                       </TableCell>
                     )}
                   </TableRow>
@@ -255,19 +264,36 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
         </CardContent>
       </Card>
 
-      {/* 绩效口径A（draft 不请求/不渲染）。B1（#905 PR3 L2）：请求失败走 QueryErrorState
-          （失败≠空态），不把失败渲染成七个 "--" 空态。 */}
+      {/* draft 不请求/不渲染；绩效失败不能被当作收益空态。 */}
       {!isDraft &&
         (performanceQuery.isError ? (
           <QueryErrorState
             error={performanceQuery.error}
             onRetry={() => performanceQuery.refetch()}
           />
+        ) : performanceQuery.isPending ? (
+          <Card data-testid="ledger-performance-loading" aria-busy="true">
+            <CardContent className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />正在加载绩效
+            </CardContent>
+          </Card>
         ) : (
           <LedgerPerformance data={performanceQuery.data} variant={variant} />
         ))}
 
-      {/* 登记/编辑 Dialog */}
+      {/* 新增仅走批量更新；旧 Dialog 保留历史编辑路径。 */}
+      {updateDialogOpen && (
+        <LedgerUpdateDialog
+          portfolioCode={code}
+          open={updateDialogOpen}
+          onOpenChange={setUpdateDialogOpen}
+          entries={entries.data}
+          platforms={platformsData?.items}
+          isLoading={entries.isPending || platforms.isPending}
+          error={entries.isError ? entries.error : platforms.isError ? platforms.error : null}
+          onRetry={() => { entries.refetch(); platforms.refetch(); }}
+        />
+      )}
       <LedgerEntryDialog
         portfolioCode={code}
         open={entryDialogOpen}
@@ -286,7 +312,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
         open={!!pendingDeleteEntry}
         onOpenChange={(o) => !o && setPendingDeleteEntry(null)}
         title="删除市值记录"
-        description={`将删除 ${pendingDeleteEntry?.value_date} ${platformName(pendingDeleteEntry?.platform_code ?? "")} 的市值记录，删除后该日缺失、读侧回退前值。`}
+        description={`将删除 ${pendingDeleteEntry?.value_date} ${platformName(pendingDeleteEntry?.platform_code ?? "")} 的市值记录。如果该日有同平台资金进出，删除会造成配对估值缺失，使相关「较上次」及累计 TWR 无法计算；请先核对历史记录。`}
         confirmText="确认删除"
         onConfirm={() => {
           if (pendingDeleteEntry) {

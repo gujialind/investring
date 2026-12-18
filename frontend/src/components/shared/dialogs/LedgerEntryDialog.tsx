@@ -118,7 +118,7 @@ export default function LedgerEntryDialog({
           <DialogTitle>{isEdit ? "编辑市值记录" : "登记平台市值"}</DialogTitle>
           <DialogDescription>
             {isEdit
-              ? "修改该日市值/分类/备注（平台与日期不可改，改日期请删后重建）"
+              ? "修改该日市值/分类/备注（平台与日期不可改）。删除会令同日资金进出失去配对，相关收益可能无法计算；请先核对再通过「更新收益」补录正确日期。"
               : "按平台记录某日绝对市值，每平台每日一行"}
           </DialogDescription>
         </DialogHeader>

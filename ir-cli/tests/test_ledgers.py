@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 
 from ir_cli.client import APIClient
 from ir_cli.main import app
+from ir_cli.hints import get_hint
 
 
 class RecordingClient:
@@ -181,3 +182,38 @@ class TestLedgerTotals:
         result = _invoke(["ledger", "totals", "C"], client)
         assert result.exit_code == 0, result.stdout
         assert client.calls[0][3] == {}  # build_body 过滤 None
+
+
+class TestLedgerBatchUpdate:
+    def test_missing_valuation_hint_is_actionable(self):
+        hint = get_hint("LEDGER_FLOW_REQUIRES_VALUATION")
+        assert "同平台同日市值" in hint
+        assert "ir ledger update --json" in hint
+
+    def test_update_sends_entries_and_flows_atomically(self):
+        body = {
+            "value_date": "2026-01-05",
+            "entries": [{"platform_code": "PF", "market_value": 100, "asset_kind": "non_cash"}],
+            "flows": [{"platform_code": "PF", "direction": "inflow", "amount": 100}],
+        }
+        response = {"value_date": body["value_date"], "entries": [ENTRY], "flows": [FLOW], "warnings": []}
+        client = RecordingClient(response)
+        result = _invoke(["ledger", "update", "C", "--json", json.dumps(body)], client)
+        assert result.exit_code == 0, result.stdout
+        assert client.calls == [("POST", "/api/portfolios/C/ledger/updates", body, None)]
+        assert _doc(result)["data"] == response
+
+    def test_update_requires_value_date_before_request(self):
+        client = RecordingClient({})
+        result = _invoke(["ledger", "update", "C", "--json", '{"entries": [], "flows": []}'], client)
+        assert result.exit_code == 1
+        assert _doc(result)["error"]["code"] == "VALIDATION_ERROR"
+        assert client.calls == []
+
+    def test_update_surfaces_warnings(self):
+        warning = "累计撤资已超过累计注资，收益基数异常，请核对进出记录"
+        response = {"value_date": "2026-01-05", "entries": [], "flows": [], "warnings": [warning]}
+        client = RecordingClient(response)
+        result = _invoke(["ledger", "update", "C", "--json", '{"value_date": "2026-01-05", "flows": []}'], client)
+        assert result.exit_code == 0, result.stdout
+        assert _doc(result)["hints"] == [warning]

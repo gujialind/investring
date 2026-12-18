@@ -61,6 +61,7 @@ class TestLedgerProfit:
         _entry(test_db, "PLAT_A", date(2026, 1, 10), "200")
         t = compute_ledger_totals(test_db, "P_LED", as_of_date=date(2026, 1, 7))
         assert t["total_value"] == 100.0  # ≤1/7 最近一条是 1/5 的 100
+        assert t["as_of_date"] == date(2026, 1, 5)
 
     def test_outflow_reduces_net_inflow(self, test_db, port):
         _flow(test_db, "PLAT_A", date(2026, 1, 5), "inflow", "100")
@@ -91,6 +92,41 @@ class TestLedgerProfit:
         t = compute_ledger_totals(test_db, "P_LED_D")
         assert t["total_value"] is None
         assert t["total_profit"] is None
+
+
+class TestLastValuationCutoff:
+    def test_latest_by_default_excludes_post_valuation_flows(self, test_db, port):
+        _entry(test_db, "PLAT_A", date(2027, 1, 5), "100")
+        _entry(test_db, "PLAT_B", date(2027, 1, 3), "50")
+        _flow(test_db, "PLAT_A", date(2027, 1, 5), "inflow", "100")
+        _flow(test_db, "PLAT_A", date(2027, 1, 6), "outflow", "9999")
+        totals = compute_ledger_totals(test_db, "P_LED")
+        assert totals["as_of_date"] == date(2027, 1, 5)
+        assert totals["total_value"] == 150.0
+        assert totals["net_inflow"] == 100.0
+        assert totals["total_profit"] == 50.0
+        assert totals["warnings"] == []
+
+    def test_cap_uses_last_valuation_not_cap_date_for_flows(self, client, admin_headers, test_db, port):
+        _entry(test_db, "PLAT_A", date(2026, 1, 5), "100")
+        _entry(test_db, "PLAT_A", date(2026, 1, 10), "200")
+        _flow(test_db, "PLAT_A", date(2026, 1, 5), "inflow", "100")
+        _flow(test_db, "PLAT_A", date(2026, 1, 6), "inflow", "100")
+        response = client.get("/api/portfolios/P_LED/ledger/totals?as_of_date=2026-01-07", headers=admin_headers)
+        assert response.status_code == 200
+        assert response.json()["as_of_date"] == "2026-01-05"
+        assert response.json()["net_inflow"] == 100.0
+        assert response.json()["total_profit"] == 0.0
+
+    def test_cap_before_history_and_no_valuation_with_flows(self, test_db, port):
+        _flow(test_db, "PLAT_A", date(2025, 1, 1), "inflow", "100")
+        totals = compute_ledger_totals(test_db, "P_LED")
+        assert totals["as_of_date"] is None
+        assert totals["total_value"] == totals["net_inflow"] == totals["total_profit"] == 0.0
+        _entry(test_db, "PLAT_A", date(2026, 1, 5), "100")
+        totals = compute_ledger_totals(test_db, "P_LED", as_of_date=date(2026, 1, 4))
+        assert totals["as_of_date"] is None
+        assert totals["total_value"] == totals["net_inflow"] == totals["total_profit"] == 0.0
 
 
 class TestTotalsEndpointGuards:

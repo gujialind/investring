@@ -9,13 +9,28 @@ from app.models.investor import Investor
 from app.schemas.ledger import (
     LedgerEntryCreate, LedgerEntryUpdate, LedgerEntryResponse,
     LedgerFlowCreate, LedgerFlowUpdate, LedgerFlowResponse, LedgerFlowWriteResponse,
-    LedgerTotalsResponse,
+    LedgerTotalsResponse, LedgerUpdateCreate, LedgerUpdateResponse,
 )
 from app.services import ledger_service
 from app.services.ledger_profit_service import compute_ledger_totals
 from app.services.null_guard import reject_explicit_nulls
 
 router = APIRouter()
+
+
+@router.post("/{code}/ledger/updates", response_model=LedgerUpdateResponse)
+def create_update(
+    code: str, body: LedgerUpdateCreate,
+    db: Session = Depends(get_db), current_user: Investor = Depends(get_current_admin),
+):
+    result = ledger_service.create_update(
+        db, portfolio_code=code, value_date=body.value_date,
+        entries=[entry.model_dump() for entry in body.entries],
+        flows=[flow.model_dump() for flow in body.flows], created_by=current_user.code,
+    )
+    response = LedgerUpdateResponse.model_validate(result)
+    db.commit()
+    return response
 
 
 # ---- 市值台账 ledger_entry ----
@@ -31,8 +46,7 @@ def create_entry(
         asset_kind=body.asset_kind, note=body.note, created_by=current_user.code,
     )
     db.commit()
-    db.refresh(entry)
-    return entry
+    return ledger_service.entry_with_return(db, entry)
 
 
 @router.get("/{code}/ledger/entries", response_model=List[LedgerEntryResponse])
@@ -57,8 +71,7 @@ def update_entry(
         note=updates["note"] if "note" in updates else ledger_service.UNSET,
     )
     db.commit()
-    db.refresh(entry)
-    return entry
+    return ledger_service.entry_with_return(db, entry)
 
 
 @router.delete("/{code}/ledger/entries/{entry_id}")

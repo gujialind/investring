@@ -20,6 +20,19 @@ def _list_output(result: dict, resource: str, fields: Optional[str], full: bool)
     success(data=project_fields(result["data"], effective))
 
 
+@app.command("update")
+def update(
+    code: str = typer.Argument(..., help="组合代码"),
+    json_body: str = typer.Option(..., "--json", help="批量更新 JSON：value_date、entries、flows"),
+):
+    """一次登记多平台市值和本金进出，任一条失败整体回滚"""
+    body = resolve_body(json_body, required=("value_date",))
+    client = APIClient.from_config()
+    result = client.post(f"/api/portfolios/{code}/ledger/updates", json_data=body)
+    data = result["data"]
+    success(data=data, hints=data.get("warnings") or None)
+
+
 # ---- 市值台账 entry ----
 
 @app.command("entry-list")
@@ -117,7 +130,7 @@ def flow_add(
     note: Optional[str] = typer.Option(None, "--note", help="备注"),
     json_body: Optional[str] = typer.Option(None, "--json", help="完整 JSON 请求体，优先于逐项参数"),
 ):
-    """登记本金进出（仅 active 台账型放行；净入金为负时响应附 warning，不静默）"""
+    """登记本金进出，须先有同平台同日市值；多平台同时更新可用 ledger update"""
     client = APIClient.from_config()
     body = resolve_body(
         json_body,
@@ -174,7 +187,7 @@ def flow_delete(
 @app.command("totals")
 def totals(
     code: str = typer.Argument(..., help="组合代码"),
-    as_of_date: Optional[str] = typer.Option(None, "--as-of-date", help="汇总截止日 YYYY-MM-DD（默认业务今天）"),
+    as_of_date: Optional[str] = typer.Option(None, "--as-of-date", help="估值日期上限 YYYY-MM-DD（默认最后估值日）"),
 ):
     """查询台账收益汇总（当前市值/净入金/累计收益；收益=市值−净入金，step-forward）"""
     client = APIClient.from_config()

@@ -116,7 +116,7 @@ export default function LedgerFlowDialog({
         <DialogHeader>
           <DialogTitle>{isEdit ? "编辑本金进出" : "登记本金进出"}</DialogTitle>
           <DialogDescription>
-            {isEdit ? "修改该笔进出（平台不可改）" : "记录本金流入/流出，同平台同日可多笔"}
+            {isEdit ? "修改该笔进出（平台不可改）。保持原日期可纠正金额、方向与备注；改期需目标日期有同平台市值，请先通过「更新收益」补录。" : "记录本金流入/流出，同平台同日可多笔"}
           </DialogDescription>
         </DialogHeader>
 

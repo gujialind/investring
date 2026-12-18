@@ -8,7 +8,7 @@ service 只抛领域异常、不 commit（可 flush）。
 import logging
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -208,24 +208,54 @@ def list_entries(db: Session, portfolio_code: str, platform_code: Optional[str] 
     query = db.query(LedgerEntry).filter(LedgerEntry.portfolio_code == portfolio_code)
     if platform_code:
         query = query.filter(LedgerEntry.platform_code == platform_code)
-    return query.order_by(LedgerEntry.value_date.asc(), LedgerEntry.platform_code.asc()).all()
+    entries = query.order_by(LedgerEntry.value_date.asc(), LedgerEntry.platform_code.asc()).all()
+    flow_query = db.query(LedgerFlow).filter(LedgerFlow.portfolio_code == portfolio_code)
+    if platform_code:
+        flow_query = flow_query.filter(LedgerFlow.platform_code == platform_code)
+    from app.services.ledger_profit_service import ledger_entry_returns
+    returns = ledger_entry_returns(entries, flow_query.all())
+    for entry in entries:
+        for key, value in returns[entry.id].items():
+            setattr(entry, key, value)
+    return entries
+
+
+def entry_with_return(db: Session, entry: LedgerEntry) -> LedgerEntry:
+    """单条写入回执复用列表读侧，不返回伪造空收益。"""
+    return next(row for row in list_entries(db, entry.portfolio_code, entry.platform_code)
+                if row.id == entry.id)
 
 
 # ---- ledger_flow ----
+
+
+def _require_flow_valuation(db: Session, portfolio_code: str, platform_code: str, flow_date: date) -> None:
+    if not db.query(LedgerEntry.id).filter(
+        LedgerEntry.portfolio_code == portfolio_code,
+        LedgerEntry.platform_code == platform_code,
+        LedgerEntry.value_date == flow_date,
+    ).first():
+        raise BusinessError(
+            "LEDGER_FLOW_REQUIRES_VALUATION",
+            f"平台 {platform_code} 在 {flow_date} 缺少市值记录，请先录入同日市值再记录本金进出",
+            details={"platform_code": platform_code, "value_date": flow_date.isoformat()},
+        )
+
 
 def _flow_warnings(db: Session, portfolio_code: str) -> List[str]:
     from app.services.ledger_profit_service import compute_ledger_totals
     return compute_ledger_totals(db, portfolio_code).get("warnings", [])
 
 
-def create_flow(
+def _create_flow_row(
     db: Session, *, portfolio_code: str, platform_code: str, flow_date: date,
     direction: str, amount, note: Optional[str] = None, created_by: Optional[str] = None,
-) -> dict:
+) -> LedgerFlow:
     _get_ledger_portfolio(db, portfolio_code, require_active=True)
     _validate_platform(db, platform_code)
     _validate_direction(direction)
     amt = _validate_flow_amount(amount)
+    _require_flow_valuation(db, portfolio_code, platform_code, flow_date)
     flow = LedgerFlow(
         portfolio_code=portfolio_code, platform_code=platform_code,
         flow_date=flow_date, direction=direction, amount=amt,
@@ -237,6 +267,17 @@ def create_flow(
         db, action=ACTION_CREATE, resource_type=RESOURCE_LEDGER_FLOW,
         resource_id=str(flow.id), resource_name=f"{portfolio_code}/{platform_code}/{flow_date}",
         new_value=_flow_payload(flow),
+    )
+    return flow
+
+
+def create_flow(
+    db: Session, *, portfolio_code: str, platform_code: str, flow_date: date,
+    direction: str, amount, note: Optional[str] = None, created_by: Optional[str] = None,
+) -> dict:
+    flow = _create_flow_row(
+        db, portfolio_code=portfolio_code, platform_code=platform_code, flow_date=flow_date,
+        direction=direction, amount=amount, note=note, created_by=created_by,
     )
     return {"flow": flow, "warnings": _flow_warnings(db, portfolio_code)}
 
@@ -253,7 +294,8 @@ def update_flow(
     if not flow:
         raise NotFoundError("NOT_FOUND", "台账进出记录不存在")
     old = _flow_payload(flow)
-    if flow_date is not None:
+    if flow_date is not None and flow_date != flow.flow_date:
+        _require_flow_valuation(db, portfolio_code, flow.platform_code, flow_date)
         flow.flow_date = flow_date
     if direction is not None:
         _validate_direction(direction)
@@ -284,6 +326,26 @@ def delete_flow(db: Session, *, flow_id: int, portfolio_code: str) -> None:
         old_value=_flow_payload(flow),
     )
     db.delete(flow)
+
+
+def create_update(
+    db: Session, *, portfolio_code: str, value_date: date,
+    entries: Sequence[dict], flows: Sequence[dict], created_by: Optional[str] = None,
+) -> dict:
+    """同日市值与本金一次更新；先 flush 市值，任一失败交由会话拥有者整体回滚。"""
+    _get_ledger_portfolio(db, portfolio_code, require_active=True)
+    if not entries and not flows:
+        raise BusinessError("INVALID_PARAM", "市值记录和本金进出不能同时为空")
+    new_entries = [create_entry(db, portfolio_code=portfolio_code, value_date=value_date,
+                                created_by=created_by, **entry) for entry in entries]
+    new_flows = [_create_flow_row(db, portfolio_code=portfolio_code, flow_date=value_date,
+                                  created_by=created_by, **flow) for flow in flows]
+    # 在所有流水录完后统一计算回执，避免市值回执遗漏本次同日流水。
+    rows = {row.id: row for row in list_entries(db, portfolio_code)} if new_entries else {}
+    return {
+        "value_date": value_date, "entries": [rows[entry.id] for entry in new_entries],
+        "flows": new_flows, "warnings": _flow_warnings(db, portfolio_code),
+    }
 
 
 def list_flows(db: Session, portfolio_code: str, platform_code: Optional[str] = None) -> List[LedgerFlow]:

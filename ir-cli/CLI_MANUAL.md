@@ -1804,9 +1804,23 @@ ir dividend-config remove <ID> --yes
 
 平台市值台账型组合（`kind=ledger`，issue #905）的市值登记与本金进出读写 + 收益汇总，与 REST `/api/portfolios/{code}/ledger/*` 同口径。创建与激活在 `ir portfolio` 命令组（`ir portfolio create --kind ledger --owner-investor-code <投资人>` → `ir portfolio activate <CODE>`）。写侧 admin、读侧登录用户；`draft` 不可预录（S3，须先激活）；净入金为负时响应附 `warnings`（S4，不静默）。
 
+#### `ir ledger update`
+
+一次登记多平台市值与本金进出，整批共用一个自然日；任一校验失败整体回滚。同平台同日已有市值不覆盖，仍通过历史记录修改。
+
+```bash
+ir ledger update <CODE> --json '{"value_date":"2026-01-05","entries":[{"platform_code":"PF","market_value":100,"asset_kind":"non_cash"}],"flows":[{"platform_code":"PF","direction":"inflow","amount":100}]}'
+```
+
+| 参数 | 默认值 | 说明 |
+|------|:------:|------|
+| `--json` | — | 完整批量请求（必填）：`value_date`、`entries`、`flows`；无资金进出时 `flows` 为空数组 |
+
+至少有一条市值或流水；流水必须有同平台同日市值（同批提交或已存在），否则 `LEDGER_FLOW_REQUIRES_VALUATION`。已有同日市值时可仅登记流水；现金类仍需登记市值，不计算「较上次」收益率。
+
 #### `ir ledger entry-list`
 
-查询台账市值记录（每平台每日一行，非分页列表）。
+查询台账市值记录（每平台每日一行，非分页列表）。默认摘要含「较上次」收益率 `prev_return`、上一记录日 `prev_value_date` 与不可算原因 `prev_return_reason`；现金类、首条、基数异常或流水缺配对估值时收益率为 `null`。
 
 ```bash
 ir ledger entry-list <CODE> [--platform-code <平台代码>] [--fields <字段>] [--full]
@@ -1872,7 +1886,7 @@ ir ledger flow-list <CODE> [--platform-code <平台代码>] [--fields <字段>] 
 
 #### `ir ledger flow-add`
 
-登记本金进出（仅 `active` 台账型放行；净入金为负时响应附 `warnings`）。
+登记本金进出（仅 `active` 台账型放行；净入金为负时响应附 `warnings`）。必须先有同平台同日市值，否则返回 `LEDGER_FLOW_REQUIRES_VALUATION`；需要同时登记市值与流水时使用 `ir ledger update`。
 
 ```bash
 ir ledger flow-add <CODE> --platform-code <平台代码> --flow-date <YYYY-MM-DD> --direction <inflow|outflow> --amount <金额> [--note <备注>]
@@ -1888,7 +1902,7 @@ ir ledger flow-add <CODE> --platform-code <平台代码> --flow-date <YYYY-MM-DD
 
 #### `ir ledger flow-update`
 
-修改某笔进出（平台不可改；写侧留痕）。
+修改某笔进出（平台不可改；写侧留痕）。真正改期时须有目标日同平台市值；历史缺市值流水未改日期的金额、方向、备注编辑仍允许，收益读侧继续披露断链。
 
 ```bash
 ir ledger flow-update <CODE> <FLOW_ID> [--flow-date <YYYY-MM-DD>] [--direction <inflow|outflow>] [--amount <金额>] [--note <备注>]
@@ -1923,9 +1937,9 @@ ir ledger totals <CODE> [--as-of-date <YYYY-MM-DD>]
 
 | 参数 | 默认值 | 说明 |
 |------|:------:|------|
-| `--as-of-date` | 业务今天 | 汇总截止日 YYYY-MM-DD |
+| `--as-of-date` | 最后估值日 | 估值日期上限 YYYY-MM-DD；实际截至日取不晚于该上限的最后估值日 |
 
-> **口径**：`draft` 各值 `null`；`active` 无记录→市值/收益 `0`（见[台账收益口径](../docs/rules/rule-ledger-portfolio.md)）；`net_inflow` 可为负（撤资>注资），为负时 `warnings` 告警。绩效（区间收益/年化，口径A）见 `ir portfolio performance <CODE>`。
+> **口径**：`draft` 各值 `null`；`active` 无记录→市值/收益 `0`（见[台账收益口径](../docs/rules/rule-ledger-portfolio.md)）；`net_inflow` 可为负（撤资>注资），为负时 `warnings` 告警。绩效（MWR 年化 / 累计原子链式 TWR）见 `ir portfolio performance <CODE>`，截至日期为 `as_of_date`，断链原因见 `twr_chained_reason`；台账六窗字段恒为 `null`。
 
 ---
 
