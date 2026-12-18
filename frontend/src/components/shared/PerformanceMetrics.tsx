@@ -53,9 +53,11 @@ function Metric({
  * #944 Phase 7.2：桌面宿主改为通栏绩效段，lg 起三列、窄屏两列。
  */
 export default function PerformanceMetrics({ data, variant = "desktop", presentation = "card" }: PerformanceMetricsProps) {
-  const isLedger = presentation === "ledger" && variant === "desktop";
+  const isLedger = presentation === "ledger";
   const gridCls = isLedger
-    ? "grid grid-cols-2 gap-x-6 lg:grid-cols-3"
+    ? variant === "mobile"
+      ? "grid grid-cols-2 gap-x-4"
+      : "grid grid-cols-2 gap-x-6 lg:grid-cols-3"
     : variant === "mobile"
       ? "grid grid-cols-2 gap-2"
       : "grid grid-cols-2 gap-3 lg:grid-cols-3";

@@ -147,6 +147,8 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect(area).not.toContainText('暂无持仓记录');
     const retry = area.getByRole('button', { name: '重试' });
     await expect(retry).toBeVisible();
+    // #1141：失败态不挂累计收益说明触点（移动标题 ⓘ 与桌面表头 ⓘ 均随数据渲染，空/失败态收敛）
+    await expect(area.getByRole('button', { name: '查看累计收益说明' })).toHaveCount(0);
     const refetched = page.waitForRequest(
       (r) => r.method() === 'GET' && /holdings\/by-product/.test(r.url()),
       { timeout: 10_000 },
@@ -233,8 +235,9 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       await expect(productRow.getByTestId('holding-ratio-value')).toHaveText(/\d+\.\d%/);
     }
 
+    // #1141：移动 ⓘ 上移到「持仓明细」标题右侧（行级零 ⓘ），桌面仍在账表表头
     const tipScope = isMobile
-      ? productRow
+      ? page.getByTestId('portfolio-holdings')
       : page.getByTestId('holding-product-table').filter({ hasText: '沪深300ETF' });
     const tipTrigger = tipScope.getByRole('button', { name: '查看累计收益说明' });
     const tipContent = page.getByTestId('info-tip-content');
@@ -244,9 +247,13 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     expect(tipBox!.width, '累计收益说明触点至少 44px 宽').toBeGreaterThanOrEqual(44);
     expect(tipBox!.height, '累计收益说明触点至少 44px 高').toBeGreaterThanOrEqual(44);
     if (isMobile) {
-      const totalValueBox = await totalValue.boundingBox();
-      expect(totalValueBox).not.toBeNull();
-      expect(tipBox!.y + tipBox!.height, '说明触点不得覆盖下方收益值').toBeLessThanOrEqual(totalValueBox!.y + 1);
+      await expect(
+        page.getByTestId('holding-product-card').getByRole('button', { name: '查看累计收益说明' }),
+        '移动产品行不得再渲染行级 ⓘ',
+      ).toHaveCount(0);
+      const rowBox = await productRow.boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(tipBox!.y + tipBox!.height, '标题说明触点不得覆盖首个产品行').toBeLessThanOrEqual(rowBox!.y + 1);
     }
     await expect(page.getByText('累计收益含已卖出实现盈亏', { exact: true })).toHaveCount(0);
     const pageUrl = page.url();
@@ -543,6 +550,9 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     if (isMobile) {
       await expect(inTransit).toContainText('占比');
       await expect(page.getByTestId('holding-intransit-row')).toHaveCount(0);
+      // #1141：在途聚合去卡为分隔线行（页面底色、无圆角）
+      await expect(inTransit).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(inTransit).toHaveCSS('border-radius', '0px');
     } else {
       await expect(page.getByTestId('holding-intransit-card')).toHaveCount(0);
       const table = page.getByTestId('holding-product-table');
@@ -610,6 +620,9 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     if (testInfo.project.name === 'mobile') {
       await expect(platformRow).toContainText('持仓市值');
       await expect(platformRow).toContainText('持有收益');
+      // #1141：平台卡去卡为分隔线行（页面底色、无圆角）
+      await expect(platformRow).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(platformRow).toHaveCSS('border-radius', '0px');
     } else {
       const table = page.getByTestId('holding-platform-table');
       await expect(table.getByRole('columnheader')).toHaveText([

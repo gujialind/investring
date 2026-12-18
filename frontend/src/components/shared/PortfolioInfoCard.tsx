@@ -23,7 +23,7 @@ export default function PortfolioInfoCard({
   variant?: "desktop" | "mobile";
   presentation?: "card" | "ledger";
 }) {
-  const isLedger = presentation === "ledger" && variant === "desktop";
+  const isLedger = presentation === "ledger";
   const Container = isLedger ? "section" : Card;
   const Header = isLedger ? "div" : CardHeader;
   const Content = isLedger ? "div" : CardContent;

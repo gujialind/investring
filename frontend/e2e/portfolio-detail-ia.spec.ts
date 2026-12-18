@@ -11,6 +11,7 @@ import {
   isolatedPortfolioCode,
   nearestTradingDay,
   openAppAndAuth,
+  openFilterPanelIfMobile,
   portfolioPath,
 } from './helpers';
 
@@ -88,14 +89,21 @@ function pendingRows(page: Page, kind: PendingKind) {
     .locator(`[data-testid="portfolio-pending-transaction"][data-kind="${kind}"]`);
 }
 
+/** portfolioPath 恒返回桌面路径；mobile project 经 proxy 落 /m，href/URL 断言须带同前缀。 */
+function detailPrefix(page: Page): string {
+  return new URL(page.url()).pathname.startsWith('/m/') ? '/m' : '';
+}
+
 /** 只拦详情页 GET 列表；子页读取交给后续 route.fetch/真实后端，所有处理端点均不拦截。 */
 async function mockPendingPreview(page: Page, lists: PendingLists) {
   const requests: Record<PendingKind, URL[]> = { subscription: [], trade: [], event: [] };
+  const detailPath = portfolioPath(E2E_ACTIVE);
   for (const kind of PENDING_KINDS) {
     await page.route((url) => url.pathname === PENDING_PATHS[kind], async (route) => {
       const url = new URL(route.request().url());
+      const pathname = new URL(page.url()).pathname;
       if (route.request().method() !== 'GET' ||
-          new URL(page.url()).pathname !== portfolioPath(E2E_ACTIVE) ||
+          (pathname !== detailPath && pathname !== `/m${detailPath}`) ||
           url.searchParams.get('portfolio_code') !== E2E_ACTIVE) {
         await route.fallback();
         return;
@@ -144,7 +152,7 @@ async function expectLedgerSurface(root: Locator) {
   await expect(root).toHaveCSS('box-shadow', 'none');
 }
 
-test('活跃组合详情：桌面单列账本连续纵滚，移动保持原顺序且无桌面入口', async ({
+test('活跃组合详情：双端账本连续纵滚，移动单列同序且无桌面入口', async ({
   page,
 }, testInfo) => {
   await gotoPortfolioDetail(page, E2E_ACTIVE);
@@ -259,15 +267,46 @@ test('活跃组合详情：桌面单列账本连续纵滚，移动保持原顺�
       'portfolio-detail-nav',
       'portfolio-detail-holdings',
       'portfolio-detail-performance',
+      'portfolio-detail-pending',
       'portfolio-info-card',
     ]);
     await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
-    await expect(page.getByTestId('portfolio-detail-pending')).toHaveCount(0);
-    await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
+
+    // #1141：移动与桌面同构账本——各段透明底、无圆角无投影、段首粗分隔线
+    await expect(page.getByTestId('portfolio-detail-ledger')).toHaveCount(1);
+    const sectionRoots = [
+      page.getByTestId('portfolio-detail-stats').locator(':scope > :first-child'),
+      page.getByTestId('asset-composition-card'),
+      page.getByTestId('portfolio-nav-trend-card'),
+      page.getByTestId('portfolio-holdings'),
+      page.getByTestId('portfolio-detail-performance').locator(':scope > :first-child'),
+      page.getByTestId('portfolio-pending-transactions'),
+      page.getByTestId('portfolio-info-card'),
+    ];
+    for (const root of sectionRoots) {
+      await expectLedgerSurface(root);
+      await expect(root).toHaveCSS('border-top-width', '2px');
+    }
+    // 移动金额登记档不随账本化抬高（visual-spec §5：18px）
+    await expect(page.getByTestId('portfolio-stat-total_value')).toHaveCSS('font-size', '18px');
+
+    // ⓘ 只保留「持仓明细」标题一处（按产品视图），行级零 ⓘ；平台视图无累计收益列 → 无 ⓘ
+    const holdingsTips = page.getByTestId('portfolio-holdings')
+      .getByRole('button', { name: '查看累计收益说明' });
+    await expect(holdingsTips).toHaveCount(1);
+    await expect(
+      page.getByTestId('holding-product-card').getByRole('button', { name: '查看累计收益说明' }),
+    ).toHaveCount(0);
+    const platformTab = page.getByTestId('holdings-tab-platform');
+    // webkit 首击 tab 的滚动竞态放置，同 portfolio-holdings-view.spec.ts::clickViewTab
+    await platformTab.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await platformTab.click();
+    await expect(page).toHaveURL(/[?&]view=platform/);
+    await expect(holdingsTips).toHaveCount(0);
   }
 });
 
-test('组合信息卡只读展示成立日期、类型、状态与代码，桌面待办替换入口但保留投资人视图', async ({
+test('组合信息卡只读展示成立日期、类型、状态与代码，双端待办替换入口但保留投资人视图', async ({
   page,
 }, testInfo) => {
   await gotoPortfolioDetail(page, E2E_ACTIVE);
@@ -309,6 +348,14 @@ test('组合信息卡只读展示成立日期、类型、状态与代码，桌�
     await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
   } else {
     await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
+    // #1141：移动同样渲染待确认事务段；?tab=investors 视图与桌面镜像不渲染
+    const pending = page.getByTestId('portfolio-detail-pending');
+    await expect(pending.getByTestId('portfolio-pending-transactions')).toBeVisible();
+    await expect(pending.getByText('待确认事务', { exact: true })).toBeVisible();
+
+    await page.goto(`${portfolioPath(E2E_ACTIVE)}?tab=investors`);
+    await expect(page).toHaveURL(/[?&]tab=investors/);
+    await expect(page.getByTestId('portfolio-investors-cards')).toBeVisible();
     await expect(page.getByTestId('portfolio-detail-pending')).toHaveCount(0);
     await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
   }
@@ -332,12 +379,15 @@ test('草稿组合不伪造成立日期或空持仓段，只保留口径卡', as
   await expect(page.getByTestId('portfolio-detail-performance')).toHaveCount(0);
   await expect(page.getByTestId('portfolio-detail-pending')).toHaveCount(0);
   await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
+  // 草稿不进入账本形态（#1141：draft 保持卡片式口径卡）
+  await expect(page.getByTestId('portfolio-detail-ledger')).toHaveCount(0);
   if (testInfo.project.name === 'chromium') {
     await expect(page.getByTestId('portfolio-detail-links').getByRole('link', { name: '投资人' })).toBeVisible();
     await expect(page.getByTestId('portfolio-detail-links').getByRole('link', { name: '交易记录' })).toHaveCount(0);
   } else {
     await expect(page.getByTestId('portfolio-detail-stats')).toHaveCount(0);
     await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
+    await expect(card).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   }
 });
 
@@ -356,13 +406,12 @@ test('台账型组合仍走既有台账视图，不新增净值型待确认事�
   await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
 });
 
-test.describe('桌面普通净值型组合详情：待确认事务（#992）', () => {
-  test.skip(({ isMobile }) => isMobile, '功能确实缺：移动组合详情不渲染桌面待确认事务段');
-
+test.describe('普通净值型组合详情：待确认事务（#992 桌面 / #1141 移动，双端真跑）', () => {
   test('三类 pending 合并展示，查询无日期过滤，金额与份额单位及去处理链接正确', async ({ page }) => {
     const lists = pendingPreviewFixtures();
     const requests = await mockPendingPreview(page, lists);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const prefix = detailPrefix(page);
     const root = page.getByTestId('portfolio-detail-pending').getByTestId('portfolio-pending-transactions');
     await expect(root.getByText('待确认事务', { exact: true })).toBeVisible();
     await expect(root.getByTestId('portfolio-pending-transaction')).toHaveCount(6);
@@ -379,7 +428,7 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
       const rows = pendingRows(page, kind);
       for (let index = 0; index < lists[kind].items.length; index += 1) {
         await expect(rows.nth(index).getByRole('link', { name: /去处理$/ })).toHaveAttribute(
-          'href', `${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`,
+          'href', `${prefix}${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`,
         );
       }
     }
@@ -417,7 +466,7 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
     await expect(root.getByRole('button', { name: /确认/ })).toHaveCount(0);
   });
 
-  test('三类去处理进入真实列表，初值仅待确认且没有默认一年日期范围', async ({ page }) => {
+  test('三类去处理进入真实列表，初值仅待确认且没有默认一年日期范围', async ({ page }, testInfo) => {
     const targetReads: Record<PendingKind, URL[]> = { subscription: [], trade: [], event: [] };
     // 下层 route 原样转发种子列表；上层 mock 仅提供详情页展示，不接管子页/preview/confirm。
     for (const kind of PENDING_KINDS) {
@@ -435,6 +484,7 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
     await mockPendingPreview(page, pendingPreviewFixtures());
     for (const kind of PENDING_KINDS) {
       await gotoPortfolioDetail(page, E2E_ACTIVE);
+      const prefix = detailPrefix(page);
       const link = pendingRows(page, kind).first().getByRole('link', { name: /去处理$/ });
       await expect(link).toBeVisible();
       const fetched = page.waitForResponse((response) => {
@@ -443,11 +493,13 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
           url.searchParams.get('portfolio_code') === E2E_ACTIVE && url.searchParams.get('page_size') !== '5';
       });
       await link.click();
-      await expect(page).toHaveURL(`${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`);
+      await expect(page).toHaveURL(`${prefix}${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`);
       const response = await fetched;
       expect(response.ok(), `${kind} 子页必须读取真实后端`).toBe(true);
       const body = await response.json() as { items: { status: string }[] };
       expect(body.items.every((item) => item.status === 'pending')).toBe(true);
+      // 移动筛选栏折叠成 sheet，状态控件须展开后可见
+      await openFilterPanelIfMobile(page, testInfo);
       await expect(page.getByRole('combobox').filter({ hasText: /^待确认$/ })).toBeVisible();
       expect(targetReads[kind].length).toBeGreaterThan(0);
       for (const request of targetReads[kind]) {
@@ -477,8 +529,9 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
     await page.goto(`/portfolio/${code}`);
     await expect(pendingRows(page, 'subscription')).toHaveCount(1);
     await expect(pendingRows(page, 'subscription')).toContainText('¥1,234.56');
+    const prefix = detailPrefix(page);
     await pendingRows(page, 'subscription').getByRole('link', { name: /去处理$/ }).click();
-    await expect(page).toHaveURL(`/portfolio/${code}/subscriptions?status=pending`);
+    await expect(page).toHaveURL(`${prefix}/portfolio/${code}/subscriptions?status=pending`);
     const previewed = page.waitForResponse((response) =>
       response.request().method() === 'GET' &&
       new URL(response.url()).pathname === `/api/subscriptions/${subscription.id}/preview`,
@@ -500,6 +553,8 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
     expect(confirmation.ok()).toBe(true);
     expect((await confirmation.json() as Subscription).status).toBe('confirmed');
     await expect(dialog).toHaveCount(0);
+    // 移动成功 toast（top-right、近全宽）会盖住返回 crumb，等其自动消退再点（cash-flows 同口径）
+    await expect(page.getByTestId('toast-card')).toHaveCount(0, { timeout: 15_000 });
     const refetched = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return response.request().method() === 'GET' && url.pathname === PENDING_PATHS.subscription &&
@@ -556,6 +611,7 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
     lists.event.total = 6;
     await mockPendingPreview(page, lists);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const prefix = detailPrefix(page);
     const root = page.getByTestId('portfolio-pending-transactions');
     await expect(root.getByTestId('portfolio-pending-transaction')).toHaveCount(5);
     for (const [kind, remaining] of [
@@ -564,7 +620,7 @@ test.describe('桌面普通净值型组合详情：待确认事务（#992）', (
       const remainder = root.getByRole('link', { name: new RegExp(`查看其余\\s*${remaining}\\s*条`) });
       await expect(remainder).toBeVisible();
       await expect(remainder).toHaveAttribute(
-        'href', `${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`,
+        'href', `${prefix}${portfolioPath(E2E_ACTIVE, PENDING_SUBPAGES[kind])}?status=pending`,
       );
     }
     await expect(root.getByText('暂无待确认事务', { exact: true })).toHaveCount(0);

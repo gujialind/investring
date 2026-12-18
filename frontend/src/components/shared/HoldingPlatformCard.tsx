@@ -26,7 +26,7 @@ export default function HoldingPlatformCard({
   return (
     <div
       data-testid="holding-platform-card"
-      className="rounded-lg border border-border bg-card px-4 py-3"
+      className="px-1 py-3"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold truncate">
