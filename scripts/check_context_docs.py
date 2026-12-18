@@ -112,13 +112,9 @@ DOC_BASES = (
     "frontend/", "frontend/src/", "frontend/src/lib/", "frontend/src/components/shared/",
     "ir-cli/", "ir-cli/ir_cli/", "ir-cli/tests/",
 )
-# Tier2 升级判据（写死，避免 warning 永久化）：观察期内每条 Tier2 warning 都须复核并记为
-# 「真漂移 / 假红」；**假红为 0 时同批升级为判红**并回填 #1048 正文；若存在假红，先修归一化
-# 规则再升级，不得靠扩大豁免清单让检查变绿（同 #1037 口径）。
-TIER2_UPGRADE = (
-    "观察期每条 Tier2 warning 复核为「真漂移 / 假红」；假红为 0 时同批升级为判红；"
-    "有假红则先修归一化规则，禁止靠扩大豁免清单变绿。"
-)
+# Tier2 判红（#1048 收尾 SPEC v1.1）：观察期台账 32 条复核 = 30 条解释器假红 + 2 条真漂移，
+# 假红随 #1131/#1140 归一化修复清零后，按原定升级判据把 Tier2 五类发现全部升入 errors 并影响
+# 退出码；结论与证据见 #1048 收尾节。若再出现批量假红，先修归一化规则，不得靠扩大豁免清单变绿。
 
 # ── 规则单元切片（#1061 Phase 2 试点）───────────────────────────────────────
 RULE_DIR = "docs/rules/"
@@ -402,22 +398,24 @@ def write_lock(root: Path, entries: dict) -> Path:
     return path
 
 
-def stale_warnings(entries: dict, lock) -> list[str]:
-    """Tier2：指纹陈旧只出 `::warning::`，第一阶段不判红。"""
+def tier2_errors(entries: dict, lock) -> list[str]:
+    """Tier2：指纹基线五类发现一律判红，进入 errors 通道并影响退出码（#1048）。"""
     if lock is None:
-        return [f"::warning:: 源码锚点指纹尚无基线（{LOCKFILE} 缺失）；运行 python scripts/check_context_docs.py --refresh-anchors 建立"]
+        return [f"源码锚点指纹尚无基线（{LOCKFILE} 缺失）；运行 python scripts/check_context_docs.py --refresh-anchors 建立"]
     if lock == "invalid":
-        return [f"::warning:: {LOCKFILE} 无法解析；请运行 --refresh-anchors 重新生成，不要手工编辑"]
+        return [f"{LOCKFILE} 无法解析；请运行 --refresh-anchors 重新生成，不要手工编辑"]
     recorded = lock["anchors"]
     if lock.get("selfCheck") != lock_self_check(recorded):
-        return [f"::warning:: {LOCKFILE} 被手工编辑（selfCheck 不匹配）；请运行 --refresh-anchors 重新生成"]
-    warnings = []
+        return [f"{LOCKFILE} 被手工编辑（selfCheck 不匹配）；请运行 --refresh-anchors 重新生成"]
+    errors = []
     for key, value in sorted(entries.items()):
         if key not in recorded:
-            warnings.append(f"::warning:: 新增源码锚点无指纹基线：{key}；复核正文后运行 --refresh-anchors")
+            errors.append(f"新增源码锚点无指纹基线：{key}；复核正文后运行 --refresh-anchors")
         elif recorded[key] != value:
-            warnings.append(f"::warning:: 锚点绑定内容已变，需复核正文：{key}")
-    return warnings
+            errors.append(
+                f"锚点绑定内容已变，需复核正文：{key}；复核正文后运行 python scripts/check_context_docs.py --refresh-anchors"
+            )
+    return errors
 
 
 def parse_frontmatter(text: str):
@@ -616,7 +614,7 @@ def report(root: Path = REPO_ROOT) -> tuple[list[str], list[str], dict]:
     errors.extend(check_service_slices(root, texts, links))
     anchor_errors, entries = check_anchors(root, texts)
     errors.extend(anchor_errors)
-    return errors, stale_warnings(entries, load_lock(root)), entries
+    return errors, tier2_errors(entries, load_lock(root)), entries
 
 
 def unreachable_rules(root: Path, texts: dict, links: dict) -> list[str]:
@@ -661,8 +659,9 @@ def main(argv=None) -> int:
     parser.add_argument("--root", default=str(REPO_ROOT), help="仓库根目录")
     args = parser.parse_args(argv)
     root = Path(args.root).resolve()
-    errors, warnings, entries = report(root)
+    errors, tier2, entries = report(root)
     if args.refresh_anchors:
+        # 刷新门只认 Tier1 及既有硬错误：Tier2 发现正是 --refresh-anchors 要修复的对象，不得阻止刷新。
         if errors:
             print("\n".join(errors), file=sys.stderr)
             print("存在判红项，拒绝在错误状态上刷新指纹基线", file=sys.stderr)
@@ -670,14 +669,13 @@ def main(argv=None) -> int:
         path = write_lock(root, entries)
         print(f"Anchor fingerprints refreshed: {path.relative_to(root).as_posix()} ({len(entries)} anchors)")
         return 0
+    errors = [*errors, *tier2]
     if args.json:
         print(json.dumps(
-            {"ok": not errors, "errors": errors, "warnings": warnings, "anchors": len(entries)},
+            {"ok": not errors, "errors": errors, "warnings": [], "anchors": len(entries)},
             ensure_ascii=False, indent=2,
         ))
         return 1 if errors else 0
-    for warning in warnings:
-        print(warning)
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
