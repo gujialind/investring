@@ -75,6 +75,9 @@ const FILTER_DRAFT_DEFAULT_PATH = portfolioPath(E2E_ACTIVE, 'trades');
 const CASH_FLOW_STATUS_FIXTURE_CODE = 'VIS965CASH';
 const CASH_FLOW_STATUS_PATH = portfolioPath(CASH_FLOW_STATUS_FIXTURE_CODE, 'cash-flows');
 const LEDGER_FIXTURE_CODE = 'VIS1086';
+// 台账目检夹具契约（与 ledger-portfolio 场景造数一致）：3 个估值日 × 2 平台 = 6 行市值、本金 3 笔。
+const LEDGER_FIXTURE_ENTRIES = 6;
+const LEDGER_FIXTURE_FLOWS = 3;
 
 /** --path 可带查询串，故一律按 URL 解析；相对路径以占位 base 补全 */
 function parseUrl(path) {
@@ -297,9 +300,24 @@ async function runScenario(page, scenario, device) {
         if (!update.ok()) throw new Error(`台账目检批量更新失败: ${update.status()} ${await update.text()}`);
       }
     } else {
-      const response = await create.json();
-      if (create.status() !== 400 || response.detail?.error !== 'ALREADY_EXISTS') {
-        throw new Error(`台账目检建组合失败: ${create.status()} ${JSON.stringify(response)}`);
+      const body = await create.text();
+      let errCode = null;
+      try { errCode = JSON.parse(body)?.detail?.error ?? null; } catch { /* 非 JSON 一律响亮失败 */ }
+      if (!(create.status() === 400 && errCode === 'ALREADY_EXISTS')) {
+        throw new Error(`台账目检建组合失败: ${create.status()} ${body}`);
+      }
+      // 复用旧夹具前复核落库完整性：前一次半途失败的运行会退化成 locator 超时，掩盖真实后端错误。
+      const detail = await page.request.get(`/api/portfolios/${code}`, { headers });
+      const seededEntries = await page.request.get(`/api/portfolios/${code}/ledger/entries`, { headers });
+      const seededFlows = await page.request.get(`/api/portfolios/${code}/ledger/flows`, { headers });
+      const status = detail.ok() ? (await detail.json())?.status : `HTTP ${detail.status()}`;
+      const entryCount = seededEntries.ok() ? (await seededEntries.json()).length : -1;
+      const flowCount = seededFlows.ok() ? (await seededFlows.json()).length : -1;
+      if (status !== 'active' || entryCount !== LEDGER_FIXTURE_ENTRIES || flowCount !== LEDGER_FIXTURE_FLOWS) {
+        throw new Error(
+          `台账目检夹具 ${code} 不完整（status=${status}，市值 ${entryCount}/${LEDGER_FIXTURE_ENTRIES} 行，`
+          + `本金 ${flowCount}/${LEDGER_FIXTURE_FLOWS} 笔）：请删除该组合或换独占库后重跑`,
+        );
       }
     }
     await page.goto(portfolioPath(code), { waitUntil: 'domcontentloaded' });
