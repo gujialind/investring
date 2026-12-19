@@ -29,6 +29,7 @@ from app.models.manual_market_value import ManualMarketValue
 from app.models.dividend_method_config import DividendMethodConfig
 from app.models.ledger_entry import LedgerEntry
 from app.models.ledger_flow import LedgerFlow
+from app.models.app_cache_version import AppCacheVersion
 
 __all__ = [
     "Investor",
@@ -61,4 +62,5 @@ __all__ = [
     "DividendMethodConfig",
     "LedgerEntry",
     "LedgerFlow",
+    "AppCacheVersion",
 ]

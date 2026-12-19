@@ -219,12 +219,22 @@ def batch_update_product_tags(db: Session, *, products: list, tags: dict) -> dic
     }
 
 
+def bump_summary_version(db: Session) -> None:
+    """推进产品列表收益摘要的共享缓存版本（#1077）。
+
+    产品写入口（create/update/delete，含市场迁移复制行情与 product_type 切换）在
+    成功 return 前调用；只在当前事务执行版本 UPDATE/兜底 INSERT，不 commit——提交权
+    仍在 router/调用方，保证版本推进与产品写入原子落盘。局部 import 避免服务环依赖。
+    """
+    from app.services.read_model_version_service import bump_version
+
+    bump_version(db)
+
+
 def get_product_page(db: Session, query, *, page: int, page_size: int,
                      include_metrics: bool, sort: str, return_period: str):
-    from app.services.market_data_service import (
-        get_product_market_summaries,
-        get_product_market_summaries_aggregated,
-    )
+    from app.services.market_data_service import get_product_market_summaries
+    from app.services.product_summary_cache import get_cached_product_summaries
 
     summaries = {}
     if sort == "created":
@@ -235,7 +245,9 @@ def get_product_page(db: Session, query, *, page: int, page_size: int,
             summaries = get_product_market_summaries(db, items)
     else:
         items = query.all()
-        summaries = get_product_market_summaries_aggregated(db, items)
+        # #1077：收益排序的全量聚合摘要经 service 层结果缓存包装（开关关闭时完全旁路，
+        # 直调聚合函数）；排序/分页/L247 返回逻辑保持不变。
+        summaries = get_cached_product_summaries(db, items)
 
         def sort_key(product):
             value = summaries[(product.code, product.market)]["interval_returns"][return_period]
@@ -675,6 +687,8 @@ def create_product(
         except Exception as e:  # 同步失败不阻断创建，用户可事后 sync-history 补回填
             product.sync_result = {"success": False, "message": str(e), "synced_count": 0}
 
+    # #1077：产品集合/口径可能变化，成功路径统一推进摘要缓存版本（与本事务同提交）。
+    bump_summary_version(db)
     return product
 
 
@@ -806,6 +820,9 @@ def update_product(
             old_value={"data_source": old_data_source},
             new_value={"data_source": updates["data_source"]},
         )
+    # #1077：覆盖 product_type 虚拟/实体切换与市场迁移（_migrate_product_market
+    # 复制 PriceRecord）等全部成功更新；版本推进与更新同事务，不改变返回值。
+    bump_summary_version(db)
     return product
 
 
@@ -950,3 +967,5 @@ def delete_product(db: Session, *, code: str, market: str) -> None:
         },
     )
     logger.info("删除产品: code=%s market=%s", code, market)
+    # #1077：删除成功（含审计写入）后推进摘要缓存版本；service 仍不 commit。
+    bump_summary_version(db)
