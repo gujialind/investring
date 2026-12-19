@@ -96,8 +96,12 @@ export const portfolioApi = {
   getPerformance: (code: string) =>
     request<PortfolioPerformance>({ method: "GET", url: `/portfolios/${code}/performance` }),
 
-  getAvailableCash: (code: string) =>
-    request<{ available_cash: number }>({ method: "GET", url: `/positions/portfolio/${code}/available-cash` }),
+  getAvailableCash: (code: string, platformCode?: string | null) =>
+    request<{ portfolio_code: string; available_cash: number; platform_code?: string }>({
+      method: "GET",
+      url: `/positions/portfolio/${code}/available-cash`,
+      params: platformCode ? { platform_code: platformCode } : undefined,
+    }),
 
   getInvestors: (code: string) =>
     request<PortfolioInvestorItem[]>({
