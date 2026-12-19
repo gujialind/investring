@@ -66,7 +66,7 @@ RESPONSE_FIELDS: dict = {
             "shape": "object",
             "fields": "portfolio_code:str,twr:num?,twr_chained:num?,twr_chained_reason:str?,as_of_date:date?,annualized_twr:num?,mwr:num?,initial_nav:num?,current_nav:num?,holding_days:int?,return_1m:num?,return_3m:num?,return_6m:num?,return_ytd:num?,return_1y:num?,return_3y:num?,max_drawdown:num?,max_drawdown_peak_date:str?,max_drawdown_trough_date:str?,annualized_volatility:num?,cash_flow_count:int,nav_series_consistent:bool?,annualization_reliable:bool",
             "notes": {
-                "_": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null。台账型(kind=ledger)无净值序列：twr/annualized_twr/initial_nav/current_nav/六窗(1m/3m/6m/ytd/1y/3y)/max_drawdown/annualized_volatility/nav_series_consistent 恒null（结构性为null，非快照不足，勿追快照），可用指标只有 twr_chained/twr_chained_reason/mwr/as_of_date/holding_days/cash_flow_count",
+                "_": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null。台账型(kind=ledger)无净值序列：twr/annualized_twr/initial_nav/current_nav/六窗(1m/3m/6m/ytd/1y/3y)/max_drawdown(及peak/trough日期)/annualized_volatility/nav_series_consistent 恒null（结构性为null，非快照不足，勿追快照），可用指标只有 twr_chained/twr_chained_reason/mwr/as_of_date/holding_days/cash_flow_count/annualization_reliable",
                 "twr": "时间加权收益率，消除资金进出影响；净值化记账下与累计净值增长率等价",
                 "twr_chained": "累计分段几何连乘TWR；净值型与twr应相等，台账型按估值日Modified Dietz链式计算，断链为null",
                 "twr_chained_reason": "台账型累计TWR不可算原因：insufficient_history/invalid_base/missing_valuation；可算时null",

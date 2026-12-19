@@ -69,7 +69,7 @@ NOTES_OVERRIDES = {
     "portfolio.nav-history": "单层列表按snapshot_date升序（#62已修复，勿再按data.data/date取值）",
     "portfolio.get.display_config": "持仓明细二级组合键维度子集覆盖{'ASSET_STOCK': 'region,segment'}（逗号分隔维度名，单值=单元素子集，入库按全序归一）；null=未配置=默认子集表；仅存显式覆盖项，清空传null",
     "portfolio.update.display_config": "维度子集覆盖（逗号分隔维度名，如'region,segment'）；显式传null=清空配置；不传=不修改（exclude_unset 语义）",
-    "portfolio.performance": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null。台账型(kind=ledger)无净值序列：twr/annualized_twr/initial_nav/current_nav/六窗(1m/3m/6m/ytd/1y/3y)/max_drawdown/annualized_volatility/nav_series_consistent 恒null（结构性为null，非快照不足，勿追快照），可用指标只有 twr_chained/twr_chained_reason/mwr/as_of_date/holding_days/cash_flow_count",
+    "portfolio.performance": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null。台账型(kind=ledger)无净值序列：twr/annualized_twr/initial_nav/current_nav/六窗(1m/3m/6m/ytd/1y/3y)/max_drawdown(及peak/trough日期)/annualized_volatility/nav_series_consistent 恒null（结构性为null，非快照不足，勿追快照），可用指标只有 twr_chained/twr_chained_reason/mwr/as_of_date/holding_days/cash_flow_count/annualization_reliable",
     "portfolio.performance.twr": "时间加权收益率，消除资金进出影响；净值化记账下与累计净值增长率等价",
     "portfolio.performance.twr_chained": "累计分段几何连乘TWR；净值型与twr应相等，台账型按估值日Modified Dietz链式计算，断链为null",
     "portfolio.performance.as_of_date": "台账型最后估值日，MWR和计入的流水均截至该日；净值型可为null",
