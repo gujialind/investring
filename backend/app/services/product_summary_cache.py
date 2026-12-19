@@ -5,7 +5,8 @@
 return_period 选择、page/page_size 切片、include_metrics 裁剪全部是命中之后的下游
 Python 操作，因此同一产品集合的任意排序/翻页/窗口/指标开关共享同一条目。
 
-一致性模型（详见 product-list-return-sort-cache-spec.md §3/§4）：
+一致性模型（方案决策与 L2 评审留痕见 issue #1077 / PR #1149；业务口径落点见
+``docs/rules/rule-product.md`` 的 #1077「列表行情与收益」缓存段）：
 
 - 键 = ``(namespace, SCHEMA_VERSION, data_version, 排序后的 (code, market) 集合)``；
 - ``data_version`` 来自共享表 ``app_cache_version``，写路径在业务事务内 bump，
