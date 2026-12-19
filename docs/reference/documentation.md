@@ -17,6 +17,7 @@
 | 使用截图、上传图片或调整设计定稿 | [截图与设计定稿](#doc-images) |
 | 新增文档目录、整理临时稿或维护带执行记录的 runbook | [目录与执行记录](#doc-registration) |
 | 新增长期文档、排查检查结果或调整受管内容 | [现有检查的能力与边界](#doc-checker) |
+| 升级 Python/CI 钉版、处置跨版本指纹差异或重刷锚点 lock | [Python 升级处置](#doc-python-upgrade) |
 
 任务入口须列出模块通用约束的简短必读部分，再指向专题，不能只列服务/测试而漏掉事务、安全或权限保护。先定位标题、锚点或符号，再读必要正文；入口遗漏时补足上下文，不以加载全部专题兜底。CLI 先读命令索引再读对应手册；视觉任务加读 visual-spec，非视觉任务仍读前端指南。不默认读取完整历史或其他 worktree，已委派的搜索不重复执行。
 
@@ -123,7 +124,7 @@ PR 说明“已同步文档及位置”或“无需同步及理由”；纯内�
 升级 `.github/workflows/` 中的 Python 钉版（当前 changes job 与各测试 job 统一为 3.12，并与生产镜像 `python:3.12-slim` 对齐）时按下列顺序处置，禁止只改 workflow 后靠刷新基线让 CI 变绿：
 
 1. **同批有意修改守门测试的变异用例**：`scripts/tests/test_ci_path_mapping.py` 的 `test_context_gate_rejects_bypass_mutations` 中有一条 `3.12 -> 3.13` 变异用例——把 changes job 的 Setup Python 块从 `python-version: "3.12"` 变异为 `"3.13"`，再断言守门函数判红；同文件的 `_assert_context_check_unconditional` 还硬断言当前钉版字符串。升级钉版时必须在**同一个 PR** 里同步修改该断言与变异对（例如把基准改为新版本、变异目标改为下一版本），保留「钉版被悄悄改动即被测试拦下」的变异强度。只改 `ci.yml` 会先被 `python -m pytest scripts/tests` 判红，这是预期的迁移保护而非误报；同时全仓检索 `3.12` 与 `Setup Python`，逐处确认 `ci.yml` 各 job、`e2e-stack.yml`、`security-scan.yml` 与生产镜像口径是否一起升级，不漏改。
-2. **在新权威环境执行 `--refresh-anchors` 并逐条评审 lock diff**：钉版升级后，以与 CI 完全相同的新版本解释器（如 `uv run --python 3.13 python scripts/check_context_docs.py --refresh-anchors`）重刷 `context-anchors.lock.json`；旧版本或旧 checkout 的解释器不得作为刷锁端（`ast.dump` 字段随版本变化，背景见[检查边界](#doc-checker)）。跨版本指纹不承诺对所有未来版本一致，要做好 lock 出现**一次性全量 diff** 的预期；无论全量还是局部，刷新产生的每一条 diff 都必须逐条评审：对照 `git diff context-anchors.lock.json` 与 `fingerprint` / `_dump_anchor` 的归一化变更，确认差异来自解释器 AST 表示差异而非被绑定符号的真实实现漂移；发现真实漂移先改源码或同步文档，不得把 `--refresh-anchors` 当作免审重写，指纹变化与对应文档改动仍须落在同一次提交。
+2. **在新权威环境执行 `--refresh-anchors` 并逐条评审 lock diff**：钉版升级后，以与 CI 完全相同的新版本解释器（如 `uv run --python 3.13 python scripts/check_context_docs.py --refresh-anchors`）重刷 `context-anchors.lock.json`；旧版本或旧 checkout 的解释器不得作为刷锁端（`ast.dump` 字段随版本变化，背景见[检查边界](#doc-checker)）。跨版本指纹不承诺对所有未来版本一致，要做好 lock 出现**一次性全量 diff** 的预期；无论全量还是局部，刷新产生的每一条 diff 都必须逐条评审：对照 `git diff context-anchors.lock.json` 与 `fingerprint` / `_dump_anchor` 的归一化变更，确认差异来自解释器 AST 表示差异而非被绑定符号的真实实现漂移；发现真实漂移先改源码或同步文档，不得把 `--refresh-anchors` 当作免审重写；lock 的生成产物纪律（不手改、3.12 权威、指纹变化与文档改动同提交）统一适用[生成产物登记](#doc-registration)，此处不重复。
 3. **在 3.11 / 3.12 / 3.13 上各跑一次 `scripts/tests`**：分别用三个解释器执行 `python -m pytest scripts/tests -q`（如 `uv run --python 3.11 ...`、`uv run --python 3.12 ...`、`uv run --python 3.13 ...`），三版本全部通过；其中跨解释器指纹子进程用例需要 PATH 上存在 `python3.12` / `python3.13`，或用 `IR_TEST_PY312` / `IR_TEST_PY313` 显式指定解释器路径，缺解释器时该用例为 skip——升级窗口应显式提供解释器，不接受以 skip 冒充跨版本验证。backend 等其他影响面按[验证与交付](#doc-verification)与 CI 策略另行执行。
 4. **回滚方式**：钉版升级、守门测试变异用例改动与刷新后的 lock 放在独立可 revert 的提交/PR；回滚时 `git revert` 对应提交（或在 PR 上 revert），恢复旧钉版 workflow、`test_ci_path_mapping.py` 变异用例与旧版 `context-anchors.lock.json`。lock 是生成产物，**不要手工反向编辑**：直接由 git 恢复旧文件，或在旧权威解释器下重新执行 `--refresh-anchors`。回滚后在旧钉版环境重跑 `python3 scripts/check_context_docs.py` 与 `python3 -m pytest scripts/tests -q`，确认检查与测试恢复全绿；若升级已合入 main 并触发部署，按[部署回滚 runbook](../runbooks/deploy-rollback.md) 判断是否跟随回滚部署。
 

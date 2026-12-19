@@ -605,6 +605,17 @@ def test_tier2_message_lists_every_line_for_repeated_key(doc_tree):
     )
 
 
+def test_anchor_location_prefix_deduplicates_repeated_line_numbers():
+    """同一 key 的重复行号（同一行的完整锚点与续行锚点）只渲染一次。
+
+    钉住 anchor_location_prefix() 中 dict.fromkeys 的去重：移除去重后本用例必须变红
+    （[3, 3, 5] 不得渲染成 文档:3, 文档:3, 文档:5）。
+    """
+    key = "backend/AGENTS.md|backend/app/sample.py::present"
+    prefix = docs.anchor_location_prefix(key, {key: [3, 3, 5]})
+    assert prefix == "backend/AGENTS.md:3, backend/AGENTS.md:5: "
+
+
 def test_lockfile_structure_remains_flat_key_to_string(doc_tree):
     """诊断行号映射不得改形写锁：顶层 version/selfCheck/anchors，anchors 仍是 key -> str。"""
     _write_source(doc_tree)
