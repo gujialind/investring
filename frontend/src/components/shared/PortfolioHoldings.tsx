@@ -411,7 +411,7 @@ function DesktopProductTable({
                       </TableHead>
                       <TableCell className="number-cell text-sm font-semibold">
                         {formatNumber(section.total)}
-                        <span className="block text-xs font-normal text-muted-foreground">元</span>
+                        <span className="ml-0.5 text-xs font-normal text-muted-foreground">元</span>
                       </TableCell>
                       <TableCell className="number-cell text-xs text-muted-foreground">
                         {Math.round(sectionPercent)}%
@@ -441,7 +441,7 @@ function DesktopProductTable({
                     <TableCell className="font-medium">{group.name}</TableCell>
                     <TableCell className="number-cell text-sm">
                       {formatNumber(group.total)}
-                      <span className="block text-xs">元</span>
+                      <span className="ml-0.5 text-xs">元</span>
                     </TableCell>
                     <TableCell className="number-cell text-xs">
                       {Math.round(sumGroupPercent(group.products, percentOf))}%

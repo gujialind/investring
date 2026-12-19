@@ -368,9 +368,18 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect(wideRow.getByTestId('total-profit-value')).toHaveText('-12,345,678.90');
     const stockTotal = tables.locator('tbody > tr:has(th[scope="rowgroup"])').filter({ hasText: '股票' });
     await expect(stockTotal.locator('td').first()).toContainText('12,346,678.90');
-    for (const summary of [stockTotal, tables.getByTestId('asset-group-header').first()]) {
+    const summaries = tables.locator('tbody > tr:has(th[scope="rowgroup"]), [data-testid="asset-group-header"]');
+    for (const summary of await summaries.all()) {
       const cells = summary.locator('th, td');
       await expect(cells).toHaveCount(6);
+      await expect(cells.nth(1).locator('span')).toHaveText('元');
+      await expect.poll(() => cells.nth(1).evaluate((cell) => {
+        const amount = document.createRange();
+        amount.selectNodeContents(cell.firstChild!);
+        const amountBox = amount.getBoundingClientRect();
+        const unitBox = cell.querySelector('span')!.getBoundingClientRect();
+        return unitBox.top < amountBox.bottom && unitBox.bottom > amountBox.top;
+      }), { message: '大类与子组合计金额及单位须在同一行' }).toBe(true);
       for (const index of [1, 2]) {
         await expect(cells.nth(index)).toHaveCSS('text-align', 'right');
       }
@@ -411,8 +420,8 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
         const expectedOverflow = viewportWidth < 1024
           ? scroller.scrollWidth > scroller.clientWidth + 1
           : scroller.scrollWidth <= scroller.clientWidth + 1;
-        const valuesFit = Array.from(table.querySelectorAll('[data-testid="holding-product-row"] td')).every((cell, index) => {
-          if (index % 6 === 0 || !cell.textContent?.trim()) return true;
+        const valuesFit = Array.from(table.querySelectorAll<HTMLTableCellElement>('[data-testid="holding-product-row"] td, tbody > tr:has(th[scope="rowgroup"]) td, [data-testid="asset-group-header"] td:not(:first-child)')).every((cell) => {
+          if (cell.cellIndex === 0 || !cell.textContent?.trim()) return true;
           const range = document.createRange();
           range.selectNodeContents(cell);
           const ink = range.getBoundingClientRect();
