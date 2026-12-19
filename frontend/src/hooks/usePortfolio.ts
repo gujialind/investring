@@ -195,12 +195,12 @@ export function useDeletePortfolio() {
   });
 }
 
-// 可用现金 Hook
-export function useAvailableCash(code: string) {
+// 可用现金 Hook（#1012：platformCode 为空时不查询；键前缀保持 portfolios/<code>/available-cash）
+export function useAvailableCash(code: string, platformCode?: string | null, enabled = true) {
   return useQuery({
-    queryKey: [PORTFOLIO_QUERY_KEY, code, "available-cash"],
-    queryFn: () => portfolioApi.getAvailableCash(code),
-    enabled: !!code,
+    queryKey: [PORTFOLIO_QUERY_KEY, code, "available-cash", platformCode ?? "all"],
+    queryFn: () => portfolioApi.getAvailableCash(code, platformCode ?? undefined),
+    enabled: enabled && !!code && !!platformCode,
     staleTime: 10 * 1000,
   });
 }

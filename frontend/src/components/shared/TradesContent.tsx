@@ -53,7 +53,7 @@ import { Plus, CheckCircle, XCircle, Loader2, Pencil, Trash2, Undo, Filter, Cale
 import RowActionButton from "@/components/shared/RowActionButton";
 import type { DateRange } from "react-day-picker";
 import { isSameDay, subYears } from "date-fns";
-import { ApiException } from "@/lib/api";
+import { ApiException, getErrorMessage } from "@/lib/api";
 import type { TradeListParams } from "@/lib/api";
 import type { Trade, TradeCreate, TradeUpdate } from "@/types/trade";
 import { filterDateRangeError } from "@/lib/draftFilter";
@@ -82,7 +82,7 @@ import {
 import { useRoleCheck } from "@/hooks/useAuth";
 import { useDraftFilters } from "@/hooks/useDraftFilters";
 import { usePlatformList } from "@/hooks/usePlatform";
-import { usePortfolio } from "@/hooks/usePortfolio";
+import { useAvailableCash, usePortfolio } from "@/hooks/usePortfolio";
 import { useUIStore } from "@/stores/uiStore";
 import LoadingState from "@/components/shared/LoadingState";
 import EmptyState from "@/components/shared/EmptyState";
@@ -459,6 +459,18 @@ export default function TradesContent({
     editingTrade?.trade_type === "sell" &&
     editSellDerived !== null &&
     editSellDerived.actualReceived <= 0;
+
+  // #1012：买入弹窗有效扣款平台（显式扣款平台，留空回退交易平台）的当前可用现金提示。
+  // 只认有效平台：产品不进 query key，金额/手续费变更不触发请求；平台切换即新 key 查询。
+  const effectiveCashPlatform =
+    tradeType === "buy" ? formData.cash_platform_code || formData.platform_code || "" : "";
+  const {
+    data: availableCash,
+    isLoading: cashLoading,
+    isError: cashIsError,
+    error: cashError,
+    refetch: refetchCash,
+  } = useAvailableCash(code, effectiveCashPlatform, isDialogOpen && tradeType === "buy");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1126,6 +1138,40 @@ export default function TradesContent({
                       specialOptionLabel="同交易平台"
                       id="cash_platform_code"
                     />
+                  </div>
+                )}
+                {/* #1012：有效扣款平台的当前可用现金提示（只读、不阻断提交，后端仍是权威）。
+                    失败态整行替换（不保留旧金额、不显示 0），重试成功后恢复金额行。
+                    判序「加载 → 失败 → 成功」是 Q1-A 护栏：「同 key 后台重取失败且已有缓存金额」
+                    分支暂无 E2E 覆盖（需等过 staleTime 10s），勿调换 cashIsError 与 availableCash 顺序。
+                    重试按钮不压缩高度（保持 size="sm" 触控目标，visual-spec §8/§14 ≥24px）。 */}
+                {tradeType === "buy" && isDialogOpen && effectiveCashPlatform && (
+                  <div data-testid="buy-available-cash-hint">
+                    {cashLoading ? (
+                      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        可用现金查询中…
+                      </p>
+                    ) : cashIsError ? (
+                      <Alert variant="destructive" data-testid="buy-available-cash-error">
+                        <AlertDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>可用量查询失败：{getErrorMessage(cashError, "请稍后重试")}</span>
+                          <Button
+                            type="button"
+                            variant="link"
+                            size="sm"
+                            onClick={() => refetchCash()}
+                          >
+                            重试
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : availableCash ? (
+                      <p className="text-xs text-muted-foreground">
+                        该平台当前可用现金：
+                        <span className="tabular-nums">{formatCurrency(availableCash.available_cash)}</span>
+                      </p>
+                    ) : null}
                   </div>
                 )}
                 {/* 买入创建即记账（#493 决策 1）：扣款腿当场 confirmed、基金份额待确认。

@@ -37,6 +37,7 @@ import {
   authHeaders,
   collectPageErrors,
   dialogByTitle,
+  injectCashViaSubscription,
   nearestTradingDay,
   openPopover,
   openSubmitTradeDialog,
@@ -114,50 +115,6 @@ async function purgePendingSameBuys(
     const delResp = await page.request.delete(`/api/trades/${t.id}`, { headers });
     expect(delResp.ok(), `残留清理：删除 #${t.id} 失败 ${delResp.status()}`).toBeTruthy();
   }
-}
-
-/**
- * 经 API「申购+确认」给指定平台注入可用现金（种子零现金，买入创建按扣款平台
- * 校验可用现金）。申购确认日为申请日下一交易日（T+1），故申请日取交易日前一
- * 工作日，使 CASH 腿 confirm_date 恰落交易日当天计入可用现金；种子日历工作日
- * 即交易日，倒推跳周末即可。残留申购不清理：E2E 库每次运行重建，双 project
- * 会以同一自然键再注入一次——本 helper 的语义就是重复注资，故显式
- * `allow_duplicate` 放行（#994 默认按自然键拦截，不全局关闭防重）。
- */
-async function injectCashViaSubscription(
-  page: Page,
-  headers: { Authorization: string },
-  portfolioCode: string,
-  platformCode: string,
-  tradeDateISO: string,
-): Promise<void> {
-  const apply = new Date(`${tradeDateISO}T00:00:00`);
-  do {
-    apply.setDate(apply.getDate() - 1);
-  } while (apply.getDay() === 0 || apply.getDay() === 6);
-
-  const createResp = await page.request.post('/api/subscriptions', {
-    data: {
-      portfolio_code: portfolioCode,
-      investor_code: 'ADMIN',
-      platform_code: platformCode,
-      sub_type: 'subscribe',
-      amount: 20000,
-      apply_date: toISODate(apply),
-      allow_duplicate: true,
-    },
-    headers,
-  });
-  expect(
-    createResp.ok(),
-    `注入现金：创建申购失败 ${createResp.status()} ${await createResp.text()}`
-  ).toBeTruthy();
-  const { id } = (await createResp.json()) as { id: number };
-  const confirmResp = await page.request.post(`/api/subscriptions/${id}/confirm`, { headers });
-  expect(
-    confirmResp.ok(),
-    `注入现金：确认申购失败 ${confirmResp.status()} ${await confirmResp.text()}`
-  ).toBeTruthy();
 }
 
 test.describe('买入金额双字段联动（#193）', () => {
