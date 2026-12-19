@@ -195,7 +195,7 @@ RESPONSE_FIELDS: dict = {
         },
         "update": {
             "shape": "object",
-            "fields": "value_date:date,entries:list,flows:list,warnings:list?",
+            "fields": "value_date:date,entries:list,flows:list,warnings:list",
             "notes": {
                 "_": "共用value_date批量写entries与flows，任一校验失败整体回滚；同日已存在市值不覆盖，可仅新增flows"
             }

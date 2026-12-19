@@ -64,6 +64,11 @@ export default function LedgerUpdateDialog(props: LedgerUpdateDialogProps) {
             </AlertDescription>
           </Alert>
         )}
+        {props.isLoading && props.entries && props.platforms && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-busy="true">
+            <Loader2 className="h-4 w-4 animate-spin" />正在刷新平台与历史记录
+          </div>
+        )}
         {props.entries && props.platforms ? (
           <LedgerUpdateForm
             {...props}

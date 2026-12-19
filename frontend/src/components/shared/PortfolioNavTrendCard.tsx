@@ -74,7 +74,7 @@ export default function PortfolioNavTrendCard({
   return (
     <Container
       data-testid="portfolio-nav-trend-card"
-      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+      className={isLedger ? "min-w-0 border-t border-foreground/60 pt-4" : undefined}
     >
       <Content className={isLedger ? undefined : isMobile ? "p-4" : "pt-6"}>
         {/* 标题与区间组可分行；区间组受 CardContent 内容宽约束，组内按整颗按钮换行。

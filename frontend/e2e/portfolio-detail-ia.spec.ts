@@ -156,6 +156,22 @@ test('活跃组合详情：双端账本连续纵滚，移动单列同序且无�
   page,
 }, testInfo) => {
   await gotoPortfolioDetail(page, E2E_ACTIVE);
+  const stats = page.getByTestId('portfolio-detail-stats');
+  await expect(stats.getByRole('heading', { name: '组合摘要', exact: true })).toBeVisible();
+  await expect(stats.getByRole('heading', { name: '财务摘要', exact: true })).toHaveCount(0);
+  for (const root of [
+    stats.locator(':scope > :first-child'),
+    page.getByTestId('asset-composition-card'),
+    page.getByTestId('portfolio-nav-trend-card'),
+    page.getByTestId('portfolio-detail-performance').locator(':scope > :first-child'),
+    page.getByTestId('portfolio-pending-transactions'),
+    page.getByTestId('portfolio-info-card'),
+  ]) {
+    await expect(root).toHaveCSS('border-top-width', '1px');
+  }
+  await expect(page.getByTestId('portfolio-holdings')).toHaveCSS('border-top-width', '2px');
+  await expect(page.getByTestId('portfolio-stat-grid')).toHaveCSS('border-top-width', '0px');
+  await expect(page.getByTestId('portfolio-stat-grid')).toHaveCSS('border-bottom-width', '1px');
   if (testInfo.project.name === 'chromium') {
     const ledger = page.getByTestId('portfolio-detail-ledger');
     const holdings = page.getByTestId('portfolio-detail-holdings');
@@ -272,7 +288,7 @@ test('活跃组合详情：双端账本连续纵滚，移动单列同序且无�
     ]);
     await expect(page.getByTestId('portfolio-detail-links')).toHaveCount(0);
 
-    // #1141：移动与桌面同构账本——各段透明底、无圆角无投影、段首粗分隔线
+    // 移动与桌面同构账本：透明底、无圆角无投影，分段线按主次分层。
     await expect(page.getByTestId('portfolio-detail-ledger')).toHaveCount(1);
     const sectionRoots = [
       page.getByTestId('portfolio-detail-stats').locator(':scope > :first-child'),
@@ -285,7 +301,6 @@ test('活跃组合详情：双端账本连续纵滚，移动单列同序且无�
     ];
     for (const root of sectionRoots) {
       await expectLedgerSurface(root);
-      await expect(root).toHaveCSS('border-top-width', '2px');
     }
     // 移动金额登记档不随账本化抬高（visual-spec §5：18px）
     await expect(page.getByTestId('portfolio-stat-total_value')).toHaveCSS('font-size', '18px');

@@ -98,6 +98,17 @@ commit）。
 **禁止**：用 `alembic stamp <旧revision>` 只改版本号不动 schema——新迁移的表结构变更
 仍留在库里，旧代码与 schema 不匹配，属于制造更隐蔽的故障。
 
+> **#1077 产品收益排序缓存的应急回滚（优先于镜像/schema 回退）**：若故障仅表现为缓存
+> 脏读、命中率或内存异常，可先只关缓存——在 `/opt/investring/.env` 设置
+> `PRODUCT_SUMMARY_CACHE_ENABLED=false`，然后执行 `docker compose up -d backend`
+> **重建** backend 容器使新环境变量生效；`docker compose restart backend` 不会重新读取
+> `env_file`，改了 `.env` 仅 restart 不生效。关闭后读侧完全旁路：不查询
+> `app_cache_version`、不读写进程缓存，行为与缓存上线前一致，因此即使库已停在 0033 或
+> 已手工 DROP 该表都能正常服务。确需连同 schema 一起回退时，0033 为**无损**迁移
+> （见 §4.3）：用当前（含 0033 的）镜像执行
+> `docker run --rm --env-file .env <当前镜像> python -m alembic downgrade 0032`
+> 即可幂等删表；仅回退镜像到 0032 head 而保留 0033 表也安全（旧代码不读不写）。
+
 ### 4.3 现有迁移可逆性速查（downgrade 风险）
 
 | Revision | 内容 | downgrade | 风险 |
@@ -132,8 +143,9 @@ commit）。
 | 0028 | `portfolio.kind`（#905，`NOT NULL` + `server_default 'nav'` 回填存量）+ `portfolio.owner_investor_code`（可空 FK→`investor.code`） | 已实现，**有条件拒绝（零写入整体中止）** | 无损但有前提（与 0019/0022/0027 同族）：downgrade 先探测「存在 `kind='ledger'` 行」或「`owner_investor_code` 非空」，任一命中即 `RuntimeError` 且拒绝发生在任何 DDL 之前——台账型组合一旦被使用即承载类型/归属事实，删列等于销毁，只能走前滚（§4.1）或另行授权处置；全 nav 且 owner 全 NULL（含 CI 空库往返）→ drop FK + drop 两列完整可逆。`batch_alter_table` 双方言加列/加 FK，`_columns` 守卫幂等 |
 | 0029 | `ledger_entry`（平台市值台账）+ `ledger_flow`（本金进出）两新表（#905 PR2） | 已实现，**有条件拒绝（零写入整体中止）** | 无损但有前提（与 0019/0022/0028 同族）：downgrade 先探测任一表「存在行」，命中即 `RuntimeError` 且拒绝发生在任何 DROP 之前——台账是账务数据，删表销毁记账事实，只能走前滚（§4.1）或另行授权处置；两表均空（含 CI 空库往返）→ drop_table 完整可逆。`_has_table` 守卫幂等，双方言 |
 | 0030 | 删除 `manual_market_value.computed_value`（#976 computed_value 退役：手动更新的写入值本身即当日可用现金，不再留档「写入时计算值」） | 已实现（仅以 `nullable=True` 重建空列，不回填） | **有损且不可逆**：`upgrade()` 永久丢弃全部历史 computed_value，无备份不可恢复；downgrade 只恢复列定义、数据为空，跨过本迁移的回滚等于让旧镜像读到 NULL。升级前如需留档须先自行导出。路径 B 前必须 RDS 快照。`_has_column` 守卫幂等 |
-| 0031 | `subscription` / `share_change_event` / `trade` 新增可空 `dedupe_key` 与三个唯一索引（#997；不在 Alembic 中回填存量业务行） | 已实现，索引和列均带存在性守卫；MySQL 建索引使用 `ALGORITHM=INPLACE, LOCK=NONE`，执行前仍须在 MySQL 8.4 隔离/备份库验证并核对版本、行数、磁盘和元数据锁等待 | **schema 可逆但 key 数据不可随 downgrade 保留**：回滚删除三列及索引，所有已计算 key 丢失；重新 upgrade 后必须重新盘点、明确新的固定 ID 基线并运行 `scripts/backfill_dedupe_keys.py`，不能只改 Alembic version 或直接复用旧基线。含本单代码与旧镜像混合运行时，旧镜像不维护 key，取消/更新可能留下陈旧键；应避免旧镜像继续承接这三类写请求，回滚后按新基线重新回填。MySQL DDL 不随 Alembic 整体事务回滚，部分成功靠守卫重跑 |
+| 0031 | `subscription` / `share_change_event` / `trade` 新增可空 `dedupe_key` 与三个唯一索引（#997；不在 Alembic 中回填存量业务行） | 已实现，索引和列均带存在性守卫；MySQL 建索引使用 `ALGORITHM=INPLACE, LOCK=NONE`；已在 MySQL 8.4.7 **隔离实例**完成 upgrade／重复 upgrade／`downgrade 0030`／再 upgrade 往返（证据见 #997 实施证据 2026-12-15 段）。**未做生产备份库的数据量、元数据锁与部分成功演练——维护者 2026-12-19 判定不执行（见 §6 处置决策）**，故本行的可逆性结论只在隔离规模下成立，确有回退需要时仍须先按 §4.2 步骤 1 完成 RDS 备份 | **schema 可逆但 key 数据不可随 downgrade 保留**：回滚删除三列及索引，所有已计算 key 丢失；重新 upgrade 后必须重新盘点、明确新的固定 ID 基线并运行 `scripts/backfill_dedupe_keys.py`，不能只改 Alembic version 或直接复用旧基线。含本单代码与旧镜像混合运行时，旧镜像不维护 key，取消/更新可能留下陈旧键；应避免旧镜像继续承接这三类写请求，回滚后按新基线重新回填。MySQL DDL 不随 Alembic 整体事务回滚，部分成功靠守卫重跑 |
 | 0032 | `price_record` 新增覆盖索引 `ix_price_record_cover_nav (product_code, market, price_date, accumulated_nav)`（#1077 产品列表收益排序聚合计数与取点避免回表） | 已实现，按索引存在性守卫幂等；MySQL 使用 `ALGORITHM=INPLACE, LOCK=NONE` 在线增删索引，执行前仍须核对版本、磁盘与元数据锁等待 | 无损：仅增删索引，不改列、不动数据；downgrade 后查询退回旧执行计划与耗时，重新 upgrade 可重建索引。MySQL DDL 不随 Alembic 事务回滚，部分成功靠守卫重跑 |
+| 0033 | 新增 `app_cache_version` 读模型缓存版本表（`namespace` 主键 + `version`），预置 `product_summary=0`（#1077 产品列表收益排序结果缓存的多 worker 共享失效锚点） | 已实现：`_has_table` 建表守卫 + 预置行「不存在才插入」守卫，重复 upgrade 幂等；utf8mb4/utf8mb4_general_ci | **无损**：该表只是缓存协调状态、非业务权威数据，downgrade 直接 `DROP TABLE` 且表不存在时静默返回（幂等）；旧镜像（0032 head）完全不读它，保留表运行亦无害，重新 upgrade 即建表并重新种子 |
 
 **0031 回填顺序与 D1-A**：首次生产回填前，先对三表做只读 `max(id)` 盘点并保存含代码 SHA、基线 ID 的 JSON 报告；随后用同一基线执行默认 dry-run，核对 `duplicate_groups`、`anomaly_details`、`conflicts` 与 `errors`。正式 apply 必须复用该基线报告（`--baseline`），不得重新扫描全部 NULL。同一自然键存在多个活跃候选时按 **D1-A 整组保持 NULL**，报告全部申赎/事件 ID 或现金转移组，不选最早记录、不自动合并或取消；半取消现金组仍属活跃阻塞候选。apply 后保存计数与重复清单，并确认报告 `post_check.ok=true`（非空 key 重复为零）。脚本按批条件更新、不覆盖已有 key、不改业务字段；生产盘点、备份和 apply 均须按发布窗口另行授权，本地 SQLite 结果不能替代 MySQL 8.4 演练。
 
@@ -208,6 +220,13 @@ CD 不构建（消费 CI `image-smoke` 产出并经 `release_bundle.py verify` �
 - **未覆盖项（如实记录）**：以真实旧镜像（tag-old）做双镜像「Can't locate revision」
   容器演练未执行——该机理已由 2026-07-31 alembic 层双目录演练复现（§上），unknown
   revision 的拒绝路径另有单元与服务器脚本测试覆盖；判断容器层增量低，需要时可补。
+
+### 2026-12-19 `0031` 回滚演练处置决策（判定不执行）
+
+- **决定**：不为 `0031` 做生产备份库回滚演练，也不为此新建生产备份。#997 原 B1／B10 中「真实生产备份库的数据量、元数据锁与部分成功演练」与「生产备份」两项经维护者 2026-12-19 判定不排期。
+- **依据**：个人／家庭自用、单用户低并发；`0031` 的 `downgrade()` 完整实现且无拒绝条件，已在隔离 MySQL 8.4.7 跑过 `downgrade 0030` → 再 upgrade 往返，CI `backend-test-mysql` 对最新迁移常驻 downgrade/upgrade 往返（见 [后端指南](../../backend/AGENTS.md) §5）。演练的增量收益仅是真实数据量下的耗时与元数据锁等待观测，判定低于其成本。
+- **接受的回滚策略**：含 `0031` 的发布出问题时一律走**路径 A 前滚修复**（§4.1），不走路径 B 降级回退。生产 `0031` 已 upgrade 并按固定基线 `60,30,545` 回填 79 个 key，走路径 B 会销毁这些 key 并要求重新盘点取新基线再回填（§4.3）；前滚不动数据。
+- **不豁免的部分**：本决定只豁免「演练」，**不豁免备份**。若日后确有跨 `0031` 回退需要，仍须先按 §4.2 步骤 1 完成 RDS 手动快照并确认完成，降级后按 §4.3 重新回填；届时数据量若已显著增长，本段的隔离规模结论不可直接引用，须重新评估。
 
 ## 7. 待迁移发布的上线流程
 

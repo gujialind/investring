@@ -159,6 +159,16 @@ class TestLedgerFlowCRUD:
         assert resp.status_code == 422
         assert resp.json()["detail"]["error"] == "INVALID_AMOUNT"
 
+    @pytest.mark.parametrize("amount", ["1e30", "-1e30"])
+    def test_oversized_amount_rejected_without_writes(self, client, admin_headers, test_db, ledger_port, amount):
+        response = client.post("/api/portfolios/LE_PORT/ledger/flows", headers=admin_headers,
+                               json={"platform_code": "MYCF", "flow_date": "2026-01-05",
+                                     "direction": "inflow", "amount": amount})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "INVALID_AMOUNT"
+        assert test_db.query(LedgerFlow).filter_by(portfolio_code="LE_PORT").count() == 0
+        assert test_db.query(AuditLog).filter_by(resource_type="ledger_flow").count() == 0
+
     def test_invalid_direction_rejected(self, client, admin_headers, test_db, ledger_port):
         resp = client.post("/api/portfolios/LE_PORT/ledger/flows",
                            json={"platform_code": "MYCF", "flow_date": "2026-01-05",
@@ -222,8 +232,11 @@ class TestLedgerFlowValuationGuard:
         assert response.json()["direction"] == "outflow"
         assert response.json()["note"] == "历史纠错"
         _create_entry(client, admin_headers, value_date="2026-01-06")
-        assert client.put(url, headers=admin_headers,
-                          json={"flow_date": "2026-01-06"}).status_code == 200
+        response = client.put(url, headers=admin_headers, json={"flow_date": "2026-01-06"})
+        assert response.status_code == 200, response.text
+        assert response.json()["flow_date"] == "2026-01-06"
+        test_db.refresh(flow)
+        assert flow.flow_date == date(2026, 1, 6)
 
 
 class TestLedgerUpdates:
@@ -312,7 +325,7 @@ class TestLedgerUpdates:
         assert response.status_code == 422
         assert response.json()["detail"]["error"] == "INVALID_PARAM"
 
-    @pytest.mark.parametrize("failure", ["entry", "flow", "unpaired", "duplicate"])
+    @pytest.mark.parametrize("failure", ["entry", "flow", "huge_flow", "negative_huge_flow", "unpaired", "duplicate"])
     def test_late_failure_rolls_back_all_rows_and_audit(
         self, client, admin_headers, test_db, ledger_port, failure
     ):
@@ -337,8 +350,9 @@ class TestLedgerUpdates:
             body["entries"].append({"platform_code": "UPDATE_OTHER", "market_value": "-1"})
         elif failure == "duplicate":
             body["entries"].append(entry.copy())
-        elif failure == "flow":
-            body["flows"].append({**flow, "amount": "0"})
+        elif failure in ("flow", "huge_flow", "negative_huge_flow"):
+            amount = {"flow": "0", "huge_flow": "1e30", "negative_huge_flow": "-1e30"}[failure]
+            body["flows"].append({**flow, "amount": amount})
         else:
             body["flows"].append({**flow, "platform_code": "UPDATE_OTHER"})
         try:

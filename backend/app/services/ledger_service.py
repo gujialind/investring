@@ -86,8 +86,12 @@ def _validate_flow_amount(value) -> Decimal:
         raise BusinessError("INVALID_AMOUNT", "进出金额必须是有限十进制数")
     if not orig.is_finite():
         raise BusinessError("INVALID_AMOUNT", "进出金额必须是有限十进制数")
+    if orig <= 0:
+        raise BusinessError("INVALID_AMOUNT", "进出金额必须大于 0")
+    if orig > _MAX_LEDGER_VALUE:
+        raise BusinessError("INVALID_AMOUNT", f"进出金额不能超过 {_MAX_LEDGER_ACCEPTED}")
     quantized = quantize_amount(orig)
-    if quantized is None or quantized <= 0:
+    if quantized <= 0:
         raise BusinessError("INVALID_AMOUNT", "进出金额必须大于 0")
     if quantized > _MAX_LEDGER_ACCEPTED:
         raise BusinessError("INVALID_AMOUNT", f"进出金额不能超过 {_MAX_LEDGER_ACCEPTED}")

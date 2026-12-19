@@ -104,7 +104,11 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
       )}
 
       {canWrite && (
-        <Button data-testid="ledger-update-add" onClick={() => setUpdateDialogOpen(true)}>
+        <Button data-testid="ledger-update-add" onClick={() => {
+          entries.refetch();
+          platforms.refetch();
+          setUpdateDialogOpen(true);
+        }}>
           <Plus className="mr-2 h-4 w-4" />更新收益
         </Button>
       )}
@@ -289,7 +293,7 @@ export default function LedgerContent({ portfolio, variant = "desktop" }: Ledger
           onOpenChange={setUpdateDialogOpen}
           entries={entries.data}
           platforms={platformsData?.items}
-          isLoading={entries.isPending || platforms.isPending}
+          isLoading={entries.isPending || entries.isFetching || platforms.isPending || platforms.isFetching}
           error={entries.isError ? entries.error : platforms.isError ? platforms.error : null}
           onRetry={() => { entries.refetch(); platforms.refetch(); }}
         />

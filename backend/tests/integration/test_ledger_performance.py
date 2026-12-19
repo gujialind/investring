@@ -129,6 +129,11 @@ class TestPerformanceKoujingA:
         assert response.status_code == 200
         assert test_db.query(LedgerFlow).filter_by(portfolio_code="P_PERF").count() == 1
         assert lps.compute_ledger_performance(test_db, "P_PERF")["twr_chained_reason"] == "missing_valuation"
+        performance = client.get("/api/portfolios/P_PERF/performance", headers=admin_headers)
+        assert performance.status_code == 200, performance.text
+        assert performance.json()["twr_chained"] is None
+        assert performance.json()["twr_chained_reason"] == "missing_valuation"
+        assert performance.json()["as_of_date"] == "2026-01-21"
         rows = client.get("/api/portfolios/P_PERF/ledger/entries", headers=admin_headers).json()
         assert rows[-1]["prev_return"] is None
         assert rows[-1]["prev_return_reason"] == "missing_valuation"

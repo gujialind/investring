@@ -414,9 +414,8 @@ class TestLedgerDashboardCutoff:
         rows = _by_code(payload)
         assert payload["total_value"] == 2400.0
         assert payload["total_profit"] == 400.0
-        expected = performance_service._xirr([(start, -1000.0), (start, -1000.0),
-                                               (end_a, 1100.0), (end_b, 1300.0)])
-        assert payload["aggregate_xirr"]["value"] == round(expected * 100, 4)
+        # 独立求解 -2000 + 1100/(1+r) + 1300/(1+r)^(546/365) = 0。
+        assert payload["aggregate_xirr"]["value"] == pytest.approx(15.5137, abs=0.0001)
         assert payload["aggregate_xirr"]["cash_flow_count"] == 2
         for code, end in [("DASH_LEDGER_A", end_a), ("DASH_LEDGER_B", end_b)]:
             detail = client.get(f"/api/portfolios/{code}/performance", headers=admin_headers).json()

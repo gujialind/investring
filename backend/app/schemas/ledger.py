@@ -107,4 +107,4 @@ class LedgerUpdateResponse(BaseModel):
     value_date: date
     entries: List[LedgerEntryResponse]
     flows: List[LedgerFlowResponse]
-    warnings: List[str] = Field(default_factory=list)
+    warnings: List[str] = []

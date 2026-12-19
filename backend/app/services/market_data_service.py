@@ -1369,6 +1369,14 @@ def _bulk_upsert_prices(
             else:
                 db.add(PriceRecord(**v))
 
+    # #1077：价格写入总闸的缓存失效点。能走到这里说明 rows 非空且至少有一条合格
+    # values（空输入 L1263 与全 skipped L1309 均已提前 return，无写 SQL 不 bump）。
+    # 版本 UPDATE 加入调用方当前事务（定时同步/手动同步/后台 job 的各次 commit），
+    # 本函数不 commit、不改 SQL 文本与返回值。
+    from app.services.read_model_version_service import bump_version
+
+    bump_version(db)
+
     return len(values), new_count
 
 

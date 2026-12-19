@@ -12657,7 +12657,8 @@
               "type": "string"
             },
             "type": "array",
-            "title": "Warnings"
+            "title": "Warnings",
+            "default": []
           }
         },
         "type": "object",
