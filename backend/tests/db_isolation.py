@@ -168,6 +168,11 @@ def prepare_test_database() -> PreparedDatabase:
     os.environ["DATABASE_URL"] = url
     # 调度器在 lifespan 内起真实 job、会写库，测试期恒关（与 #539 首单元的隔离子进程同口径）。
     os.environ["SCHEDULER_ENABLED"] = "false"
+    # #1077：既有全量测试默认走缓存上线前的旧路径（不读 app_cache_version、不多 SQL）；
+    # 缓存启用行为由 tests/unit/test_product_summary_cache.py 与
+    # tests/integration/test_products_summary_cache.py 显式打开覆盖。setdefault 允许
+    # 外部显式设置时覆盖本默认（与 SECRET_KEY 同策略）。
+    os.environ.setdefault("PRODUCT_SUMMARY_CACHE_ENABLED", "false")
     # SECRET_KEY 不强制：app.config 对默认占位值本身拒绝实例化，且有用例自行 patch 环境验证该守卫。
     os.environ.setdefault("SECRET_KEY", "test-secret-key-for-testing")
 

@@ -475,6 +475,9 @@ class TestUnusablePriceFiltered:
     def test_mysql_branch_receives_only_usable_values(self):
         """非空批次仍走一次 executemany，且参数里只剩可价行"""
         db = _session_on_mysql_dialect()
+        # #1077：成功写路径末尾会在同一事务追加 app_cache_version 版本 UPDATE；
+        # 给假 execute 一个真实整数 rowcount，版本服务即走「命中已有行」分支。
+        db.execute.return_value.rowcount = 1
         rows = [
             {"trade_date": "20250106", "unit_price": 3.5},
             {"trade_date": "20250107", "unit_price": None},
@@ -486,9 +489,24 @@ class TestUnusablePriceFiltered:
 
         assert count == 1
         assert new_count == 1
-        assert db.execute.call_count == 1
-        values = db.execute.call_args.args[1]
+
+        # #1077 后同事务还有版本号推进，不再假定价格 upsert 是唯一 execute：
+        # 从全部 execute 调用中定位价格 INSERT ... ON DUPLICATE KEY UPDATE。
+        price_executions = [
+            call for call in db.execute.call_args_list
+            if "INSERT INTO price_record" in str(call.args[0])
+        ]
+        assert len(price_executions) == 1
+        values = price_executions[0].args[1]
         assert [v["price_date"] for v in values] == [date(2025, 1, 6)]
+
+        # 版本推进与价格写入共用同一 session/事务（未另开会话、未 commit）。
+        version_executions = [
+            call for call in db.execute.call_args_list
+            if "app_cache_version" in str(call.args[0])
+        ]
+        assert len(version_executions) == 1
+        assert db.commit.call_count == 0
 
 
 class TestZeroPriceNotCountedAsCovered:

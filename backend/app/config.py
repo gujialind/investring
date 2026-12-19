@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     # 与进程/容器时区解耦
     timezone: str = "Asia/Shanghai"
 
+    # 产品列表收益排序摘要的进程内结果缓存（#1077）。
+    # 总开关：False 时读侧包装器完全旁路（不读 app_cache_version、不缓存、不 deepcopy），
+    # 行为与缓存上线前逐字一致，作为应急回滚开关。
+    product_summary_cache_enabled: bool = True
+    # 条目 TTL 兜底秒数：版本号是主失效机制，TTL 只兜底未知写入路径/DBA 直改/漏埋点；
+    # <=0 表示不保留条目（每次请求重算，仅版本失效语义仍在）。
+    product_summary_cache_ttl_seconds: int = 300
+    # 每个 uvicorn worker 进程的 LRU 条目上限（运行期只读入，调整后需重启/重建生效）。
+    product_summary_cache_max_entries: int = 128
+
     # Application
     app_name: str = "InvestRing"
     debug: bool = True
