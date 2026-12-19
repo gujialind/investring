@@ -2,7 +2,7 @@
   "anchors": {
     "backend/AGENTS.md|backend/app/logging_config.py::setup_logging": "985ba8223062229f",
     "backend/AGENTS.md|backend/app/services/product_service.py::calculate_confirm_days": "d137055cd3c903df",
-    "backend/AGENTS.md|backend/app/services/product_service.py::delete_product": "2777f0f58a1eed5d",
+    "backend/AGENTS.md|backend/app/services/product_service.py::delete_product": "5fb9a3338d3a9ec7",
     "backend/AGENTS.md|backend/tests/conftest.py::pytest_collection_modifyitems": "194093f08234b801",
     "backend/AGENTS.md|backend/tests/integration/test_share_events_dividend_method.py::test_default_config_does_not_fill_method_on_confirm": "e5a097bd80283aed",
     "backend/AGENTS.md|backend/tests/seed_base.py::seed_e2e_active": "47b3ee2333668cac",
@@ -43,6 +43,6 @@
     "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06",
     "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/utils.py::SUMMARY_FIELDS": "3e71eb04b16dd7d0"
   },
-  "selfCheck": "48cc272b30e59d5f",
+  "selfCheck": "e9a2daa4afe1c750",
   "version": 1
 }
