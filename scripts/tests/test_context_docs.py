@@ -1,5 +1,6 @@
 import ast
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -553,15 +554,94 @@ def test_unresolvable_continuation_anchor_is_red(doc_tree):
     assert any("unresolvable continuation anchor: ::absent" in e for e in docs.check(doc_tree))
 
 
-def test_stale_fingerprint_warns_without_failing(doc_tree):
+def test_stale_fingerprint_is_red(doc_tree, capsys):
     source = _write_source(doc_tree)
     _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
-    _, warnings, entries = docs.report(doc_tree)
+    _, _, entries = docs.report(doc_tree)
     docs.write_lock(doc_tree, entries)
     source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
-    errors, warnings, _ = docs.report(doc_tree)
+    errors, tier2, _ = docs.report(doc_tree)
     assert errors == []
-    assert any("锚点绑定内容已变" in w and "app/sample.py::present" in w for w in warnings)
+    assert any("锚点绑定内容已变" in e and "app/sample.py::present" in e for e in tier2)
+    assert any("--refresh-anchors" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    captured = capsys.readouterr()
+    assert "锚点绑定内容已变" in captured.err
+    assert "--refresh-anchors" in captured.err
+
+
+def test_tier2_fingerprint_message_reports_doc_line(doc_tree):
+    """#1048 跟进：Tier2 指纹变化消息必须带 `文档:行`，定位形态与 Tier1 一致。"""
+    source = _write_source(doc_tree)
+    doc = doc_tree / "backend/AGENTS.md"
+    anchor_line = len(doc.read_text(encoding="utf-8").splitlines()) + 1
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    _, tier2, _ = docs.report(doc_tree)
+    message = next(error for error in tier2 if "锚点绑定内容已变" in error)
+    assert message.startswith(f"backend/AGENTS.md:{anchor_line}: ")
+    assert "app/sample.py::present" in message
+
+
+def test_tier2_message_lists_every_line_for_repeated_key(doc_tree):
+    """同一 key 在同一文档两行重复时，消息列出全部 `文档:行`；entries 仍折叠为 key -> str。"""
+    source = _write_source(doc_tree)
+    doc = doc_tree / "backend/AGENTS.md"
+    first_line = len(doc.read_text(encoding="utf-8").splitlines()) + 1
+    _anchor(doc_tree, "第一处 `app/sample.py::present`。\n")
+    _anchor(doc_tree, "第二处 `app/sample.py::present`。\n")
+    key = "backend/AGENTS.md|backend/app/sample.py::present"
+    _, _, entries = docs.report(doc_tree)
+    assert list(entries) == [key]
+    assert isinstance(entries[key], str)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    _, tier2, _ = docs.report(doc_tree)
+    message = next(error for error in tier2 if "锚点绑定内容已变" in error and key in error)
+    assert message.startswith(
+        f"backend/AGENTS.md:{first_line}, backend/AGENTS.md:{first_line + 1}: "
+    )
+
+
+def test_anchor_location_prefix_deduplicates_repeated_line_numbers():
+    """同一 key 的重复行号（同一行的完整锚点与续行锚点）只渲染一次。
+
+    钉住 anchor_location_prefix() 中 dict.fromkeys 的去重：移除去重后本用例必须变红
+    （[3, 3, 5] 不得渲染成 文档:3, 文档:3, 文档:5）。
+    """
+    key = "backend/AGENTS.md|backend/app/sample.py::present"
+    prefix = docs.anchor_location_prefix(key, {key: [3, 3, 5]})
+    assert prefix == "backend/AGENTS.md:3, backend/AGENTS.md:5: "
+
+
+def test_lockfile_structure_remains_flat_key_to_string(doc_tree):
+    """诊断行号映射不得改形写锁：顶层 version/selfCheck/anchors，anchors 仍是 key -> str。"""
+    _write_source(doc_tree)
+    _anchor(doc_tree, "第一处 `app/sample.py::present`。\n")
+    _anchor(doc_tree, "第二处 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    lock_path = docs.write_lock(doc_tree, entries)
+    raw = lock_path.read_text(encoding="utf-8")
+    payload = json.loads(raw)
+    # sort_keys=True 的磁盘键序与两空格缩进、末尾换行一并钉住。
+    assert list(payload) == ["anchors", "selfCheck", "version"]
+    assert payload["version"] == 1
+    assert payload["selfCheck"] == docs.lock_self_check(payload["anchors"])
+    assert payload["anchors"] == entries
+    assert len(payload["anchors"]) == 1  # 两行同一 key 不产生两条锁记录
+    assert all(isinstance(key, str) and isinstance(value, str) for key, value in payload["anchors"].items())
+    assert raw.endswith("\n")
+
+    # 仓库现行 lock 同样保持该结构与 selfCheck，防止诊断改造误提交 lock 结构漂移。
+    repo_root = SCRIPT.parent.parent
+    repo_lock = json.loads((repo_root / docs.LOCKFILE).read_text(encoding="utf-8"))
+    assert set(repo_lock) == {"version", "selfCheck", "anchors"}
+    assert repo_lock["version"] == 1
+    assert repo_lock["selfCheck"] == docs.lock_self_check(repo_lock["anchors"])
+    assert repo_lock["anchors"]
+    assert all(isinstance(key, str) and isinstance(value, str) for key, value in repo_lock["anchors"].items())
 
 
 def test_comment_and_formatting_change_do_not_warn(doc_tree):
@@ -570,20 +650,24 @@ def test_comment_and_formatting_change_do_not_warn(doc_tree):
     _, _, entries = docs.report(doc_tree)
     docs.write_lock(doc_tree, entries)
     source.write_text(SOURCE.replace("    return value + 1", "\n    # 仅加注释与空行\n    return   value + 1\n"), encoding="utf-8")
-    errors, warnings, _ = docs.report(doc_tree)
+    errors, tier2, _ = docs.report(doc_tree)
     assert errors == []
-    assert warnings == []
+    assert tier2 == []
 
 
-def test_hand_edited_lockfile_is_rejected(doc_tree):
+def test_hand_edited_lockfile_is_rejected(doc_tree, capsys):
     _write_source(doc_tree)
     _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
     _, _, entries = docs.report(doc_tree)
     docs.write_lock(doc_tree, entries)
     lock = doc_tree / docs.LOCKFILE
     lock.write_text(lock.read_text(encoding="utf-8").replace("present", "present "), encoding="utf-8")
-    _, warnings, _ = docs.report(doc_tree)
-    assert any("被手工编辑" in w for w in warnings)
+    _, tier2, _ = docs.report(doc_tree)
+    assert any("被手工编辑" in e and "selfCheck" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    captured = capsys.readouterr()
+    assert "被手工编辑" in captured.err
+    assert "--refresh-anchors" in captured.err
 
 
 def test_empty_type_params_does_not_change_the_fingerprint():
@@ -672,15 +756,77 @@ def test_fingerprints_match_across_312_and_313_subprocesses():
     assert outputs[0] == outputs[1]
 
 
-def test_new_anchor_without_baseline_warns(doc_tree):
+def test_new_anchor_without_baseline_is_red(doc_tree, capsys):
     _write_source(doc_tree)
     _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
     _, _, entries = docs.report(doc_tree)
     docs.write_lock(doc_tree, entries)
     _anchor(doc_tree, "另有 `app/sample.py::Holder.method`。\n")
-    errors, warnings, _ = docs.report(doc_tree)
+    errors, tier2, _ = docs.report(doc_tree)
     assert errors == []
-    assert any("无指纹基线" in w and "Holder.method" in w for w in warnings)
+    assert any("无指纹基线" in e and "Holder.method" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    captured = capsys.readouterr()
+    assert "无指纹基线" in captured.err
+    assert "::warning::" not in captured.err
+
+
+def test_missing_lockfile_is_red_and_refresh_recovers(doc_tree, capsys):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    errors, tier2, _ = docs.report(doc_tree)
+    assert errors == []
+    assert any("尚无基线" in e and "--refresh-anchors" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    captured = capsys.readouterr()
+    assert "尚无基线" in captured.err
+    assert "--refresh-anchors" in captured.err
+    assert docs.main(["--root", str(doc_tree), "--refresh-anchors"]) == 0
+    assert docs.main(["--root", str(doc_tree)]) == 0
+
+
+def test_invalid_lockfile_is_red(doc_tree):
+    _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    (doc_tree / docs.LOCKFILE).write_text("{broken json", encoding="utf-8")
+    errors, tier2, _ = docs.report(doc_tree)
+    assert errors == []
+    assert any("无法解析" in e and "--refresh-anchors" in e for e in tier2)
+    assert docs.main(["--root", str(doc_tree)]) == 1
+
+
+def test_refresh_anchors_recovers_from_tier2_error(doc_tree):
+    source = _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    assert docs.main(["--root", str(doc_tree)]) == 1
+    assert docs.main(["--root", str(doc_tree), "--refresh-anchors"]) == 0
+    assert docs.main(["--root", str(doc_tree)]) == 0
+    lock = json.loads((doc_tree / docs.LOCKFILE).read_text(encoding="utf-8"))
+    assert lock["anchors"]["backend/AGENTS.md|backend/app/sample.py::present"] != entries[
+        "backend/AGENTS.md|backend/app/sample.py::present"
+    ]
+
+
+def test_refresh_anchors_still_rejects_tier1_errors(doc_tree):
+    _anchor(doc_tree, "实现见 `app/absent.py::whatever`。\n")
+    assert docs.main(["--root", str(doc_tree), "--refresh-anchors"]) == 1
+    assert not (doc_tree / docs.LOCKFILE).exists()
+
+
+def test_json_output_reports_tier2_as_errors_with_empty_warnings(doc_tree, capsys):
+    source = _write_source(doc_tree)
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    assert docs.main(["--root", str(doc_tree), "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["warnings"] == []
+    assert any("锚点绑定内容已变" in e for e in payload["errors"])
 
 
 def test_no_fingerprint_marker_exempts_tier2_only(doc_tree):
