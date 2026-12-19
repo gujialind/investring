@@ -570,6 +570,69 @@ def test_stale_fingerprint_is_red(doc_tree, capsys):
     assert "--refresh-anchors" in captured.err
 
 
+def test_tier2_fingerprint_message_reports_doc_line(doc_tree):
+    """#1048 跟进：Tier2 指纹变化消息必须带 `文档:行`，定位形态与 Tier1 一致。"""
+    source = _write_source(doc_tree)
+    doc = doc_tree / "backend/AGENTS.md"
+    anchor_line = len(doc.read_text(encoding="utf-8").splitlines()) + 1
+    _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    _, tier2, _ = docs.report(doc_tree)
+    message = next(error for error in tier2 if "锚点绑定内容已变" in error)
+    assert message.startswith(f"backend/AGENTS.md:{anchor_line}: ")
+    assert "app/sample.py::present" in message
+
+
+def test_tier2_message_lists_every_line_for_repeated_key(doc_tree):
+    """同一 key 在同一文档两行重复时，消息列出全部 `文档:行`；entries 仍折叠为 key -> str。"""
+    source = _write_source(doc_tree)
+    doc = doc_tree / "backend/AGENTS.md"
+    first_line = len(doc.read_text(encoding="utf-8").splitlines()) + 1
+    _anchor(doc_tree, "第一处 `app/sample.py::present`。\n")
+    _anchor(doc_tree, "第二处 `app/sample.py::present`。\n")
+    key = "backend/AGENTS.md|backend/app/sample.py::present"
+    _, _, entries = docs.report(doc_tree)
+    assert list(entries) == [key]
+    assert isinstance(entries[key], str)
+    docs.write_lock(doc_tree, entries)
+    source.write_text(SOURCE.replace("return value + 1", "return value + 2"), encoding="utf-8")
+    _, tier2, _ = docs.report(doc_tree)
+    message = next(error for error in tier2 if "锚点绑定内容已变" in error and key in error)
+    assert message.startswith(
+        f"backend/AGENTS.md:{first_line}, backend/AGENTS.md:{first_line + 1}: "
+    )
+
+
+def test_lockfile_structure_remains_flat_key_to_string(doc_tree):
+    """诊断行号映射不得改形写锁：顶层 version/selfCheck/anchors，anchors 仍是 key -> str。"""
+    _write_source(doc_tree)
+    _anchor(doc_tree, "第一处 `app/sample.py::present`。\n")
+    _anchor(doc_tree, "第二处 `app/sample.py::present`。\n")
+    _, _, entries = docs.report(doc_tree)
+    lock_path = docs.write_lock(doc_tree, entries)
+    raw = lock_path.read_text(encoding="utf-8")
+    payload = json.loads(raw)
+    # sort_keys=True 的磁盘键序与两空格缩进、末尾换行一并钉住。
+    assert list(payload) == ["anchors", "selfCheck", "version"]
+    assert payload["version"] == 1
+    assert payload["selfCheck"] == docs.lock_self_check(payload["anchors"])
+    assert payload["anchors"] == entries
+    assert len(payload["anchors"]) == 1  # 两行同一 key 不产生两条锁记录
+    assert all(isinstance(key, str) and isinstance(value, str) for key, value in payload["anchors"].items())
+    assert raw.endswith("\n")
+
+    # 仓库现行 lock 同样保持该结构与 selfCheck，防止诊断改造误提交 lock 结构漂移。
+    repo_root = SCRIPT.parent.parent
+    repo_lock = json.loads((repo_root / docs.LOCKFILE).read_text(encoding="utf-8"))
+    assert set(repo_lock) == {"version", "selfCheck", "anchors"}
+    assert repo_lock["version"] == 1
+    assert repo_lock["selfCheck"] == docs.lock_self_check(repo_lock["anchors"])
+    assert repo_lock["anchors"]
+    assert all(isinstance(key, str) and isinstance(value, str) for key, value in repo_lock["anchors"].items())
+
+
 def test_comment_and_formatting_change_do_not_warn(doc_tree):
     source = _write_source(doc_tree)
     _anchor(doc_tree, "实现见 `app/sample.py::present`。\n")
