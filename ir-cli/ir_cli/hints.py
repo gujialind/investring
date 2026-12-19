@@ -48,6 +48,7 @@ ERROR_HINTS: dict = {
     "PLATFORM_NOT_COVERED": "平台级事件未覆盖全部有持仓平台，补录其余平台事件，或传 --force-cover 降级为 warning",
     "PLATFORM_REQUIRED": "该平台操作必须指定平台: 加 --platform-code <平台代码>，用 ir platform list 查询可用平台",
     "PLATFORM_NOT_FOUND": "平台不存在: 用 ir platform list 查询可用平台代码",
+    "LEDGER_FLOW_REQUIRES_VALUATION": "先用 ir ledger entry-add 登记同平台同日市值，或用 ir ledger update --json 一次提交市值与本金进出；市值须包含当日全部流水后的余额",
     "CANNOT_UNCONFIRM_CHILD": "基金级事件的子记录不可单独 unconfirm，请对父事件执行 unconfirm",
     "AUTH_REQUIRED": "执行 ir auth login 登录后重试",
     "NOT_FOUND": "检查资源标识拼写；产品类先用 ir product list 查询可用产品代码与市场",

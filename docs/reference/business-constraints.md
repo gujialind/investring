@@ -137,7 +137,7 @@
 <a id="rule-ledger-portfolio"></a>
 ## 台账型组合（平台市值台账）
 
-完整规则正文见 [规则单元 rule-ledger-portfolio](../rules/rule-ledger-portfolio.md)；摘要：独立台账表，与净值化账本隔离，收益 = 市值 − 净入金。
+完整规则正文见 [规则单元 rule-ledger-portfolio](../rules/rule-ledger-portfolio.md)；摘要：独立台账表，与净值化账本隔离，收益 = 截至最后估值日的市值 − 净入金；绩效为 MWR 年化与累计原子链式 TWR，流水须配同平台同日市值，缺配对时收益链降级（#1086）。
 
 <a id="rule-lifecycle"></a>
 ## 生命周期通用错误码

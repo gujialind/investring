@@ -8,8 +8,16 @@ from datetime import date
 from decimal import Decimal
 
 from tests.factories import create_portfolio, create_investor
+from sqlalchemy import event
+from sqlalchemy.orm import sessionmaker
+
+from app.database import get_db
+from app.main import app
 from app.models.ledger_entry import LedgerEntry
+from app.models.ledger_flow import LedgerFlow
 from app.models.audit_log import AuditLog
+from app.services import ledger_service
+from tests.factories import create_platform
 
 
 @pytest.fixture
@@ -107,6 +115,14 @@ class TestLedgerEntryCRUD:
 
 
 class TestLedgerFlowCRUD:
+    @pytest.fixture(autouse=True)
+    def valuations(self, test_db, ledger_port):
+        for day in (5, 6):
+            test_db.add(LedgerEntry(portfolio_code="LE_PORT", platform_code="MYCF",
+                                   value_date=date(2026, 1, day), market_value=Decimal("10000"),
+                                   asset_kind="non_cash"))
+        test_db.flush()
+
     def test_create_flow_and_list(self, client, admin_headers, test_db, ledger_port):
         resp = client.post("/api/portfolios/LE_PORT/ledger/flows",
                            json={"platform_code": "MYCF", "flow_date": "2026-01-05",
@@ -143,6 +159,16 @@ class TestLedgerFlowCRUD:
         assert resp.status_code == 422
         assert resp.json()["detail"]["error"] == "INVALID_AMOUNT"
 
+    @pytest.mark.parametrize("amount", ["1e30", "-1e30"])
+    def test_oversized_amount_rejected_without_writes(self, client, admin_headers, test_db, ledger_port, amount):
+        response = client.post("/api/portfolios/LE_PORT/ledger/flows", headers=admin_headers,
+                               json={"platform_code": "MYCF", "flow_date": "2026-01-05",
+                                     "direction": "inflow", "amount": amount})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "INVALID_AMOUNT"
+        assert test_db.query(LedgerFlow).filter_by(portfolio_code="LE_PORT").count() == 0
+        assert test_db.query(AuditLog).filter_by(resource_type="ledger_flow").count() == 0
+
     def test_invalid_direction_rejected(self, client, admin_headers, test_db, ledger_port):
         resp = client.post("/api/portfolios/LE_PORT/ledger/flows",
                            json={"platform_code": "MYCF", "flow_date": "2026-01-05",
@@ -158,6 +184,276 @@ class TestLedgerFlowCRUD:
         assert up.status_code == 200 and up.json()["amount"] == 200.0
         de = client.delete(f"/api/portfolios/LE_PORT/ledger/flows/{fid}", headers=admin_headers)
         assert de.status_code == 200
+
+
+class TestLedgerFlowValuationGuard:
+    def test_create_requires_same_portfolio_platform_date(self, client, admin_headers, test_db, ledger_port):
+        create_platform(test_db, code="OTHER_PLATFORM")
+        _create_entry(client, admin_headers)
+        for platform, when in [("OTHER_PLATFORM", "2026-01-05"), ("MYCF", "2026-01-06")]:
+            response = client.post("/api/portfolios/LE_PORT/ledger/flows", headers=admin_headers,
+                                   json={"platform_code": platform, "flow_date": when,
+                                         "direction": "inflow", "amount": "100"})
+            assert response.status_code == 422
+            assert response.json()["detail"]["error"] == "LEDGER_FLOW_REQUIRES_VALUATION"
+            assert "市值" in response.json()["detail"]["message"]
+        assert test_db.query(LedgerFlow).filter_by(portfolio_code="LE_PORT").count() == 0
+
+    def test_other_portfolio_valuation_does_not_match(self, client, admin_headers, test_db, ledger_port):
+        create_portfolio(test_db, code="OTHER_LEDGER", kind="ledger", status="active",
+                         owner_investor_code="INV_LE")
+        test_db.add(LedgerEntry(portfolio_code="OTHER_LEDGER", platform_code="MYCF",
+                               value_date=date(2026, 1, 5), market_value=Decimal("100"), asset_kind="cash"))
+        test_db.flush()
+        response = client.post("/api/portfolios/LE_PORT/ledger/flows", headers=admin_headers,
+                               json={"platform_code": "MYCF", "flow_date": "2026-01-05",
+                                     "direction": "inflow", "amount": "100"})
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "LEDGER_FLOW_REQUIRES_VALUATION"
+
+    def test_date_change_rejected_but_history_edits_allowed(self, client, admin_headers, test_db, ledger_port):
+        # 旧数据可能未配估值：金额/方向/备注以及原样提交日期仍允许纠错。
+        flow = LedgerFlow(portfolio_code="LE_PORT", platform_code="MYCF", flow_date=date(2026, 1, 5),
+                          direction="inflow", amount=Decimal("100"))
+        test_db.add(flow)
+        test_db.flush()
+        url = f"/api/portfolios/LE_PORT/ledger/flows/{flow.id}"
+        response = client.put(url, headers=admin_headers,
+                              json={"flow_date": "2026-01-06", "amount": "999"})
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "LEDGER_FLOW_REQUIRES_VALUATION"
+        assert flow.flow_date == date(2026, 1, 5)
+        assert flow.amount == Decimal("100")
+        response = client.put(url, headers=admin_headers,
+                              json={"flow_date": "2026-01-05", "amount": "200",
+                                    "direction": "outflow", "note": "历史纠错"})
+        assert response.status_code == 200, response.text
+        assert response.json()["amount"] == 200.0
+        assert response.json()["direction"] == "outflow"
+        assert response.json()["note"] == "历史纠错"
+        _create_entry(client, admin_headers, value_date="2026-01-06")
+        response = client.put(url, headers=admin_headers, json={"flow_date": "2026-01-06"})
+        assert response.status_code == 200, response.text
+        assert response.json()["flow_date"] == "2026-01-06"
+        test_db.refresh(flow)
+        assert flow.flow_date == date(2026, 1, 6)
+
+
+class TestLedgerUpdates:
+    def test_entries_then_flows_single_commit_and_enriched_response(
+        self, client, admin_headers, test_db, ledger_port, monkeypatch
+    ):
+        _create_entry(client, admin_headers, value_date="2026-01-01", mv="1000")
+        commits = []
+        commit = test_db.commit
+
+        def capture():
+            commits.append(True)
+            commit()
+
+        monkeypatch.setattr(test_db, "commit", capture)
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-11",
+                                     "entries": [{"platform_code": "MYCF", "market_value": "1210"}],
+                                     "flows": [{"platform_code": "MYCF", "direction": "inflow", "amount": "100"}]})
+        assert response.status_code == 200, response.text
+        assert commits == [True]
+        payload = response.json()
+        assert set(payload) == {"value_date", "entries", "flows", "warnings"}
+        assert payload["value_date"] == "2026-01-11"
+        assert payload["entries"][0]["prev_return"] == 11.0
+        assert payload["entries"][0]["prev_value_date"] == "2026-01-01"
+        assert payload["entries"][0]["prev_return_reason"] is None
+        assert payload["entries"][0]["created_by"] is not None
+        assert payload["flows"][0]["flow_date"] == "2026-01-11"
+        assert payload["warnings"] == []
+        listed = client.get("/api/portfolios/LE_PORT/ledger/entries", headers=admin_headers).json()
+        assert listed[-1]["prev_return"] == payload["entries"][0]["prev_return"]
+        assert test_db.query(AuditLog).filter(AuditLog.resource_type.in_(["ledger_entry", "ledger_flow"])).count() == 3
+
+    def test_multi_platform_updates_use_own_previous_dates(self, client, admin_headers, test_db, ledger_port):
+        create_platform(test_db, code="UPDATE_MULTI")
+        _create_entry(client, admin_headers, value_date="2026-01-01", mv="100")
+        client.post("/api/portfolios/LE_PORT/ledger/entries", headers=admin_headers,
+                    json={"platform_code": "UPDATE_MULTI", "value_date": "2026-01-06", "market_value": "200"})
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-11", "entries": [
+                                   {"platform_code": "MYCF", "market_value": "121"},
+                                   {"platform_code": "UPDATE_MULTI", "market_value": "241"}], "flows": [
+                                   {"platform_code": "MYCF", "direction": "inflow", "amount": "10"},
+                                   {"platform_code": "UPDATE_MULTI", "direction": "inflow", "amount": "20"}]})
+        assert response.status_code == 200, response.text
+        rows = {row["platform_code"]: row for row in response.json()["entries"]}
+        assert rows["MYCF"]["prev_return"] == 11.0
+        assert rows["MYCF"]["prev_value_date"] == "2026-01-01"
+        assert rows["UPDATE_MULTI"]["prev_return"] == 10.5
+        assert rows["UPDATE_MULTI"]["prev_value_date"] == "2026-01-06"
+
+    def test_service_owns_no_commit_or_rollback(self, test_db, ledger_port, monkeypatch):
+        def fail_boundary():
+            raise AssertionError("service 不能提交或回滚调用方事务")
+
+        monkeypatch.setattr(test_db, "commit", fail_boundary)
+        monkeypatch.setattr(test_db, "rollback", fail_boundary)
+        result = ledger_service.create_update(
+            test_db, portfolio_code="LE_PORT", value_date=date(2026, 1, 5),
+            entries=[{"platform_code": "MYCF", "market_value": "100"}],
+            flows=[{"platform_code": "MYCF", "direction": "inflow", "amount": "100"}],
+        )
+        assert len(result["entries"]) == len(result["flows"]) == 1
+        assert result["entries"][0].prev_return_reason == "first_record"
+
+    def test_flows_only_existing_valuation_and_entries_only(self, client, admin_headers, test_db, ledger_port):
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-03", "entries": [
+                                   {"platform_code": "MYCF", "market_value": "100", "asset_kind": "cash", "note": "现金"}]})
+        assert response.status_code == 200
+        assert response.json()["flows"] == []
+        assert response.json()["entries"][0]["prev_return_reason"] == "not_applicable"
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-03", "flows": [
+                                   {"platform_code": "MYCF", "direction": "outflow", "amount": "100", "note": "撤资"},
+                                   {"platform_code": "MYCF", "direction": "inflow", "amount": "10"}]})
+        assert response.status_code == 200
+        assert response.json()["entries"] == []
+        assert len(response.json()["flows"]) == 2
+        assert response.json()["warnings"]
+
+    def test_empty_rejected(self, client, admin_headers, test_db, ledger_port):
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-05", "entries": [], "flows": []})
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == "INVALID_PARAM"
+
+    @pytest.mark.parametrize("failure", ["entry", "flow", "huge_flow", "negative_huge_flow", "unpaired", "duplicate"])
+    def test_late_failure_rolls_back_all_rows_and_audit(
+        self, client, admin_headers, test_db, ledger_port, failure
+    ):
+        create_platform(test_db, code="UPDATE_OTHER")
+        # 模拟生产依赖的 request-scoped 会话；关闭失败会话自动回滚，service 不自行 rollback。
+        test_db.commit()
+        factory = sessionmaker(bind=test_db.get_bind(), join_transaction_mode="create_savepoint")
+        original = app.dependency_overrides[get_db]
+
+        def request_db():
+            db = factory()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = request_db
+        entry = {"platform_code": "MYCF", "market_value": "100"}
+        flow = {"platform_code": "MYCF", "direction": "inflow", "amount": "100"}
+        body = {"value_date": "2026-01-05", "entries": [entry], "flows": [flow]}
+        if failure == "entry":
+            body["entries"].append({"platform_code": "UPDATE_OTHER", "market_value": "-1"})
+        elif failure == "duplicate":
+            body["entries"].append(entry.copy())
+        elif failure in ("flow", "huge_flow", "negative_huge_flow"):
+            amount = {"flow": "0", "huge_flow": "1e30", "negative_huge_flow": "-1e30"}[failure]
+            body["flows"].append({**flow, "amount": amount})
+        else:
+            body["flows"].append({**flow, "platform_code": "UPDATE_OTHER"})
+        try:
+            response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers, json=body)
+        finally:
+            app.dependency_overrides[get_db] = original
+        assert response.status_code == (400 if failure == "duplicate" else 422), response.text
+        test_db.expire_all()
+        assert test_db.query(LedgerEntry).filter_by(portfolio_code="LE_PORT").count() == 0
+        assert test_db.query(LedgerFlow).filter_by(portfolio_code="LE_PORT").count() == 0
+        assert test_db.query(AuditLog).filter(AuditLog.resource_type.in_(["ledger_entry", "ledger_flow"])).count() == 0
+
+    def test_existing_valuation_not_upserted(self, client, admin_headers, test_db, ledger_port):
+        _create_entry(client, admin_headers, mv="100")
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-05", "entries": [
+                                   {"platform_code": "MYCF", "market_value": "999"}]})
+        assert response.status_code == 400
+        assert response.json()["detail"]["error"] == "ALREADY_EXISTS"
+        assert test_db.query(LedgerEntry).filter_by(portfolio_code="LE_PORT").one().market_value == Decimal("100")
+
+    @pytest.mark.parametrize("status,kind,error", [
+        ("draft", "ledger", "PORTFOLIO_NOT_ACTIVE"),
+        ("closed", "ledger", "PORTFOLIO_NOT_ACTIVE"),
+        ("active", "nav", "PORTFOLIO_KIND_NOT_ALLOWED"),
+    ])
+    def test_update_guards(self, client, admin_headers, test_db, ledger_port, status, kind, error):
+        create_portfolio(test_db, code="UPDATE_GUARD", kind=kind, status=status,
+                         owner_investor_code="INV_LE" if kind == "ledger" else None)
+        response = client.post("/api/portfolios/UPDATE_GUARD/ledger/updates", headers=admin_headers,
+                               json={"value_date": "2026-01-05", "entries": [
+                                   {"platform_code": "MYCF", "market_value": "100"}]})
+        assert response.status_code == 422
+        assert response.json()["detail"]["error"] == error
+
+    def test_admin_required(self, client, viewer_headers, test_db, ledger_port):
+        response = client.post("/api/portfolios/LE_PORT/ledger/updates", headers=viewer_headers,
+                               json={"value_date": "2026-01-05", "entries": [
+                                   {"platform_code": "MYCF", "market_value": "100"}]})
+        assert response.status_code == 403
+
+
+class TestLedgerEntryReturns:
+    def test_first_cash_valid_and_put_get_same_source(self, client, admin_headers, test_db, ledger_port):
+        first = _create_entry(client, admin_headers, value_date="2026-01-01", mv="1000").json()
+        assert first["prev_return"] is None
+        assert first["prev_value_date"] is None
+        assert first["prev_return_reason"] == "first_record"
+        second = _create_entry(client, admin_headers, value_date="2026-01-11", mv="1100").json()
+        assert second["prev_return"] == 10.0
+        assert second["prev_value_date"] == "2026-01-01"
+        assert second["prev_return_reason"] is None
+        response = client.put(f"/api/portfolios/LE_PORT/ledger/entries/{second['id']}", headers=admin_headers,
+                              json={"market_value": "1200"})
+        assert response.json()["prev_return"] == 20.0
+        response = client.put(f"/api/portfolios/LE_PORT/ledger/entries/{second['id']}", headers=admin_headers,
+                              json={"asset_kind": "cash"})
+        assert response.json()["prev_return"] is None
+        assert response.json()["prev_return_reason"] == "not_applicable"
+        assert response.json()["prev_value_date"] == "2026-01-01"
+        rows = client.get("/api/portfolios/LE_PORT/ledger/entries?platform_code=MYCF", headers=admin_headers).json()
+        assert rows[-1] == response.json()
+
+    def test_same_day_multiple_flows_and_strict_previous(self, client, admin_headers, test_db, ledger_port):
+        _create_entry(client, admin_headers, value_date="2026-01-01", mv="1000")
+        _create_entry(client, admin_headers, value_date="2026-01-11", mv="1200")
+        for direction, amount in [("inflow", "200"), ("outflow", "100")]:
+            response = client.post("/api/portfolios/LE_PORT/ledger/flows", headers=admin_headers,
+                                   json={"platform_code": "MYCF", "flow_date": "2026-01-11",
+                                         "direction": direction, "amount": amount})
+            assert response.status_code == 200
+        rows = client.get("/api/portfolios/LE_PORT/ledger/entries", headers=admin_headers).json()
+        assert rows[-1]["prev_return"] == 10.0
+        assert rows[-1]["prev_value_date"] == "2026-01-01"
+
+    def test_invalid_base(self, client, admin_headers, test_db, ledger_port):
+        _create_entry(client, admin_headers, value_date="2026-01-01", mv="0")
+        response = _create_entry(client, admin_headers, value_date="2026-01-11", mv="100")
+        assert response.json()["prev_return"] is None
+        assert response.json()["prev_return_reason"] == "invalid_base"
+
+    def test_memory_returns_do_not_query_per_row(self, test_db, ledger_port):
+        for day in range(1, 25):
+            test_db.add(LedgerEntry(portfolio_code="LE_PORT", platform_code="MYCF",
+                                   value_date=date(2026, 1, day), market_value=Decimal("100"), asset_kind="non_cash"))
+        test_db.flush()
+        statements = []
+        engine = test_db.get_bind()
+
+        def capture(_conn, _cursor, statement, *_args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            rows = ledger_service.list_entries(test_db, "LE_PORT")
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert len(rows) == 24
+        assert rows[-1].prev_return == 0.0
+        assert len(statements) == 3
 
 
 class TestLedgerPortfolioDelete:

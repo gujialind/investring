@@ -8779,6 +8779,63 @@
         }
       }
     },
+    "/api/portfolios/{code}/ledger/updates": {
+      "post": {
+        "tags": [
+          "台账型组合"
+        ],
+        "summary": "Create Update",
+        "operationId": "create_update_api_portfolios__code__ledger_updates_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LedgerUpdateCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LedgerUpdateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/portfolios/{code}/ledger/entries": {
       "post": {
         "tags": [
@@ -11985,6 +12042,40 @@
             "type": "string",
             "title": "Asset Kind"
           },
+          "prev_return": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Return"
+          },
+          "prev_value_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Value Date"
+          },
+          "prev_return_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Return Reason"
+          },
           "note": {
             "anyOf": [
               {
@@ -12429,6 +12520,154 @@
           "portfolio_code"
         ],
         "title": "LedgerTotalsResponse"
+      },
+      "LedgerUpdateCreate": {
+        "properties": {
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Value Date"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerUpdateEntryCreate"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerUpdateFlowCreate"
+            },
+            "type": "array",
+            "title": "Flows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value_date"
+        ],
+        "title": "LedgerUpdateCreate"
+      },
+      "LedgerUpdateEntryCreate": {
+        "properties": {
+          "platform_code": {
+            "type": "string",
+            "title": "Platform Code"
+          },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Market Value"
+          },
+          "asset_kind": {
+            "type": "string",
+            "title": "Asset Kind",
+            "default": "non_cash"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform_code",
+          "market_value"
+        ],
+        "title": "LedgerUpdateEntryCreate"
+      },
+      "LedgerUpdateFlowCreate": {
+        "properties": {
+          "platform_code": {
+            "type": "string",
+            "title": "Platform Code"
+          },
+          "direction": {
+            "type": "string",
+            "title": "Direction"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform_code",
+          "direction",
+          "amount"
+        ],
+        "title": "LedgerUpdateFlowCreate"
+      },
+      "LedgerUpdateResponse": {
+        "properties": {
+          "value_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Value Date"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerEntryResponse"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "flows": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerFlowResponse"
+            },
+            "type": "array",
+            "title": "Flows"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "value_date",
+          "entries",
+          "flows"
+        ],
+        "title": "LedgerUpdateResponse"
       },
       "LoginLogResponse": {
         "properties": {
@@ -13853,6 +14092,29 @@
               }
             ],
             "title": "Twr Chained"
+          },
+          "twr_chained_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twr Chained Reason"
+          },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
           },
           "annualized_twr": {
             "anyOf": [

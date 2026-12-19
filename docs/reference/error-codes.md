@@ -67,6 +67,7 @@
 | `INVALID_TYPE` | 422 | 创建时枚举兜底：申赎 `sub_type` 既非 `subscribe` 也非 `redeem`；调仓 `trade_type` 既非 `buy` 也非 `sell`（schema 为裸 `str`，REST/CLI 都能传非法值，故在 if/elif 链的 else 分支拦截） | services/subscription_service.py::create_subscription; services/trade_service.py::resolve_cash_leg_plan |
 | `INVESTOR_HAS_SHARES` | 422 | 删除投资人时，其**最新快照日**的 `investor_holding` 行 `shares > 0`（份额未清零不允许物理删除；只看最新一行，历史行有份额不阻断） | services/investor_service.py::delete_investor |
 | `INVESTOR_HAS_PORTFOLIO` | 422 | 删除投资人时，其被台账型组合归属（`portfolio.owner_investor_code` 引用本投资人，#905 新增外键）；需先解除归属再删除，避免悬空归属。与 `INVESTOR_HAS_SHARES`（持有份额）同族但语义独立 | services/investor_service.py::delete_investor |
+| `LEDGER_FLOW_REQUIRES_VALUATION` | 422 | 台账新增本金进出或日期真正变更时，缺少同组合同平台同日市值；可先登记市值或通过批量更新一并提交，历史未改期编辑仍允许 | services/ledger_service.py::_require_flow_valuation |
 | `MANUAL_OVERRIDE_NOT_FOUND` | 404 | 撤销（删除）现金更新记录时，按 (组合, 平台, `product_code="CASH"`, `value_date`) 查不到 `manual_market_value` 行 | services/position_service.py::delete_manual_cash_override |
 | `MARKET_AMBIGUOUS` | 422 | `resolve_product_market`：只给 `product_code`、省略或传空 `market`，而该 code 在 `product` 表存在多个 market（LOF 一码多市场）时拒绝自动补全，`details` 带 `available_markets`。调仓创建、份额事件创建、不带 market 的产品详情共用 | services/product_service.py::resolve_product_market |
 | `MARKET_CHANGE_REFERENCED` | 422 | 更新产品且 `market` **实际变化**（新值非 None 且 != 原值）时，旧 `(code, market)` 已被任一 `trade` / `share_change_event` / `portfolio_position` 引用（三类计数任一 > 0）；系统虚拟产品先被 `SYSTEM_PRODUCT_PROTECTED` 拦截 | services/product_service.py::_validate_identity_change |

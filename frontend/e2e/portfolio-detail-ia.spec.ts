@@ -416,7 +416,7 @@ test('台账型组合仍走既有台账视图，不新增净值型待确认事�
   const activated = await page.request.post(`/api/portfolios/${code}/activate`, { headers });
   await expect(activated).toBeOK();
   await page.goto(`/portfolio/${code}`);
-  await expect(page.getByTestId('ledger-entry-add')).toBeVisible();
+  await expect(page.getByTestId('ledger-update-add')).toBeVisible();
   await expect(page.getByTestId('portfolio-detail-pending')).toHaveCount(0);
   await expect(page.getByTestId('portfolio-pending-transactions')).toHaveCount(0);
 });

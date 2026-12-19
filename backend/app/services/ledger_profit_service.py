@@ -1,22 +1,15 @@
-"""台账型组合收益与绩效读侧（#905 PR2，D2 + P1=口径A）。
-
-收益 = 当前市值 − 净入金（step-forward 取 ≤D 每平台最近一条市值）。
-绩效口径A：只给 mwr（XIRR）与区间收益 return_1m/3m/6m/ytd/1y/3y（Modified Dietz）；
-TWR/波动率/回撤/nav 类恒 None（台账无净值序列，不硬算）。复用 performance_service._xirr。
-与净值型现金/在途口径隔离（D1）：本服务只读 ledger_entry/ledger_flow。
-"""
+"""台账稀疏估值按原子段串联，不伪造逐日净值。"""
+from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
-from app.constants.return_periods import window_start
 from app.models.ledger_entry import LedgerEntry
 from app.models.ledger_flow import LedgerFlow
 from app.models.portfolio import Portfolio
 from app.services.exceptions import BusinessError, NotFoundError
-from app.utils.business_time import business_today
 from app.utils.quantize import quantize_amount, quantize_nav
 
 ANNUALIZATION_MIN_DAYS = 90
@@ -29,40 +22,47 @@ def _get_portfolio(db: Session, code: str) -> Portfolio:
     return portfolio
 
 
-def _step_forward_value(db: Session, code: str, as_of: date) -> Decimal:
-    """≤as_of 每平台最近一条市值之和（step-forward，D3）；无记录计 0。"""
-    entries = (
-        db.query(LedgerEntry)
-        .filter(LedgerEntry.portfolio_code == code, LedgerEntry.value_date <= as_of)
-        .order_by(LedgerEntry.value_date.asc())
-        .all()
-    )
-    latest_per_platform = {}
-    for e in entries:
-        latest_per_platform[e.platform_code] = Decimal(str(e.market_value))
-    return sum(latest_per_platform.values(), Decimal("0"))
+def _signed_flow(flow: LedgerFlow) -> Decimal:
+    amount = Decimal(str(flow.amount))
+    return amount if flow.direction == "inflow" else -amount
 
 
-def _net_inflow(db: Session, code: str, as_of: date) -> Decimal:
-    flows = (
-        db.query(LedgerFlow)
-        .filter(LedgerFlow.portfolio_code == code, LedgerFlow.flow_date <= as_of)
-        .all()
-    )
-    net = Decimal("0")
-    for f in flows:
-        amt = Decimal(str(f.amount))
-        net += amt if f.direction == "inflow" else -amt
-    return net
+def _value_at(entries: Sequence[LedgerEntry], as_of: date) -> Decimal:
+    """每平台 ≤as_of 最近估值之和；不要求输入有序。"""
+    latest = {}
+    for entry in entries:
+        previous = latest.get(entry.platform_code)
+        if entry.value_date <= as_of and (previous is None or entry.value_date > previous.value_date):
+            latest[entry.platform_code] = entry
+    return sum((Decimal(str(entry.market_value)) for entry in latest.values()), Decimal("0"))
+
+
+def _totals_from_rows(
+    code: str, status: str, entries: Sequence[LedgerEntry], flows: Sequence[LedgerFlow],
+    as_of_date: Optional[date] = None,
+) -> dict:
+    """上限只限制可选估值，实际截止日为 D；无估值不消费孤立流水。"""
+    dates = [entry.value_date for entry in entries
+             if as_of_date is None or entry.value_date <= as_of_date]
+    D = max(dates) if dates and status != "draft" else None
+    result = {
+        "portfolio_code": code, "as_of_date": D,
+        "total_value": None, "net_inflow": None, "total_profit": None, "warnings": [],
+    }
+    if status == "draft":
+        return result
+    total_value = quantize_nav(_value_at(entries, D)) if D is not None else Decimal("0")
+    net = quantize_amount(sum((_signed_flow(flow) for flow in flows if flow.flow_date <= D),
+                              Decimal("0"))) if D is not None else Decimal("0")
+    result.update(total_value=float(total_value), net_inflow=float(net),
+                  total_profit=float(quantize_nav(total_value - net)))
+    if net < 0:
+        result["warnings"].append("累计撤资已超过累计注资，收益基数异常，请核对进出记录")
+    return result
 
 
 def compute_ledger_totals(db: Session, code: str, as_of_date: Optional[date] = None) -> dict:
-    """收益 = 当前市值 − 净入金。draft → None；active 无记录 → 0。
-
-    S2（#911 L2）：kind 闸门集中在此——净值型组合调台账收益查询拒
-    PORTFOLIO_KIND_NOT_ALLOWED（与兄弟台账端点同口径），不返 200 全零。
-    调用方 _derive_portfolio_totals / _flow_warnings 均已 guard ledger，不受影响。
-    """
+    """收益 = 最后估值日市值 − 截止该日净入金；显式日期仅为上限。"""
     portfolio = _get_portfolio(db, code)
     if portfolio.kind != "ledger":
         raise BusinessError(
@@ -70,138 +70,134 @@ def compute_ledger_totals(db: Session, code: str, as_of_date: Optional[date] = N
             f"组合 {code} 非平台市值台账型，不支持台账收益查询",
             details={"portfolio_code": code, "kind": portfolio.kind},
         )
-    if portfolio.status == "draft":
-        return {
-            "portfolio_code": code, "as_of_date": as_of_date,
-            "total_value": None, "net_inflow": None, "total_profit": None, "warnings": [],
-        }
-    D = as_of_date or business_today()
-    total_value = quantize_nav(_step_forward_value(db, code, D))
-    net = quantize_amount(_net_inflow(db, code, D))
-    profit = quantize_nav(total_value - net)
-    warnings = []
-    if net < 0:
-        warnings.append("累计撤资已超过累计注资，收益基数异常，请核对进出记录")
-    return {
-        "portfolio_code": code, "as_of_date": D,
-        "total_value": float(total_value), "net_inflow": float(net),
-        "total_profit": float(profit), "warnings": warnings,
-    }
+    entries = db.query(LedgerEntry).filter(LedgerEntry.portfolio_code == code).all()
+    flows = db.query(LedgerFlow).filter(LedgerFlow.portfolio_code == code).all()
+    return _totals_from_rows(code, portfolio.status, entries, flows, as_of_date)
 
 
 def compute_ledger_totals_batch(
-    db: Session, codes: List[str], as_of_date: Optional[date] = None
+    db: Session, codes: List[str], as_of_date: Optional[date] = None,
 ) -> dict:
-    """批量台账收益（#905 PR3 B，R8 仪表盘跨口径合并读侧）。
-
-    与 compute_ledger_totals 逐组合同源（step-forward 每平台≤D最近一条市值之和 − 净入金，
-    quantize_nav/quantize_amount 同口径），但用**固定 3 条查询**覆盖全部台账组合
-    （状态 + 市值行 + 进出腿），避免列表页逐组合 N+1。只读 ledger_entry/ledger_flow，
-    不访问净值型快照子查询（D1 隔离）。
-
-    缺失值口径（与详情一致，PR 说明显式定义）：draft → total_value/total_profit=None；
-    active/closed 无记录 → 0（SPEC §5「active 无记录市值0收益0」，语义=已启用尚未记录资产）。
-    返回 {code: {"total_value": float|None, "total_profit": float|None}}。
-    """
+    """固定三条查询（status/entries/flows），每组合各自最后估值日，同源但不循环标量入口。"""
     if not codes:
         return {}
-    D = as_of_date or business_today()
-    statuses = dict(
-        db.query(Portfolio.code, Portfolio.status).filter(Portfolio.code.in_(codes)).all()
-    )
-    result = {c: {"total_value": None, "total_profit": None} for c in codes}
-    active_codes = [c for c in codes if statuses.get(c) != "draft"]
-    if not active_codes:
-        return result
+    statuses = dict(db.query(Portfolio.code, Portfolio.status).filter(Portfolio.code.in_(codes)).all())
+    entries = db.query(LedgerEntry).filter(LedgerEntry.portfolio_code.in_(codes)).all()
+    flows = db.query(LedgerFlow).filter(LedgerFlow.portfolio_code.in_(codes)).all()
+    entries_by_code = defaultdict(list)
+    flows_by_code = defaultdict(list)
+    for entry in entries:
+        entries_by_code[entry.portfolio_code].append(entry)
+    for flow in flows:
+        flows_by_code[flow.portfolio_code].append(flow)
+    return {
+        code: _totals_from_rows(code, statuses.get(code, "draft"), entries_by_code[code],
+                                flows_by_code[code], as_of_date)
+        for code in codes
+    }
 
-    # 查询 1：全部 active 台账组合 ≤D 的市值行，按 value_date 升序，Python 选每 (组合,平台) 最近一条
-    entries = (
-        db.query(
-            LedgerEntry.portfolio_code, LedgerEntry.platform_code,
-            LedgerEntry.value_date, LedgerEntry.market_value,
-        )
-        .filter(LedgerEntry.portfolio_code.in_(active_codes), LedgerEntry.value_date <= D)
-        .order_by(LedgerEntry.value_date.asc())
-        .all()
-    )
-    latest_per_platform = {}
-    for code, platform, _vd, mv in entries:
-        latest_per_platform[(code, platform)] = Decimal(str(mv))  # 升序遍历，后者覆盖=最近一条
-    value_by_code: dict = {}
-    for (code, _platform), mv in latest_per_platform.items():
-        value_by_code[code] = value_by_code.get(code, Decimal("0")) + mv
 
-    # 查询 2：全部 active 台账组合 ≤D 的进出腿，Python 按组合累计净入金
-    flows = (
-        db.query(LedgerFlow.portfolio_code, LedgerFlow.direction, LedgerFlow.amount)
-        .filter(LedgerFlow.portfolio_code.in_(active_codes), LedgerFlow.flow_date <= D)
-        .all()
-    )
-    net_by_code: dict = {}
-    for code, direction, amount in flows:
-        amt = Decimal(str(amount))
-        net_by_code[code] = net_by_code.get(code, Decimal("0")) + (amt if direction == "inflow" else -amt)
+def _dietz_return(
+    start: date, end: date, bmv: Decimal, emv: Decimal, flows: Sequence[LedgerFlow],
+) -> Tuple[Optional[Decimal], Optional[str]]:
+    """纯单段计算，返回未量化的小数收益率；同日净流先合并。配对校验由调用方负责。"""
+    T = (end - start).days
+    if T <= 0 or bmv <= 0:
+        return None, "invalid_base"
+    daily_flows = defaultdict(lambda: Decimal("0"))
+    for flow in flows:
+        if start < flow.flow_date <= end:
+            daily_flows[flow.flow_date] += _signed_flow(flow)
+    cf_total = sum(daily_flows.values(), Decimal("0"))
+    weighted = sum((Decimal((end - when).days) / Decimal(T) * cf
+                    for when, cf in daily_flows.items()), Decimal("0"))
+    denom = bmv + weighted
+    if denom <= 0:
+        return None, "invalid_base"
+    return (emv - bmv - cf_total) / denom, None
 
-    for code in active_codes:
-        total_value = quantize_nav(value_by_code.get(code, Decimal("0")))
-        net = quantize_amount(net_by_code.get(code, Decimal("0")))
-        profit = quantize_nav(total_value - net)
-        result[code] = {"total_value": float(total_value), "total_profit": float(profit)}
+
+def ledger_entry_returns(
+    entries: Sequence[LedgerEntry], flows: Sequence[LedgerFlow],
+) -> dict:
+    """每行与严格更早的同平台估值比较；现金优先不适用，历史流水必须真实同日配对。"""
+    entries_by_platform = defaultdict(list)
+    flows_by_platform = defaultdict(list)
+    valuation_keys = {(entry.platform_code, entry.value_date) for entry in entries}
+    for entry in entries:
+        entries_by_platform[entry.platform_code].append(entry)
+    for flow in flows:
+        flows_by_platform[flow.platform_code].append(flow)
+    result = {}
+    for platform, rows in entries_by_platform.items():
+        previous = None
+        for entry in sorted(rows, key=lambda row: row.value_date):
+            value = None
+            prev_date = previous.value_date if previous is not None else None
+            if entry.asset_kind == "cash":
+                reason = "not_applicable"
+            elif previous is None:
+                reason = "first_record"
+            else:
+                segment_flows = [flow for flow in flows_by_platform[platform]
+                                 if prev_date < flow.flow_date <= entry.value_date]
+                if any((flow.platform_code, flow.flow_date) not in valuation_keys for flow in segment_flows):
+                    reason = "missing_valuation"
+                else:
+                    rate, reason = _dietz_return(prev_date, entry.value_date,
+                                                Decimal(str(previous.market_value)),
+                                                Decimal(str(entry.market_value)), segment_flows)
+                    if rate is not None:
+                        value = float(quantize_nav(rate * 100))
+            result[entry.id] = {
+                "prev_return": value, "prev_value_date": prev_date, "prev_return_reason": reason,
+            }
+            previous = entry
     return result
 
 
-def _modified_dietz(db: Session, code: str, start: date, end: date) -> Optional[Decimal]:
-    """区间收益率（百分数，Modified Dietz 口径②）。BMV=0/不足窗口/分母≤0 → None。"""
-    earliest = (
-        db.query(LedgerEntry.value_date)
-        .filter(LedgerEntry.portfolio_code == code)
-        .order_by(LedgerEntry.value_date.asc())
-        .first()
-    )
-    # 历史不足窗口期（首条记录日晚于 start）→ None，不退化为「成立以来」虚高
-    if earliest is None or earliest[0] > start:
-        return None
-    bmv = _step_forward_value(db, code, start)
-    if bmv <= 0:
-        return None
-    emv = _step_forward_value(db, code, end)
-    T = (end - start).days
-    if T <= 0:
-        return None
-    flows = (
-        db.query(LedgerFlow)
-        .filter(LedgerFlow.portfolio_code == code,
-                LedgerFlow.flow_date > start, LedgerFlow.flow_date <= end)
-        .all()
-    )
-    cf_total = Decimal("0")
-    weighted = Decimal("0")
-    for f in flows:
-        cf = Decimal(str(f.amount))
-        if f.direction == "outflow":
-            cf = -cf
-        cf_total += cf
-        t_i = (f.flow_date - start).days
-        weighted += (Decimal(T - t_i) / Decimal(T)) * cf
-    denom = bmv + weighted
-    if denom <= 0:
-        return None
-    R = (emv - bmv - cf_total) / denom
-    return quantize_nav(R * 100)
+def ledger_chained_return(
+    entries: Sequence[LedgerEntry], flows: Sequence[LedgerFlow],
+) -> Tuple[Optional[float], Optional[str]]:
+    """所有估值日形成原子链；稀疏无流可桥接，未配对流水/无效基数使整条链失效。"""
+    dates = sorted({entry.value_date for entry in entries})
+    if len(dates) < 2:
+        return None, "insufficient_history"
+    valuation_keys = {(entry.platform_code, entry.value_date) for entry in entries}
+    # 首估值日及以前为期初投入，末估值日以后的流尚无终值，均不参与链式收益。
+    segment_flows = [flow for flow in flows if dates[0] < flow.flow_date <= dates[-1]]
+    if any((flow.platform_code, flow.flow_date) not in valuation_keys for flow in segment_flows):
+        return None, "missing_valuation"
+    entries_by_date = defaultdict(list)
+    flows_by_date = defaultdict(list)
+    for entry in entries:
+        entries_by_date[entry.value_date].append(entry)
+    for flow in segment_flows:
+        flows_by_date[flow.flow_date].append(flow)
+    latest = {}
+    growth = Decimal("1")
+    bmv = Decimal("0")
+    for index, end in enumerate(dates):
+        for entry in entries_by_date[end]:
+            latest[entry.platform_code] = Decimal(str(entry.market_value))
+        emv = sum(latest.values(), Decimal("0"))
+        if index:
+            # 通过配对校验的段内流必在估值日，原子段只含 end 当日流水。
+            rate, reason = _dietz_return(dates[index - 1], end, bmv, emv, flows_by_date[end])
+            if reason:
+                return None, reason
+            growth *= 1 + rate
+        bmv = emv
+    return float(quantize_nav((growth - 1) * 100)), None
 
 
 def ledger_xirr_flows(
-    ledger_flow_rows: Sequence[LedgerFlow],
-    end_date: date,
-    end_value: float | Decimal,
+    ledger_flow_rows: Sequence[LedgerFlow], end_date: date, end_value: float | Decimal,
 ) -> List[Tuple[date, float]]:
-    """提取台账 XIRR 现金流（纯函数）：inflow 负流、outflow 正流。
-
-    期末市值仅在大于 0 时追加为正流；调用方决定是否存在外部现金流及是否求解。
-    """
+    """台账 XIRR 流，仅消费 ≤最后估值日的本金，正期末值追加为正流。"""
     flows = [
         (row.flow_date, -float(row.amount) if row.direction == "inflow" else float(row.amount))
-        for row in ledger_flow_rows
+        for row in ledger_flow_rows if row.flow_date <= end_date
     ]
     if end_value > 0:
         flows.append((end_date, float(end_value)))
@@ -209,16 +205,14 @@ def ledger_xirr_flows(
 
 
 def compute_ledger_performance(db: Session, code: str) -> dict:
-    """台账型绩效（口径A）：mwr(XIRR) + 区间收益(Modified Dietz)；其余 nav/逐日序列类 None。"""
+    """台账原子链式收益与 MWR；净值型/六窗口指标不伪算。"""
     from app.services.performance_service import _xirr
 
     portfolio = _get_portfolio(db, code)
-    D = business_today()
     result = {
-        "portfolio_code": code,
+        "portfolio_code": code, "as_of_date": None, "twr_chained_reason": "insufficient_history",
         "twr": None, "twr_chained": None, "annualized_twr": None,
-        "mwr": None, "initial_nav": None, "current_nav": None,
-        "holding_days": None,
+        "mwr": None, "initial_nav": None, "current_nav": None, "holding_days": None,
         "return_1m": None, "return_3m": None, "return_6m": None,
         "return_ytd": None, "return_1y": None, "return_3y": None,
         "max_drawdown": None, "max_drawdown_peak_date": None, "max_drawdown_trough_date": None,
@@ -227,43 +221,19 @@ def compute_ledger_performance(db: Session, code: str) -> dict:
     }
     if portfolio.status == "draft":
         return result
-
-    flows = (
-        db.query(LedgerFlow)
-        .filter(LedgerFlow.portfolio_code == code)
-        .order_by(LedgerFlow.flow_date.asc())
-        .all()
-    )
-    result["cash_flow_count"] = len(flows)
-
-    entries = (
-        db.query(LedgerEntry)
-        .filter(LedgerEntry.portfolio_code == code)
-        .order_by(LedgerEntry.value_date.asc())
-        .all()
-    )
-    if entries:
-        holding_days = (entries[-1].value_date - entries[0].value_date).days
-        result["holding_days"] = holding_days
-        result["annualization_reliable"] = holding_days >= ANNUALIZATION_MIN_DAYS
-
-    # mwr（XIRR）：inflow 负流（投入）/ outflow 正流（取回）+ 期末市值正流
-    end_value = _step_forward_value(db, code, D)
-    xirr_flows = ledger_xirr_flows(flows, D, end_value)
+    entries = db.query(LedgerEntry).filter(LedgerEntry.portfolio_code == code).all()
+    flows = db.query(LedgerFlow).filter(LedgerFlow.portfolio_code == code).all()
+    if not entries:
+        return result
+    D = max(entry.value_date for entry in entries)
+    flows = [flow for flow in flows if flow.flow_date <= D]
+    holding_days = (D - min(entry.value_date for entry in entries)).days
+    result.update(as_of_date=D, cash_flow_count=len(flows), holding_days=holding_days,
+                  annualization_reliable=holding_days >= ANNUALIZATION_MIN_DAYS)
+    result["twr_chained"], result["twr_chained_reason"] = ledger_chained_return(entries, flows)
+    end_value = _value_at(entries, D)
     if flows and end_value > 0:
-        rate = _xirr(xirr_flows)
+        rate = _xirr(ledger_xirr_flows(flows, D, end_value))
         if rate is not None:
             result["mwr"] = float(quantize_nav(Decimal(str(rate)) * 100))
-
-    # 区间收益（Modified Dietz）：窗口锚点与产品级、净值型同源（app.constants.return_periods）
-    result["return_1m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m1"), D))
-    result["return_3m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m3"), D))
-    result["return_6m"] = _float_or_none(_modified_dietz(db, code, window_start(D, "m6"), D))
-    result["return_ytd"] = _float_or_none(_modified_dietz(db, code, window_start(D, "ytd"), D))
-    result["return_1y"] = _float_or_none(_modified_dietz(db, code, window_start(D, "y1"), D))
-    result["return_3y"] = _float_or_none(_modified_dietz(db, code, window_start(D, "y3"), D))
     return result
-
-
-def _float_or_none(value: Optional[Decimal]) -> Optional[float]:
-    return float(value) if value is not None else None

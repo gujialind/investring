@@ -64,11 +64,13 @@ RESPONSE_FIELDS: dict = {
         },
         "performance": {
             "shape": "object",
-            "fields": "portfolio_code:str,twr:num?,twr_chained:num?,annualized_twr:num?,mwr:num?,initial_nav:num?,current_nav:num?,holding_days:int?,return_1m:num?,return_3m:num?,return_6m:num?,return_ytd:num?,return_1y:num?,return_3y:num?,max_drawdown:num?,max_drawdown_peak_date:str?,max_drawdown_trough_date:str?,annualized_volatility:num?,cash_flow_count:int,nav_series_consistent:bool?,annualization_reliable:bool",
+            "fields": "portfolio_code:str,twr:num?,twr_chained:num?,twr_chained_reason:str?,as_of_date:date?,annualized_twr:num?,mwr:num?,initial_nav:num?,current_nav:num?,holding_days:int?,return_1m:num?,return_3m:num?,return_6m:num?,return_ytd:num?,return_1y:num?,return_3y:num?,max_drawdown:num?,max_drawdown_peak_date:str?,max_drawdown_trough_date:str?,annualized_volatility:num?,cash_flow_count:int,nav_series_consistent:bool?,annualization_reliable:bool",
             "notes": {
-                "_": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null",
+                "_": "百分数口径（1.5表示1.5%）。快照不足时字段为null而非0，draft组合全为null。台账型(kind=ledger)无净值序列：twr/annualized_twr/initial_nav/current_nav/六窗(1m/3m/6m/ytd/1y/3y)/max_drawdown(及peak/trough日期)/annualized_volatility/nav_series_consistent 恒null（结构性为null，非快照不足，勿追快照），可用指标只有 twr_chained/twr_chained_reason/mwr/as_of_date/holding_days/cash_flow_count/annualization_reliable",
                 "twr": "时间加权收益率，消除资金进出影响；净值化记账下与累计净值增长率等价",
-                "twr_chained": "逐期几何连乘的TWR，与twr应相等；不等说明净值序列异常",
+                "twr_chained": "累计分段几何连乘TWR；净值型与twr应相等，台账型按估值日Modified Dietz链式计算，断链为null",
+                "twr_chained_reason": "台账型累计TWR不可算原因：insufficient_history/invalid_base/missing_valuation；可算时null",
+                "as_of_date": "台账型最后估值日，MWR和计入的流水均截至该日；净值型可为null",
                 "mwr": "资金加权收益率(XIRR，年化)，考虑申赎时点；低于twr说明大部分资金买在高位。无现金流或无解时为null",
                 "max_drawdown": "正值表示回撤幅度（如8.07表示最大跌8.07%），全程上涨时0",
                 "annualized_volatility": "日收益率标准差按252交易日年化（收益率则按365日历日，口径不同）",
@@ -151,20 +153,22 @@ RESPONSE_FIELDS: dict = {
     "ledger": {
         "entry-list": {
             "shape": "list",
-            "fields": "*id:int,*portfolio_code:str,*platform_code:str,*value_date:date,*market_value:num,*asset_kind:str,*note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?",
+            "fields": "*id:int,*portfolio_code:str,*platform_code:str,*value_date:date,*market_value:num,*asset_kind:str,*prev_return:num?,*prev_value_date:date?,*prev_return_reason:str?,*note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?",
             "notes": {
                 "_": "每平台每日一行绝对市值（唯一键 portfolio+platform+value_date）；非分页列表，一次返回全部",
                 "market_value": "绝对市值（Numeric(15,4)，4位小数），手动登记非计算值",
-                "asset_kind": "展示分类 cash/non_cash；隔离不依赖此标签（台账表不被净值型现金/在途口径消费，D1）"
+                "asset_kind": "展示分类 cash/non_cash；隔离不依赖此标签（台账表不被净值型现金/在途口径消费，D1）",
+                "prev_return": "同平台较上次更新Modified Dietz收益率；现金/首条/基数异常/流水缺配对估值为null，原因见prev_return_reason",
+                "prev_return_reason": "行级收益不可算原因：first_record=首次记录无前序估值；not_applicable=现金类不适用；missing_valuation=区间内资金进出缺同平台同日估值；invalid_base=前序估值或基数无效；可算时null"
             }
         },
         "entry-add": {
             "shape": "object",
-            "fields": "id:int,portfolio_code:str,platform_code:str,value_date:date,market_value:num,asset_kind:str,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?"
+            "fields": "id:int,portfolio_code:str,platform_code:str,value_date:date,market_value:num,asset_kind:str,prev_return:num?,prev_value_date:date?,prev_return_reason:str?,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?"
         },
         "entry-update": {
             "shape": "object",
-            "fields": "id:int,portfolio_code:str,platform_code:str,value_date:date,market_value:num,asset_kind:str,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?"
+            "fields": "id:int,portfolio_code:str,platform_code:str,value_date:date,market_value:num,asset_kind:str,prev_return:num?,prev_value_date:date?,prev_return_reason:str?,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?"
         },
         "flow-list": {
             "shape": "list",
@@ -174,20 +178,30 @@ RESPONSE_FIELDS: dict = {
             "shape": "object",
             "fields": "id:int,portfolio_code:str,platform_code:str,flow_date:date,direction:str,amount:num,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?,warnings:list",
             "notes": {
-                "_": "同平台同日可多笔；净入金为负时 warnings 附告警（S4，不硬拒不静默）",
+                "_": "同平台同日可多笔，但须已有同日市值，否则LEDGER_FLOW_REQUIRES_VALUATION；净入金为负时warnings告警",
                 "direction": "inflow=注资/outflow=撤资；amount 恒>0"
             }
         },
         "flow-update": {
             "shape": "object",
-            "fields": "id:int,portfolio_code:str,platform_code:str,flow_date:date,direction:str,amount:num,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?,warnings:list"
+            "fields": "id:int,portfolio_code:str,platform_code:str,flow_date:date,direction:str,amount:num,note:str?,created_by:str?,created_at:datetime?,updated_at:datetime?,warnings:list",
+            "notes": {
+                "_": "仅改期(flow_date)才校验配对：目标日须已有同平台同日市值，否则LEDGER_FLOW_REQUIRES_VALUATION；不改期时方向/金额/备注可直接改；净入金为负时warnings告警"
+            }
         },
         "totals": {
             "shape": "object",
             "fields": "portfolio_code:str,as_of_date:date?,total_value:num?,net_inflow:num?,total_profit:num?,warnings:list",
             "notes": {
-                "_": "收益=当前市值−净入金（step-forward 取≤D每平台最近一条市值）；draft 各值 null，active 无记录→0；绩效口径A 另见 ir portfolio performance",
+                "_": "收益=最后估值日市值−截至该日净入金；as_of_date仅作上限，实际日期见响应；draft各值null，active无估值→0；MWR与累计TWR见ir portfolio performance",
                 "net_inflow": "≤D 累计流入−流出；可为负（撤资>注资），为负时 warnings 告警"
+            }
+        },
+        "update": {
+            "shape": "object",
+            "fields": "value_date:date,entries:list,flows:list,warnings:list",
+            "notes": {
+                "_": "共用value_date批量写entries与flows，任一校验失败整体回滚；同日已存在市值不覆盖，可仅新增flows"
             }
         }
     }

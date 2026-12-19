@@ -41,8 +41,8 @@
     "frontend/e2e/AGENTS.md|backend/tests/integration/test_seed_contract.py::TestE2EActiveContract": "2384e69b37c12dd1",
     "ir-cli/AGENTS.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06",
     "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/main.py::IrTyperGroup": "2694f07ea111fc06",
-    "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/utils.py::SUMMARY_FIELDS": "3e71eb04b16dd7d0"
+    "ir-cli/CLI_MANUAL.md|ir-cli/ir_cli/utils.py::SUMMARY_FIELDS": "257734a786cb1735"
   },
-  "selfCheck": "e9a2daa4afe1c750",
+  "selfCheck": "26531a31e17bc62c",
   "version": 1
 }

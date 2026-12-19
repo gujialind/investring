@@ -44,7 +44,7 @@ SUMMARY_FIELDS = {
     "log_error": "id,error_type,error_code,error_message,request_path,created_at",
     "asset_classification": "code,dimension,name,sort_order,is_active,applicable_asset_classes",
     "dividend_config": "id,portfolio_code,product_code,market,platform_code,dividend_method,effective_from,source",
-    "ledger_entry": "id,portfolio_code,platform_code,value_date,market_value,asset_kind,note",
+    "ledger_entry": "id,portfolio_code,platform_code,value_date,market_value,asset_kind,prev_return,prev_value_date,prev_return_reason,note",
     "ledger_flow": "id,portfolio_code,platform_code,flow_date,direction,amount,note",
 }
 

@@ -126,6 +126,8 @@ class PortfolioPerformance(BaseModel):
     # 收益率
     twr: Optional[float] = None
     twr_chained: Optional[float] = None
+    twr_chained_reason: Optional[str] = None
+    as_of_date: Optional[date] = None
     annualized_twr: Optional[float] = None
     mwr: Optional[float] = None
     # 净值与持有期

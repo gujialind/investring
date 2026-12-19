@@ -72,6 +72,15 @@ class TestLedgerXirrFlows:
             (date(2025, 1, 1), -1000.0),
         ]
 
+    def test_future_flows_are_excluded(self):
+        rows = [
+            _ledger_flow(date(2026, 1, 1), "inflow", "1000.00"),
+            _ledger_flow(date(2026, 1, 2), "outflow", "9999.00"),
+        ]
+        assert ledger_xirr_flows(rows, date(2026, 1, 1), 1100) == [
+            (date(2026, 1, 1), -1000.0), (date(2026, 1, 1), 1100.0),
+        ]
+
     def test_helper_only_builds_flows_and_does_not_solve(self):
         assert ledger_xirr_flows([], date(2026, 1, 1), 100) == [
             (date(2026, 1, 1), 100.0),

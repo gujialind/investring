@@ -266,8 +266,7 @@ def get_performance(db: Session, code: str) -> dict:
         "nav_series_consistent": None,
         "annualization_reliable": False,
     }
-    # issue #905 PR2：台账型绩效按类型分流（口径A：mwr XIRR + 区间收益 Modified Dietz，
-    # nav/逐日序列类恒 None）。净值型走下方原有逻辑，逐字不变。
+    # 台账无净值序列：MWR 年化与累计链式 TWR 单独计算，六窗恒 None。
     if portfolio.kind == "ledger":
         from app.services.ledger_profit_service import compute_ledger_performance
         return compute_ledger_performance(db, code)

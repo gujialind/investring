@@ -176,8 +176,6 @@ class TestDashboardAggregation:
         start = date(2026, 1, 1)
         middle = date(2026, 7, 1)
         ledger_latest = date(2026, 9, 1)
-        monkeypatch.setattr(dashboard_service, "business_today", lambda: D)
-        monkeypatch.setattr(ledger_profit_service, "business_today", lambda: D)
 
         _nav(
             test_db, "DASH_NAV",
@@ -233,7 +231,7 @@ class TestDashboardAggregation:
         expected_flows = [
             (start, -1000.0), (middle, 200.0),  # ledger 外部流
             (start, -1000.0), (middle, 200.0),  # nav 外部流
-            (D, 1250.0), (D, 1300.0),          # 各组合自己的期末市值
+            (ledger_latest, 1250.0), (D, 1300.0),  # 各组合真实的期末估值日
         ]
         expected_rate = performance_service._xirr(expected_flows)
         assert payload["aggregate_xirr"] == {
@@ -305,8 +303,6 @@ class TestDashboardAggregation:
         self, client, admin_headers, test_db, monkeypatch
     ):
         _base(test_db)
-        D = date(2026, 10, 1)
-        monkeypatch.setattr(dashboard_service, "business_today", lambda: D)
         _nav(
             test_db, "DASH_NO_FLOW_NAV",
             snapshots=[(date(2026, 1, 1), 1000.0, 1.0)],
@@ -321,7 +317,7 @@ class TestDashboardAggregation:
             "reliable": False,
             "reason": "insufficient_flows",
             "cash_flow_count": 0,
-            "holding_days": (D - date(2026, 1, 1)).days,
+            "holding_days": 0,
         }
         assert all(row["mwr"] is None for row in payload["portfolios"])
 
@@ -337,8 +333,6 @@ class TestDashboardAggregation:
         D = date(2026, 10, 1)
         start = date(2026, 1, 1)
         middle = date(2026, 7, 1)
-        monkeypatch.setattr(dashboard_service, "business_today", lambda: D)
-        monkeypatch.setattr(ledger_profit_service, "business_today", lambda: D)
         _nav(
             test_db, "DASH_VALUED",
             snapshots=[(start, 1000.0, 1.0), (D, 1100.0, 1.1)],
@@ -405,12 +399,58 @@ class TestDashboardAggregation:
         assert _by_code(payload)["DASH_NO_SOLUTION"]["mwr"] is None
 
 
+class TestLedgerDashboardCutoff:
+    def test_distinct_ledger_end_dates_future_flows_and_detail_same_source(
+        self, client, admin_headers, test_db
+    ):
+        _base(test_db)
+        start = date(2025, 1, 1)
+        end_a, end_b = date(2026, 1, 1), date(2026, 7, 1)
+        _ledger(test_db, "DASH_LEDGER_A", entries=[(start, 1000), (end_a, 1100)],
+                flows=[(start, "inflow", 1000), (end_a + timedelta(days=1), "outflow", 99999)])
+        _ledger(test_db, "DASH_LEDGER_B", entries=[(start, 1000), (end_b, 1300)],
+                flows=[(start, "inflow", 1000), (end_b + timedelta(days=1), "inflow", 99999)])
+        payload = client.get("/api/dashboard/summary", headers=admin_headers).json()
+        rows = _by_code(payload)
+        assert payload["total_value"] == 2400.0
+        assert payload["total_profit"] == 400.0
+        # 独立求解 -2000 + 1100/(1+r) + 1300/(1+r)^(546/365) = 0。
+        assert payload["aggregate_xirr"]["value"] == pytest.approx(15.5137, abs=0.0001)
+        assert payload["aggregate_xirr"]["cash_flow_count"] == 2
+        for code, end in [("DASH_LEDGER_A", end_a), ("DASH_LEDGER_B", end_b)]:
+            detail = client.get(f"/api/portfolios/{code}/performance", headers=admin_headers).json()
+            totals = client.get(f"/api/portfolios/{code}/ledger/totals", headers=admin_headers).json()
+            assert detail["as_of_date"] == end.isoformat()
+            assert detail["cash_flow_count"] == 1
+            assert rows[code]["mwr"] == detail["mwr"]
+            assert rows[code]["holding_days"] == detail["holding_days"]
+            assert rows[code]["total_value"] == totals["total_value"]
+            assert rows[code]["total_profit"] == totals["total_profit"]
+        average = sum(rows[code]["mwr"] for code in rows) / len(rows)
+        assert payload["aggregate_xirr"]["value"] != pytest.approx(average, abs=0.001)
+
+    def test_unvalued_ledger_with_flows_blocks_aggregate_not_empty(self, client, admin_headers, test_db):
+        _base(test_db)
+        start, end = date(2025, 1, 1), date(2026, 1, 1)
+        _ledger(test_db, "DASH_VALID_LEDGER", entries=[(start, 1000), (end, 1100)],
+                flows=[(start, "inflow", 1000)])
+        _ledger(test_db, "DASH_ORPHAN_LEDGER", flows=[(start, "inflow", 500)])
+        _ledger(test_db, "DASH_EMPTY_LEDGER")
+        payload = client.get("/api/dashboard/summary", headers=admin_headers).json()
+        assert payload["aggregate_xirr"]["value"] is None
+        assert payload["aggregate_xirr"]["reason"] == "insufficient_flows"
+        assert payload["aggregate_xirr"]["cash_flow_count"] == 2
+        orphan = _by_code(payload)["DASH_ORPHAN_LEDGER"]
+        assert orphan["total_value"] == orphan["total_profit"] == 0.0
+        assert orphan["mwr"] is None
+        assert orphan["holding_days"] is None
+
+
 class TestDashboardQueryCount:
     def test_query_count_does_not_grow_with_portfolio_count(
         self, test_db, monkeypatch
     ):
         _base(test_db)
-        monkeypatch.setattr(dashboard_service, "business_today", lambda: date(2026, 10, 1))
 
         def fail_per_portfolio(*_args, **_kwargs):
             raise AssertionError("仪表盘不得调用逐组合绩效入口")

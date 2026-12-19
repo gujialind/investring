@@ -8,6 +8,7 @@ import {
   LedgerEntryUpdate,
   LedgerFlowCreate,
   LedgerFlowUpdate,
+  LedgerUpdateCreate,
 } from "@/types/ledger";
 import { useUIStore } from "@/stores/uiStore";
 
@@ -63,6 +64,22 @@ export function useLedgerTotals(code: string, asOfDate?: string, enabled = true)
     queryFn: () => ledgerApi.getTotals(code, asOfDate ? { as_of_date: asOfDate } : undefined),
     enabled: enabled && !!code,
     staleTime: 30 * 1000,
+  });
+}
+
+export function useCreateLedgerUpdate(code: string) {
+  const invalidate = useLedgerInvalidation(code);
+  const addToast = useUIStore((state) => state.addToast);
+  return useMutation({
+    mutationFn: (data: LedgerUpdateCreate) => ledgerApi.createUpdate(code, data),
+    onSuccess: (data) => {
+      invalidate();
+      addToast({ type: "success", title: "更新成功", message: "台账收益已更新" });
+      surfaceFlowWarnings(data.warnings, addToast);
+    },
+    onError: (error: unknown) => {
+      addToast({ type: "error", title: "更新失败", message: getErrorMessage(error, "请检查输入信息") });
+    },
   });
 }
 

@@ -51,7 +51,7 @@ if (Number(process.versions.node.split('.')[0]) < 24) {
   process.exit(2);
 }
 // 停更夹具造数与认证头与 E2E 共用 helpers 单点（ocr r3/r4 防漂移）
-const { authHeaders, BREADCRUMB_LONG_NAME, E2E_ACTIVE, nearestTradingDay, portfolioPath, staleBaselineDates, seedStaleBaseline } = await import('../e2e/helpers.ts');
+const { authHeaders, BREADCRUMB_LONG_NAME, E2E_ACTIVE, nearestTradingDay, portfolioPath, staleBaselineDates, seedStaleBaseline, toISODate } = await import('../e2e/helpers.ts');
 const { BACK_TO_TOP_VISIBILITY_MULTIPLIER } = await import('../src/components/mobile/backToTopConfig.ts');
 
 const DEVICES = {
@@ -66,7 +66,7 @@ const DEFAULT_PATHS = [
   portfolioPath(E2E_ACTIVE, 'subscriptions'),
   portfolioPath(E2E_ACTIVE, 'share-change-events'),
 ];
-const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status'];
+const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio'];
 // 停更态目检夹具组合 code（scenario 造数与默认路径单点持有，防漂移，L2 r2）
 const CATCHUP_FIXTURE_CODE = 'VIS906STALE';
 const INFO_TIP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
@@ -74,6 +74,10 @@ const BACK_TO_TOP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
 const FILTER_DRAFT_DEFAULT_PATH = portfolioPath(E2E_ACTIVE, 'trades');
 const CASH_FLOW_STATUS_FIXTURE_CODE = 'VIS965CASH';
 const CASH_FLOW_STATUS_PATH = portfolioPath(CASH_FLOW_STATUS_FIXTURE_CODE, 'cash-flows');
+const LEDGER_FIXTURE_CODE = 'VIS1086';
+// 台账目检夹具契约（与 ledger-portfolio 场景造数一致）：3 个估值日 × 2 平台 = 6 行市值、本金 3 笔。
+const LEDGER_FIXTURE_ENTRIES = 6;
+const LEDGER_FIXTURE_FLOWS = 3;
 
 /** --path 可带查询串，故一律按 URL 解析；相对路径以占位 base 补全 */
 function parseUrl(path) {
@@ -149,6 +153,10 @@ if (opts.scenario === 'snapshot-catchup-alert') {
     console.warn(`⚠ scenario snapshot-catchup-alert 忽略 --path，统一截 /portfolio/${CATCHUP_FIXTURE_CODE}`);
   }
   opts.paths = [`/portfolio/${CATCHUP_FIXTURE_CODE}`];
+}
+if (opts.scenario === 'ledger-portfolio') {
+  if (pathsExplicit) console.warn(`scenario ledger-portfolio 忽略 --path，统一截 ${portfolioPath(LEDGER_FIXTURE_CODE)}`);
+  opts.paths = [portfolioPath(LEDGER_FIXTURE_CODE)];
 }
 if (opts.scenario === 'cash-flow-status') {
   if (pathsExplicit) {
@@ -265,6 +273,58 @@ async function openMobileFilterTrigger(page) {
 
 /** 打开态浮层取证：交互同步点沿用 e2e/helpers 的 popper 挂载/卸载语义（不裸 waitFor） */
 async function runScenario(page, scenario, device) {
+  if (scenario === 'ledger-portfolio') {
+    const headers = await authHeaders(page);
+    const code = LEDGER_FIXTURE_CODE;
+    const create = await page.request.post('/api/portfolios', {
+      headers, data: { code, name: '台账收益目检示例', kind: 'ledger', owner_investor_code: 'ADMIN' },
+    });
+    if (create.ok()) {
+      const activate = await page.request.post(`/api/portfolios/${code}/activate`, { headers });
+      if (!activate.ok()) throw new Error(`台账目检激活失败: ${activate.status()} ${await activate.text()}`);
+      const isoDate = (daysAgo) => {
+        const value = new Date();
+        value.setDate(value.getDate() - daysAgo);
+        return toISODate(value);
+      };
+      for (const [daysAgo, marketValue, amount] of [[28, 10000, 10000], [14, 10500, 200], [0, 10800, 0]]) {
+        const entries = [
+          { platform_code: 'HBZQ', market_value: marketValue, asset_kind: 'non_cash' },
+          { platform_code: 'TTJJ', market_value: 1000, asset_kind: 'cash' },
+        ];
+        const flows = amount ? [{ platform_code: 'HBZQ', direction: 'inflow', amount }] : [];
+        if (daysAgo === 28) flows.push({ platform_code: 'TTJJ', direction: 'inflow', amount: 1000 });
+        const update = await page.request.post(`/api/portfolios/${code}/ledger/updates`, {
+          headers, data: { value_date: isoDate(daysAgo), entries, flows },
+        });
+        if (!update.ok()) throw new Error(`台账目检批量更新失败: ${update.status()} ${await update.text()}`);
+      }
+    } else {
+      const body = await create.text();
+      let errCode = null;
+      try { errCode = JSON.parse(body)?.detail?.error ?? null; } catch { /* 非 JSON 一律响亮失败 */ }
+      if (!(create.status() === 400 && errCode === 'ALREADY_EXISTS')) {
+        throw new Error(`台账目检建组合失败: ${create.status()} ${body}`);
+      }
+      // 复用旧夹具前复核落库完整性：前一次半途失败的运行会退化成 locator 超时，掩盖真实后端错误。
+      const detail = await page.request.get(`/api/portfolios/${code}`, { headers });
+      const seededEntries = await page.request.get(`/api/portfolios/${code}/ledger/entries`, { headers });
+      const seededFlows = await page.request.get(`/api/portfolios/${code}/ledger/flows`, { headers });
+      const status = detail.ok() ? (await detail.json())?.status : `HTTP ${detail.status()}`;
+      const entryCount = seededEntries.ok() ? (await seededEntries.json()).length : -1;
+      const flowCount = seededFlows.ok() ? (await seededFlows.json()).length : -1;
+      if (status !== 'active' || entryCount !== LEDGER_FIXTURE_ENTRIES || flowCount !== LEDGER_FIXTURE_FLOWS) {
+        throw new Error(
+          `台账目检夹具 ${code} 不完整（status=${status}，市值 ${entryCount}/${LEDGER_FIXTURE_ENTRIES} 行，`
+          + `本金 ${flowCount}/${LEDGER_FIXTURE_FLOWS} 笔）：请删除该组合或换独占库后重跑`,
+        );
+      }
+    }
+    await page.goto(portfolioPath(code), { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid^="ledger-entry-row-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByText('MWR 年化', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 });
+    return { close: async () => {} };
+  }
   if (scenario === 'mobile-filter-draft') {
     await openMobileFilterTrigger(page);
     const sheet = page.getByRole('dialog', { name: '筛选' });

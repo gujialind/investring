@@ -18,7 +18,6 @@ from app.models.subscription import Subscription
 from app.models.trade import Trade
 from app.services import performance_service, portfolio_service
 from app.services.ledger_profit_service import compute_ledger_totals_batch, ledger_xirr_flows
-from app.utils.business_time import business_today
 from app.utils.quantize import quantize_nav
 
 Flow = Tuple[date, float]
@@ -139,8 +138,7 @@ def get_dashboard_summary(db: Session) -> dict:
     subscriptions_by_code = _confirmed_subscriptions_by_code(db, nav_codes)
 
     # 台账市值/收益必须复用批量入口；期末值即该入口的 step-forward 总市值。
-    D = business_today()
-    ledger_totals = compute_ledger_totals_batch(db, ledger_codes, as_of_date=D)
+    ledger_totals = compute_ledger_totals_batch(db, ledger_codes)
     ledger_date_ranges = _ledger_entry_date_ranges(db, ledger_codes)
     ledger_flows_by_code = _ledger_flows_by_code(db, ledger_codes)
 
@@ -164,9 +162,17 @@ def get_dashboard_summary(db: Session) -> dict:
             holding_days = _holding_days(first, last)
 
             rows = ledger_flows_by_code.get(portfolio.code, [])
-            row_external_flows = ledger_xirr_flows(rows, D, 0.0)
+            D = totals.get("as_of_date")
             end_value = total_value if total_value is not None else 0.0
-            row_all_flows = ledger_xirr_flows(rows, D, end_value)
+            if D is None:
+                # 孤立历史流虽不能算逐行 MWR，仍须阻断聚合完整性，不能当空组合忽略。
+                row_external_flows = [(row.flow_date, -float(row.amount) if row.direction == "inflow"
+                                       else float(row.amount)) for row in rows]
+                row_all_flows = row_external_flows
+            else:
+                rows = [row for row in rows if row.flow_date <= D]
+                row_external_flows = ledger_xirr_flows(rows, D, 0.0)
+                row_all_flows = ledger_xirr_flows(rows, D, end_value)
             mwr = None
             # 与 compute_ledger_performance 相同：无外部流或期末市值非正时不求解。
             if row_external_flows and end_value > 0:

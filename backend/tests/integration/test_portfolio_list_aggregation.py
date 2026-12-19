@@ -153,8 +153,67 @@ class TestBatchSameSourceAndQueryCount:
         batch = compute_ledger_totals_batch(test_db, codes, as_of_date=D)
         for code in codes:
             single = compute_ledger_totals(test_db, code, as_of_date=D)
-            assert batch[code]["total_value"] == single["total_value"], code
-            assert batch[code]["total_profit"] == single["total_profit"], code
+            assert batch[code] == single, code
+
+    def test_batch_each_own_cutoff_and_exact_three_queries(self, test_db, monkeypatch):
+        self._build_three(test_db)
+        _flow(test_db, "LED_B1", "PLAT_B1", date(2026, 1, 11), "outflow", "9999")
+        statements = []
+        engine = test_db.get_bind()
+
+        def capture(_conn, _cursor, statement, *_args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        def fail_scalar(*_args, **_kwargs):
+            raise AssertionError("batch 不能循环标量函数")
+
+        from app.services import ledger_profit_service
+        monkeypatch.setattr(ledger_profit_service, "compute_ledger_totals", fail_scalar)
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            compute_ledger_totals_batch(test_db, ["LED_B1"])
+            assert len(statements) == 3
+            statements.clear()
+            batch = compute_ledger_totals_batch(test_db, ["LED_B1", "LED_B2", "LED_B3"])
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert len(statements) == 3
+        assert batch["LED_B1"]["as_of_date"] == date(2026, 1, 10)
+        assert batch["LED_B2"]["as_of_date"] == date(2026, 1, 6)
+        assert batch["LED_B3"]["as_of_date"] is None
+        assert batch["LED_B1"]["net_inflow"] == 150.0
+        assert batch["LED_B1"]["warnings"] == []
+        # 1/7 撤资比 B2 最后估值 1/6 晚，不再错误参与收益。
+        assert batch["LED_B2"]["net_inflow"] == 100.0
+        assert batch["LED_B2"]["total_profit"] == -20.0
+        assert batch["LED_B3"]["net_inflow"] == 0.0
+        capped = compute_ledger_totals_batch(test_db, ["LED_B1", "LED_B2", "LED_B3"], date(2026, 1, 7))
+        assert capped["LED_B1"]["as_of_date"] == date(2026, 1, 5)
+        assert capped["LED_B2"]["as_of_date"] == date(2026, 1, 6)
+        assert capped["LED_B1"]["total_value"] == 100.0
+        assert capped["LED_B1"]["total_profit"] == -50.0
+
+    def test_batch_empty_and_all_draft_three_queries(self, test_db):
+        assert compute_ledger_totals_batch(test_db, []) == {}
+        create_investor(test_db, code="INV_BATCH_D")
+        create_portfolio(test_db, code="LED_BATCH_D", kind="ledger", status="draft", owner_investor_code="INV_BATCH_D")
+        statements = []
+        engine = test_db.get_bind()
+
+        def capture(_conn, _cursor, statement, *_args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            batch = compute_ledger_totals_batch(test_db, ["LED_BATCH_D"])
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        assert len(statements) == 3
+        assert batch["LED_BATCH_D"]["as_of_date"] is None
+        assert batch["LED_BATCH_D"]["total_value"] is None
+        assert batch["LED_BATCH_D"]["total_profit"] is None
 
     def test_ledger_queries_do_not_scale_with_n(self, test_db):
         self._build_three(test_db)
