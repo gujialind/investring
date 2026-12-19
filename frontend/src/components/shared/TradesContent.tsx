@@ -1141,7 +1141,10 @@ export default function TradesContent({
                   </div>
                 )}
                 {/* #1012：有效扣款平台的当前可用现金提示（只读、不阻断提交，后端仍是权威）。
-                    失败态整行替换（不保留旧金额、不显示 0），重试成功后恢复金额行。 */}
+                    失败态整行替换（不保留旧金额、不显示 0），重试成功后恢复金额行。
+                    判序「加载 → 失败 → 成功」是 Q1-A 护栏：「同 key 后台重取失败且已有缓存金额」
+                    分支暂无 E2E 覆盖（需等过 staleTime 10s），勿调换 cashIsError 与 availableCash 顺序。
+                    重试按钮不压缩高度（保持 size="sm" 触控目标，visual-spec §8/§14 ≥24px）。 */}
                 {tradeType === "buy" && isDialogOpen && effectiveCashPlatform && (
                   <div data-testid="buy-available-cash-hint">
                     {cashLoading ? (
@@ -1157,7 +1160,6 @@ export default function TradesContent({
                             type="button"
                             variant="link"
                             size="sm"
-                            className="h-auto p-0"
                             onClick={() => refetchCash()}
                           >
                             重试

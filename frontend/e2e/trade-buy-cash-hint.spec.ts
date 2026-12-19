@@ -169,6 +169,32 @@ test.describe('买入弹窗平台可用现金提示（#1012）', () => {
     await expect(hint).toBeVisible();
     await expect(hint).toContainText('该平台当前可用现金：¥20,000.00');
 
+    // R2：切到未注资平台时，新 key 加载中不得残留旧平台金额（加 keepPreviousData 应使本段变红）。
+    // 用 route 暂停新平台请求，确定性停在加载态，避免真实响应过快掩盖旧值残留。
+    const switchRe = new RegExp(`/api/positions/portfolio/${code}/available-cash`);
+    let releaseSwitch: (() => void) | undefined;
+    let markHeld: (() => void) | undefined;
+    const switchHeld = new Promise<void>((resolve) => {
+      markHeld = resolve;
+    });
+    await page.route(switchRe, async (route) => {
+      const platform = new URL(route.request().url()).searchParams.get('platform_code');
+      if (platform === OTHER_TRADE_PLATFORM) {
+        markHeld?.();
+        await new Promise<void>((resolve) => {
+          releaseSwitch = resolve;
+        });
+      }
+      await route.continue();
+    });
+    await selectPlatform(page, dlg, 'platform_code', OTHER_TRADE_PLATFORM);
+    await switchHeld;
+    await expect(hint).toContainText('可用现金查询中');
+    await expect(hint).not.toContainText('20,000.00');
+    releaseSwitch?.();
+    await expect(hint).toContainText('该平台当前可用现金：¥0.00');
+    await page.unroute(switchRe);
+
     expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
   });
 
@@ -189,7 +215,9 @@ test.describe('买入弹窗平台可用现金提示（#1012）', () => {
     await expect(errorBlock).toBeVisible({ timeout: 15_000 });
     await expect(errorBlock).toContainText('可用量查询失败：可用现金服务暂不可用');
     await expect(errorBlock.getByRole('button', { name: '重试' })).toBeVisible();
-    // Q1-A：失败替换整行，不保留旧金额、不显示 0
+    // Q1-A：失败替换整行，不保留旧金额、不显示 0。
+    // 注：同 key 后台重取失败且本地已有缓存金额的分支需等过 staleTime 10s 才能触发；
+    // 按评审建议不增加 +11s/project 的等待用例，「判序勿调整」护栏注释落在 TradesContent。
     await expect(hint).not.toContainText('¥');
     await expect(hint).toContainText('可用量查询失败');
     expect(failResponses).toBeGreaterThanOrEqual(1);
