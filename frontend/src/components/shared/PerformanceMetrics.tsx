@@ -66,7 +66,7 @@ export default function PerformanceMetrics({ data, variant = "desktop", presenta
   const Content = isLedger ? "div" : CardContent;
 
   return (
-    <Container className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}>
+    <Container className={isLedger ? "min-w-0 border-t border-foreground/60 pt-4" : undefined}>
       <Header className={isLedger ? "mb-4 flex flex-col gap-1.5" : undefined}>
         <div className="flex items-center gap-1">
           <CardTitle>绩效指标</CardTitle>

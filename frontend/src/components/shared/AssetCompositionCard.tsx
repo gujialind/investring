@@ -37,7 +37,7 @@ export default function AssetCompositionCard({
   return (
     <Container
       data-testid="asset-composition-card"
-      className={isLedger ? "min-w-0 border-t-2 border-foreground pt-4" : undefined}
+      className={isLedger ? "min-w-0 border-t border-foreground/60 pt-4" : undefined}
     >
       <Content className={isLedger ? undefined : mobile ? "p-4" : "pt-6"}>
         <div className={cn("mb-4 flex items-center justify-between gap-3", isLedger && "flex-wrap")}>

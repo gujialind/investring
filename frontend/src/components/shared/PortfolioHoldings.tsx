@@ -48,6 +48,7 @@ import {
   formatReturnRate,
   formatSignedCurrency,
   getReturnColorClass,
+  getNumberCellClass,
   largestRemainderPercents,
 } from "@/lib/utils";
 import {
@@ -368,18 +369,18 @@ function DesktopProductTable({
       <TableHeader className="lg:static lg:bg-background">
         <TableRow>
           <TableHead scope="col">产品</TableHead>
-          <TableHead scope="col" className="number-cell">市值</TableHead>
-          <TableHead scope="col" className="number-cell">占比</TableHead>
-          <TableHead scope="col" className="number-cell">
+          <TableHead scope="col" className={cn(getNumberCellClass(), "whitespace-nowrap")}>市值</TableHead>
+          <TableHead scope="col" className={cn(getNumberCellClass(), "whitespace-nowrap")}>占比</TableHead>
+          <TableHead scope="col" className={cn(getNumberCellClass(), "whitespace-nowrap")}>
             <span className="inline-flex items-center">
               累计收益
               <InfoTip {...CUMULATIVE_PROFIT_INFO_TIP} />
             </span>
           </TableHead>
-          <TableHead scope="col" className="number-cell">
+          <TableHead scope="col" className={cn(getNumberCellClass(), "whitespace-nowrap")}>
             最新收益{mmdd ? `(${mmdd})` : ""}
           </TableHead>
-          <TableHead scope="col" className="number-cell">
+          <TableHead scope="col" className={cn(getNumberCellClass(), "whitespace-nowrap")}>
             <HoldingReturnPeriodSelect value={returnPeriod} onChange={onReturnPeriodChange} />
           </TableHead>
         </TableRow>
@@ -401,22 +402,23 @@ function DesktopProductTable({
               <TableBody key={group.codeKey} data-testid="asset-group">
                 {index === 0 && (
                   <>
-                    <TableRow className="border-t border-foreground bg-muted/40 hover:bg-muted/40">
-                      <TableHead colSpan={6} scope="rowgroup" className="h-auto py-3 text-foreground">
-                        <div className="flex items-baseline justify-between gap-4">
-                          <span className="flex items-center text-base font-semibold">
-                            <span className="mr-1.5 h-2 w-2 rounded-sm" style={{ background: color }} />
-                            {section.name}
-                          </span>
-                          <span className="number-cell text-sm font-semibold">
-                            {formatNumber(section.total)}
-                            <span className="ml-0.5 text-xs font-normal text-muted-foreground">元</span>
-                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                              {Math.round(sectionPercent)}%
-                            </span>
-                          </span>
-                        </div>
+                    <TableRow className="border-t border-foreground bg-muted/40 hover:bg-muted/40 [&_td]:py-3">
+                      <TableHead scope="rowgroup" className="h-auto py-3 text-foreground">
+                        <span className="flex items-center text-base font-semibold">
+                          <span className="mr-1.5 h-2 w-2 rounded-sm" style={{ background: color }} />
+                          {section.name}
+                        </span>
                       </TableHead>
+                      <TableCell className="number-cell text-sm font-semibold">
+                        {formatNumber(section.total)}
+                        <span className="ml-0.5 text-xs font-normal text-muted-foreground">元</span>
+                      </TableCell>
+                      <TableCell className="number-cell text-xs text-muted-foreground">
+                        {Math.round(sectionPercent)}%
+                      </TableCell>
+                      <TableCell />
+                      <TableCell />
+                      <TableCell />
                     </TableRow>
                     {showSwitch && registered && (
                       <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -435,19 +437,18 @@ function DesktopProductTable({
                   </>
                 )}
                 {group.name !== section.name && (
-                  <TableRow data-testid="asset-group-header" className="border-t border-border hover:bg-transparent">
-                    <TableCell colSpan={6} className="py-2.5">
-                      <div className="flex items-baseline justify-between gap-4 text-muted-foreground">
-                        <span className="font-medium">{group.name}</span>
-                        <span className="number-cell text-sm">
-                          {formatNumber(group.total)}
-                          <span className="ml-0.5 text-xs">元</span>
-                          <span className="ml-1.5 text-xs">
-                            {Math.round(sumGroupPercent(group.products, percentOf))}%
-                          </span>
-                        </span>
-                      </div>
+                  <TableRow data-testid="asset-group-header" className="border-t border-border text-muted-foreground hover:bg-transparent [&_td]:py-2.5">
+                    <TableCell className="font-medium">{group.name}</TableCell>
+                    <TableCell className="number-cell text-sm">
+                      {formatNumber(group.total)}
+                      <span className="ml-0.5 text-xs">元</span>
                     </TableCell>
+                    <TableCell className="number-cell text-xs">
+                      {Math.round(sumGroupPercent(group.products, percentOf))}%
+                    </TableCell>
+                    <TableCell />
+                    <TableCell />
+                    <TableCell />
                   </TableRow>
                 )}
                 {group.products.map((product) => {
@@ -542,9 +543,9 @@ function DesktopPlatformTable({
       <TableHeader className="lg:static lg:bg-background">
         <TableRow>
           <TableHead>平台</TableHead>
-          <TableHead className="number-cell">市值</TableHead>
-          <TableHead className="number-cell">占比</TableHead>
-          <TableHead className="number-cell">持有收益</TableHead>
+          <TableHead className={cn(getNumberCellClass(), "whitespace-nowrap")}>市值</TableHead>
+          <TableHead className={cn(getNumberCellClass(), "whitespace-nowrap")}>占比</TableHead>
+          <TableHead className={cn(getNumberCellClass(), "whitespace-nowrap")}>持有收益</TableHead>
           <TableHead>产品与现金</TableHead>
         </TableRow>
       </TableHeader>

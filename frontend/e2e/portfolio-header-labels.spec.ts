@@ -123,6 +123,13 @@ test.describe('组合详情页头快照日期与百分比标签（#943 S3）', (
     ]);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
 
+    const stats = page.getByTestId('portfolio-detail-stats');
+    await expect(stats.getByRole('heading', { name: '组合摘要', exact: true })).toBeVisible();
+    await expect(stats.getByRole('heading', { name: '财务摘要', exact: true })).toHaveCount(0);
+    await expect(stats.getByText('总资产（元）', { exact: true })).toBeVisible();
+    await expect(stats.getByText('累计收益（元）', { exact: true })).toBeVisible();
+    await expect(stats.getByText('净值', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('portfolio-stat-nav')).toHaveText('1.0123');
     await expectChipBelowValue(page, 'portfolio-stat-total_value', 'portfolio-stat-return-chip');
     await expectChipBelowValue(page, 'portfolio-stat-nav', 'portfolio-stat-daily-return-chip');
   });
