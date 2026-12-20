@@ -225,9 +225,8 @@ const PAGE_GEOMETRY = [
     list: 'event-card-list',
     cardX: 16,
   },
-  // 快照页根容器自带 p-4（其余四页只吃 MobileLayout 的 p-4），Card 左缘因此恒为 32；
-  // 这是 #986 之前就存在的差异，本单只改 CardContent，不顺手改根容器
-  { sub: 'snapshots', content: 'snapshot-list-card-content', list: 'snapshot-card-list', cardX: 32 },
+  // #1156 起快照页根容器不再叠加横向 padding，五页统一吃 MobileLayout 的 16px
+  { sub: 'snapshots', content: 'snapshot-list-card-content', list: 'snapshot-card-list', cardX: 16 },
   { sub: 'cash-flows', content: 'cash-flow-list-card-content', list: 'cash-flow-cards', cardX: 16 },
 ] as const;
 

@@ -151,7 +151,7 @@ test.describe('组合详情统一更多菜单（#943 S4）', () => {
 
   test('台账不接收净值管理菜单，投资人页不渲染组合操作组', async ({ page }, testInfo) => {
     const headers = await openAppAndAuth(page);
-    const code = isolatedPortfolioCode('E943L', testInfo);
+    const code = isolatedPortfolioCode('E943L', testInfo, 'M');
     const response = await page.request.post('/api/portfolios', {
       headers,
       data: { code, name: `菜单边界 ${code}`, kind: 'ledger', owner_investor_code: 'ADMIN' },
