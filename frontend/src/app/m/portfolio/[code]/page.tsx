@@ -157,7 +157,7 @@ function MobilePortfolioDetailInner() {
 
   const detailContent = (
     <div
-      className="space-y-4 px-4 pt-4 safe-area-pb-16"
+      className="space-y-4 pt-4 safe-area-pb-16"
       data-testid={!isDraft && !isLedger && !showInvestors ? "portfolio-detail-ledger" : undefined}
     >
       {snapshotError && (

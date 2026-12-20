@@ -302,6 +302,31 @@ test('活跃组合详情：双端账本连续纵滚，移动单列同序且无�
     for (const root of sectionRoots) {
       await expectLedgerSurface(root);
     }
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => page.getByTestId('portfolio-detail-ledger').evaluate((element) => {
+        const ledger = element.getBoundingClientRect();
+        const title = element.querySelector('h1')!.getBoundingClientRect();
+        const sections = Array.from(element.querySelectorAll(':scope > [data-testid]:not([data-testid="page-header"])'));
+        return {
+          left: ledger.left,
+          rightInset: window.innerWidth - ledger.right,
+          titleAligned: Math.abs(title.left - ledger.left) <= 1,
+          sectionsAligned: sections.length >= 7 && sections.every((section) => {
+            const rect = section.getBoundingClientRect();
+            return Math.abs(rect.left - ledger.left) <= 1 &&
+              Math.abs(rect.right - ledger.right) <= 1;
+          }),
+          documentFits: document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1,
+        };
+      })).toEqual({
+        left: 16,
+        rightInset: 16,
+        titleAligned: true,
+        sectionsAligned: true,
+        documentFits: true,
+      });
+    }
     // 移动金额登记档不随账本化抬高（visual-spec §5：18px）
     await expect(page.getByTestId('portfolio-stat-total_value')).toHaveCSS('font-size', '18px');
 

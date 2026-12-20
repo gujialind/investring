@@ -132,6 +132,7 @@ Token 集合（值以实现为准）：gain / loss / success / warning / destruc
 - **圆角**：统一走 `--radius` 派生档——卡片/对话框 `rounded-lg`、输入与按钮 `rounded-md`、badge/chip/状态点 `rounded-full`、checkbox `rounded-sm`；禁用 `rounded-[Npx]` 任意值。
 - **阴影**：扁平金融风，**卡片一律无投影**，靠「页面底 → 白卡 → 边框」三级明度差分层；投影仅用于浮层例外（Toast / 下拉 / Popover），模态遮罩不动卡片本体。
 - **内边距**：卡片内容桌面 `p-6`、移动 `p-3`；区块间距桌面 `space-y-6` / 移动 `space-y-4` 为既有惯例，新页面沿用；禁用任意值。
+- **移动页面外边距（#1156）**：由 `MobileLayout` 统一提供左右 16px，已套该布局的页面根容器不重复添加横向 padding；卡片内容内边距、区块纵向间距及底部安全区独立保留。组合详情的标题、正文与分段线共用这条阅读轴，与产品列表对齐；新页面及后续逐页收敛沿用，不以此取消卡片或机械改动其它页面。
 - **z-index 白名单**：浮层统一 `z-50`（Dialog/AlertDialog 遮罩与内容、Select/Dropdown/Popover/Tooltip、移动底部导航）；Toast `z-[100]` 须盖过模态层；`PageHeader` 吸顶 `z-30`（TopNav 与移动顶栏均静态、不与之争位）；**唯一新增非模态例外**是移动组合详情长页的「回到顶部」`z-40`，低于 Sheet/Dialog 遮罩。除上述之外不自定义层级；新增浮层一律复用基件。滚动容器内的局部层（如桌面吸顶表头）不计入页面级白名单。
 - **focus 态**：走基件默认 `focus-visible:ring`（`ring-ring` = primary 靛蓝），不自定义 ring 宽度/offset；自绘可交互元素必须保留等价 focus 可见反馈。**净值折线图例外**只绑定外层容器的 `nav-curve` 类，再限定其根 SVG 与内部 `g[tabindex]`：pointer/touch 聚焦时移除浏览器默认粗轮廓，键盘 `:focus-visible` 时用可见 ring；Recharts `accessibilityLayer`、根 SVG Tab 停靠与内部 `tabindex=-1` 分层均保留。不得把该规则扩成全站 `svg { outline: none }`，也不得用强制 blur、关闭无障碍层或 `overflow-hidden` 替代；饼图、普通按钮与其它 SVG 仍按各自焦点约定。
 
