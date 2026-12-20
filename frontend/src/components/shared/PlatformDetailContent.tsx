@@ -52,7 +52,7 @@ interface PlatformDetailContentProps {
 
 /**
  * #595 步骤④ 平台详情页（M4/D4，双端共享）：
- * 概览卡 → 操作行（买入/卖出/事件，trades 平台预填）→ 持仓明细（该平台产品卡 + 现金卡）→ 交易记录。
+ * 概览 → 操作行（买入/卖出/事件，trades 平台预填）→ 持仓明细（该平台产品行 + 现金行）→ 交易记录。
  * 数据源：holdings/by-product（按 platforms 含本平台过滤）+ holdings/by-platform（概览指标）+
  * trades 列表 platform_code 过滤。
  * 交易记录经 groupTradeRows 结对展示（CASH 腿折叠为子行，与 TradesContent 同口径）。

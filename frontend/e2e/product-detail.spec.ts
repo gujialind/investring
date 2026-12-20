@@ -428,11 +428,19 @@ test.describe("现金产品详情页", () => {
 
   test("净值相关卡片不显示（现金无净值）", async ({ page }) => {
     await page.goto(CASH_PRODUCT_PATH);
-    await expect(page.getByTestId("product-overview-card")).toBeVisible();
+    const overview = page.getByTestId("product-overview-card");
+    await expect(overview).toBeVisible();
     // 净值走势/区间收益/历史净值卡片不应出现
     await expect(page.getByTestId("product-curve-card")).not.toBeVisible();
     await expect(page.getByTestId("product-returns-card")).not.toBeVisible();
     await expect(page.getByTestId("product-history-card")).not.toBeVisible();
+    const trades = page.getByTestId("product-trades-card");
+    await expect(trades).toBeVisible();
+    await expect.poll(async () => {
+      const overviewWidth = await overview.evaluate(element => element.getBoundingClientRect().width);
+      const tradesWidth = await trades.evaluate(element => element.getBoundingClientRect().width);
+      return Math.abs(overviewWidth - tradesWidth);
+    }, { message: "现金交易区应与概览同宽，不保留空净值列" }).toBeLessThanOrEqual(1);
   });
 
   // #719：现金行读得出「从哪来、到哪去」，且不再把现金腿渲成「份额 @ 净值」
