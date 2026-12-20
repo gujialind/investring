@@ -114,10 +114,11 @@ test.describe('移动端份额变动事件页（#276）', () => {
       await clickPortfolioMoreMenuItem(page, testInfo, '份额变动事件');
 
       // 列表展示（#342 → #355 双行）：产品列主行名称、次行 `显示码 · 市场名`（虚拟产品 market 为空则无后缀）
-      // #705：行内代码位是显示码而非机器码，故按列表端点派生的 display_code 定位（产品列表
-      // 端点必带该字段；创建响应是单对象端点、不批量派生，故不用 created.product_code）
+      // #705：行内代码位是显示码而非机器码，故断言用产品列表端点派生的 display_code（创建响应是
+      // 单对象端点、不批量派生，故不用 created.product_code）；行本身按 id 定位——并发造数显式
+      // 放行防重后同键行可并存（#1159），按显示码取首个会命中其它 spec 的行。
       const shownCode = product.display_code;
-      const row = page.locator('[data-testid^="share-event-"]').filter({ hasText: shownCode }).first();
+      const row = page.getByTestId(`share-event-${created.id}`);
       await expect(row).toBeVisible({ timeout: 15_000 });
       if (product.name) {
         await expect(row.getByText(product.name)).toBeVisible();

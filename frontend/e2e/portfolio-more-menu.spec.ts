@@ -151,6 +151,8 @@ test.describe('组合详情统一更多菜单（#943 S4）', () => {
 
   test('台账不接收净值管理菜单，投资人页不渲染组合操作组', async ({ page }, testInfo) => {
     const headers = await openAppAndAuth(page);
+    // suffix 不是 project 标记（project 段已在码中段）：`E943L` 与 portfolio-header-labels.spec.ts
+    // 同 prefix，须靠后缀区分，否则同 project + worker + retry 会撞 ALREADY_EXISTS。
     const code = isolatedPortfolioCode('E943L', testInfo, 'M');
     const response = await page.request.post('/api/portfolios', {
       headers,
