@@ -52,7 +52,7 @@ interface ProductNavCardsProps {
  * 三卡是纯 `(productCode, market)` 函数、无内部链接，故不依赖组合上下文与 basePath。
  * 现金产品无净值端点，调用方（!isCash）不渲染本组件即隐藏三卡。
  * 数据源：nav-analysis（曲线 + 各窗口，#637）、nav-history 分页（首屏 5 行 + 查看更多）。
- * 返回三卡的 Fragment，由调用方容器负责栅格与间距（桌面左栏 space-y-4、移动 space-y-3）。
+ * 返回阅读分段的 Fragment，由调用方容器负责栅格与间距。
  */
 export default function ProductNavCards({
   productCode,
@@ -91,7 +91,7 @@ export default function ProductNavCards({
 
   const curveCard = (
     <section
-      className="relative rounded-lg border border-border bg-card p-4"
+      className="relative border-t border-foreground/20 pt-4"
       data-testid={`${testIdPrefix}-curve-card`}
       // #683 D-1：重取期（含 placeholder 生效的换区间在途）标为 busy。断言按属性而非
       // opacity 类名——定位器契约禁止按 Tailwind 工具类定位（手法同 #650 的 aria-current）
@@ -144,7 +144,7 @@ export default function ProductNavCards({
 
   const returnsCard = (
     <section
-      className="relative rounded-lg border border-border bg-card p-4"
+      className="relative border-t border-foreground/20 pt-4"
       data-testid={`${testIdPrefix}-returns-card`}
       aria-busy={analysisRevalidating ? "true" : "false"}
     >
@@ -180,7 +180,7 @@ export default function ProductNavCards({
   );
 
   const historyCard = (
-    <section className="rounded-lg border border-border bg-card p-4" data-testid={`${testIdPrefix}-history-card`}>
+    <section className="border-t border-foreground/20 pt-4" data-testid={`${testIdPrefix}-history-card`}>
       <h3 className="text-base font-semibold leading-6">历史净值</h3>
       {historyError ? (
         <QueryErrorState error={historyErr} onRetry={refetchHistory} className="mt-3" />

@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Request } from "@playwright/test";
 import { subMonths } from "date-fns";
-import { collectPageErrors, expectSingleLine, expectDialogSingleScroll, dialogByTitle, pickCalendarDay, toISODate, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout } from "./helpers";
+import { collectPageErrors, expectSingleLine, expectDialogSingleScroll, dialogByTitle, pickCalendarDay, toISODate, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectDetailReadingLayout, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout } from "./helpers";
 
 /**
  * #824 产品管理页列合并与净值型产品详情页。
@@ -249,8 +249,10 @@ test.describe("净值型产品详情页（#824 Part 3）", () => {
       page.getByTestId("product-curve-card").getByRole("heading", { name: "收盘价走势（市价）" })
     ).toBeVisible();
 
+    const surfaces = [basic, dim, sync, ...['product-curve-card', 'product-returns-card', 'product-history-card'].map(id => page.getByTestId(id))];
+    await expectDetailReadingLayout(page, surfaces);
     if (testInfo.project.name === "mobile") {
-      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), basic, dim, sync]);
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), ...surfaces]);
     }
     expect(errors, `页面抛出未捕获异常: ${errors.join(" | ")}`).toHaveLength(0);
   });
@@ -692,7 +694,7 @@ test.describe("历史净值窄宽布局（#934）", () => {
     const history = page.getByTestId("product-history-card");
     await expect(history).toBeVisible({ timeout: 10_000 });
 
-    for (const width of [700, 1024, 1280]) {
+    for (const width of [700, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 720 });
       await expect(async () => {
         const m = await measureNavDetailLayout(history, `视口${width}`);

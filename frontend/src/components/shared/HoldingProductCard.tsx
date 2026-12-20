@@ -30,7 +30,7 @@ import InfoTip from "./InfoTip";
  * `whitespace-nowrap` 不截断（#636 金融数值不可 ellipsis）。
  * 现金为聚合卡（无 row3，双端副标只显「可用现金」，平台构成在产品详情页）。
  * 点击跳转产品详情页由 `href` 承载；链接为独立覆盖层，说明按钮不嵌套进链接。
- * `variant="mobile"` 去卡壳与底色（组合「按产品」移动列表用分隔线行，#1141），
+ * `surface="row"` 使用页面底色；`variant="mobile"` 保留组合移动行行为，
  * 行内不挂累计收益 ⓘ（口径说明单点挂区块标题），字段与链接不变。
  */
 export default function HoldingProductCard({
@@ -39,6 +39,7 @@ export default function HoldingProductCard({
   snapshotDate,
   href,
   variant = "desktop",
+  surface = variant === "mobile" ? "row" : "card",
   returnFocusKey,
 }: {
   product: HoldingProductAggregate;
@@ -48,6 +49,7 @@ export default function HoldingProductCard({
   /** 产品详情链接；卡内 InfoTip 与链接并列，避免嵌套交互元素 */
   href: string;
   variant?: "desktop" | "mobile";
+  surface?: "card" | "row";
   /** 移动行点击时记录 code-market 全键，供组合页返回后聚焦原行；传组合码即按组合隔离 */
   returnFocusKey?: string;
 }) {
@@ -66,8 +68,8 @@ export default function HoldingProductCard({
       data-testid="holding-product-card"
       className={cn(
         "isolate relative",
-        isMobileRow
-          ? "px-1 py-3"
+        surface === "row"
+          ? cn("py-3", isMobileRow && "px-1")
           : "rounded-lg border border-border bg-card px-4 py-3",
       )}
     >
@@ -98,7 +100,7 @@ export default function HoldingProductCard({
         }}
         className={cn(
           "absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          !isMobileRow && "rounded-lg",
+          surface === "card" && "rounded-lg",
         )}
       />
       <div className="pointer-events-none relative">

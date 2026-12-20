@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { E2E_ACTIVE, collectPageErrors, dialogByTitle, gotoPortfolioDetail, openPopover, productTrigger, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout, mockProductNavAnalysisCurve, navCurveInCard, setNavTextScale, NAV_CURVE_LONG } from "./helpers";
+import { E2E_ACTIVE, collectPageErrors, dialogByTitle, gotoPortfolioDetail, openPopover, productTrigger, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectDetailReadingLayout, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout, mockProductNavAnalysisCurve, navCurveInCard, setNavTextScale, NAV_CURVE_LONG } from "./helpers";
 
 /**
  * #595 步骤③ 持仓产品详情页（M3/D3，双端共享 ProductDetailContent）。
@@ -31,8 +31,10 @@ test.describe("产品详情页", () => {
 
     const overview = page.getByTestId("product-overview-card");
     await expect(overview).toBeVisible();
+    const surfaces = [overview, ...['platform-distribution-card', 'product-curve-card', 'product-returns-card', 'product-history-card', 'product-trades-card'].map(id => page.getByTestId(id))];
+    await expectDetailReadingLayout(page, surfaces);
     if (testInfo.project.name === "mobile") {
-      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), overview]);
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), ...surfaces]);
     }
     await expect(overview).toContainText("63,000.00");
     await expect(overview).toContainText("15,000.00");
@@ -702,7 +704,7 @@ test.describe("历史净值窄宽布局（#934）", () => {
     const history = page.getByTestId("product-history-card");
     await expect(history).toBeVisible({ timeout: 10_000 });
 
-    for (const width of [700, 1024, 1280]) {
+    for (const width of [700, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 720 });
       await expect(async () => {
         const m = await measureNavDetailLayout(history, `视口${width}`);

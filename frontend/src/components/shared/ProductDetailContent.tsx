@@ -5,7 +5,6 @@ import PageHeader from "@/components/shared/PageHeader";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import LoadingState from "@/components/shared/LoadingState";
@@ -183,8 +182,8 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
   const eventsLink = `${basePath}/${portfolioCode}/share-change-events?product=${encodeURIComponent(productCode)}&market=${encodeURIComponent(market)}&action=create`;
 
   const overview = (
-    <Card data-testid="product-overview-card">
-      <CardContent className="pt-4">
+    <section data-testid="product-overview-card" className="border-b border-foreground/20 pb-3">
+      <div>
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <span>持仓市值</span>
           <span>最新快照 {snapshotDate ? formatDate(snapshotDate) : "--"}</span>
@@ -205,7 +204,12 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
             {` (${shortMmDd(formatDate(latestPrice.price_date))})`}
           </div>
         )}
-        <div className={`mt-3 grid gap-3 ${isMobile ? "grid-cols-2" : "grid-cols-4"}`}>
+        <div className={cn(
+          "mt-3 grid [&>div]:min-w-0 [&>div]:border-foreground/15 [&>div]:p-3",
+          isMobile
+            ? "grid-cols-2 [&>div:nth-child(even)]:border-l [&>div:nth-child(n+3)]:border-t [&>div:nth-child(odd)]:pl-0"
+            : "grid-cols-4 [&>div+div]:border-l [&>div:first-child]:pl-0",
+        )}>
           <div>
             <div className="text-sm text-muted-foreground">持有份额</div>
             <div className="text-sm font-medium tabular-nums">
@@ -243,8 +247,8 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
             </div>
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   // #595 §4.5/D-10：现金产品操作行为转入/转出 + 市值更新。
@@ -289,7 +293,7 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
   );
 
   const tradesCard = (
-    <section className="rounded-lg border border-border bg-card p-4" data-testid="product-trades-card">
+    <section className="border-t border-foreground/20 pt-4" data-testid="product-trades-card">
       <div className="flex items-center justify-between">
         <h3 className="text-base font-semibold leading-6">交易记录</h3>
         <Link href={tradesLink} className="text-sm text-primary hover:underline">
@@ -354,7 +358,7 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
   );
 
   return (
-    <div className={isMobile ? "space-y-3 py-3 pb-5" : "space-y-4 p-6"}>
+    <div className={isMobile ? "space-y-4 py-3 pb-5" : "mx-auto w-full max-w-[1088px] space-y-6 p-6"}>
       <PageHeader
         variant={variant}
         crumbs={[
@@ -381,20 +385,14 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
           {tradesCard}
         </>
       ) : (
-        /* #934 S4：非现金产品按内容容器宽降栏（≥800px 双栏，否则左组上/右组下）；
-           现金保持原固定右栏布局不变。 */
-        <div className={!isCash ? "@container" : undefined}>
-          <div
-            className={
-              !isCash
-                ? "grid grid-cols-1 gap-4 @min-[800px]:grid-cols-[minmax(0,1fr)_360px]"
-                : "grid grid-cols-[1fr_360px] gap-4"
-            }
-          >
-            <div className="min-w-0 space-y-4">
-              {!isCash && <ProductNavCards productCode={productCode} market={market} variant={variant} />}
-            </div>
-            <div className="space-y-4">
+        <div className="@container">
+          <div className={cn("grid grid-cols-1 gap-4", !isCash && "@min-[800px]:grid-cols-[minmax(0,1fr)_360px]")}>
+            {!isCash && (
+              <div className="min-w-0 space-y-6">
+                <ProductNavCards productCode={productCode} market={market} variant={variant} />
+              </div>
+            )}
+            <div className="min-w-0 space-y-6">
               {platformCard}
               {tradesCard}
             </div>
