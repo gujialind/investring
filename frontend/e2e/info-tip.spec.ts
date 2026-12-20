@@ -69,6 +69,12 @@ test.describe("共享说明触发器（#943 S2）", () => {
       await page.keyboard.press("Escape");
       await expect(content).toHaveCount(0);
       await settlePopovers(page);
+      // #1154：上方 content.click() 使焦点进入过浮层内容；Escape 关闭时 Radix
+      // FocusScope 在卸载 cleanup 的 setTimeout(0) 中派发 autoFocusOnUnmount，
+      // InfoTip 的 onCloseAutoFocus 对「焦点曾进入内容」刻意放行，把焦点归还 trigger。
+      // settlePopovers 只等 popper 容器卸载、不等这个 0ms 定时器；先等归还落地，
+      // 避免随后 focusProbe.focus() 被迟到的归还抢回。这是确定性同步点，不是放宽断言。
+      await expect(trigger).toBeFocused();
 
       await focusProbe.focus();
       await expect(focusProbe).toBeFocused();
