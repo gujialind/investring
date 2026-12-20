@@ -61,7 +61,7 @@ export default function MobilePositionsPage() {
   }
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="space-y-4 py-4">
       {/* Header */}
       <PageHeader
         variant="mobile"
@@ -84,7 +84,7 @@ export default function MobilePositionsPage() {
       />
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-2" data-testid="positions-summary">
         <Card>
           <CardContent className="p-3 text-center">
             <div className="text-sm font-bold">{formatCurrency(totalMarketValue)}</div>
@@ -108,7 +108,7 @@ export default function MobilePositionsPage() {
       </div>
 
       {/* Positions List */}
-      <div className="space-y-3">
+      <div className="space-y-3" data-testid="positions-list">
         {positions.length === 0 ? (
           <Card>
             <CardContent className="p-8 text-center text-muted-foreground">

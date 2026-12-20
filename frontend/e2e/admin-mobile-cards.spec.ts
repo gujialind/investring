@@ -238,6 +238,9 @@ test.describe('#907 流水页移动卡化形态门禁（双 project）', () => {
         entitlement_date: entitlement,
         platform_code: platform.code,
         div_cash: 0.5,
+        // 与 share-change-event-cancel.spec.ts 同键并发造数，默认防重会让后到者 422 →
+        // 运行期 skip、形态随 worker 时序翻转；夹具只需自己的行（按 id 定位），故显式放行。
+        allow_duplicate: true,
       },
     });
     if (!createResp.ok()) test.skip(true, `造数失败: ${createResp.status()} ${await createResp.text()}`);

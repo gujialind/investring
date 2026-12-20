@@ -14,6 +14,7 @@ import {
   createPortfolioViaApi,
   gotoPortfolioDetail,
   gotoPortfolioSubpage,
+  expectMobilePageInsets,
   isolatedPortfolioCode,
   nearestTradingDay,
   openAppAndAuth,
@@ -570,6 +571,12 @@ test.describe('图标返回按钮的可访问名（#894 B）', () => {
     await expect(positionsCrumb).toBeVisible();
     await expect(positionsCrumb).toHaveText('E2E 活跃组合');
     await expect(positionsCrumb).toHaveAttribute('href', portfolioHref);
+    if (testInfo.project.name === 'mobile') {
+      await expectMobilePageInsets(page, [
+        page.getByTestId('positions-summary'),
+        page.getByTestId('positions-list').locator(':scope > :first-child'),
+      ]);
+    }
 
     for (const sub of ['trades', 'subscriptions', 'share-change-events', 'snapshots', 'cash-flows'] as const) {
       await gotoPortfolioSubpage(page, E2E_ACTIVE, sub);
@@ -578,6 +585,9 @@ test.describe('图标返回按钮的可访问名（#894 B）', () => {
       await expect(crumb).toHaveText('E2E 活跃组合');
       await expect(crumb).toHaveAttribute('href', portfolioHref);
       if (sub === 'snapshots') {
+        if (testInfo.project.name === 'mobile') {
+          await expectMobilePageInsets(page, [page.getByTestId('snapshot-status-card')]);
+        }
         await expect(page.getByRole('link', { name: '返回组合列表' })).toHaveAttribute(
           'href',
           portfolioListHref,

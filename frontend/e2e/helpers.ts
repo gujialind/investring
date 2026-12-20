@@ -2010,6 +2010,38 @@ export async function expectTopNavDetailLayout(
   }).toPass({ timeout: 5_000 });
 }
 
+/**
+ * 移动页面内容轴守卫（#1156）：左右 16px 由 `MobileLayout` 的 `main p-4` 单点提供
+ * （visual-spec §7「移动页面外边距」），页面根容器不得再叠加横向 padding。
+ * 逐档核对 h1 左缘、整页无横向溢出与每个 surface 的左右内缩。
+ * `portfolio-detail-ia.spec.ts` 同样断言绝对 16px，但右缘取 `window.innerWidth`、不先回到页首、
+ * 且以账本容器为参照系，两份各自持有、不要合并。
+ */
+export async function expectMobilePageInsets(page: Page, surfaces: Locator[]): Promise<void> {
+  const viewport = page.viewportSize()!;
+  try {
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await scrollWindowTo(page, 0);
+      await expect.poll(() => page.getByRole('heading', { level: 1 }).evaluate((element) => ({
+        titleAligned: Math.abs(element.getBoundingClientRect().left - 16) <= 1,
+        documentFits: document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1,
+      })), { message: `${width}px：h1 左缘应为 16px 且整页无横向溢出` }).toEqual({ titleAligned: true, documentFits: true });
+      for (const [index, surface] of surfaces.entries()) {
+        await expect.poll(() => surface.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            leftAligned: Math.abs(rect.left - 16) <= 1,
+            rightAligned: Math.abs(document.documentElement.clientWidth - rect.right - 16) <= 1,
+          };
+        }), { message: `${width}px：第 ${index + 1} 个 surface 左右内缩应为 16px` }).toEqual({ leftAligned: true, rightAligned: true });
+      }
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
 /** #935 页标题 h1 字号单点（展开/折叠共用，防两处字面量漂移；ocr r2） */
 async function expectPageTitleTypography(h1: Locator): Promise<void> {
   await expect(h1).toHaveCSS('font-size', '20px');

@@ -56,6 +56,10 @@ async function createPendingEvent(
       entitlement_date: entitlement,
       platform_code: platform.code,
       div_cash: 0.5,
+      // 本 spec 两个用例 × 两个 project 与 admin-mobile-cards 用同一自然键并发造数，默认防重
+      // 让后到者拿 422 → 运行期 skip，形态随 worker 时序翻转（#1159 形态门禁阻断根因）。
+      // 夹具语义就是「再要一条自己的 pending 行」（按 id 定位、finally 删除），故显式放行。
+      allow_duplicate: true,
     },
   });
   if (!createResp.ok()) test.skip(true, `造数失败: ${createResp.status()} ${await createResp.text()}`);
