@@ -391,7 +391,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   );
 
   return (
-    <div className={isMobile ? "space-y-3 p-3" : "space-y-4 p-6"}>
+    <div className={isMobile ? "space-y-3 py-3" : "space-y-4 p-6"}>
       <PageHeader
         variant={variant}
         crumbs={[

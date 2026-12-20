@@ -365,7 +365,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
   if (!portfolio) return <LoadingState />;
 
   return (
-    <div className={variant === "mobile" ? "space-y-4 p-4" : "space-y-6"}>
+    <div className={variant === "mobile" ? "space-y-4 py-4" : "space-y-6"}>
       {/* 1. Header（#904 PageHeader：面包屑返回组合详情，缩进收敛） */}
       <PageHeader
         variant={variant}
@@ -378,7 +378,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
       />
 
       {/* 2. 状态概览 */}
-      <Card>
+      <Card data-testid="snapshot-status-card">
         <CardHeader>
           <CardTitle>快照状态</CardTitle>
           <CardDescription>组合快照数据统计</CardDescription>

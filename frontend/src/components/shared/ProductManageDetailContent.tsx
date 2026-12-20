@@ -300,7 +300,7 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
   );
 
   return (
-    <div className={isMobile ? "space-y-3 p-3" : "space-y-4 p-6"}>
+    <div className={isMobile ? "space-y-3 py-3" : "space-y-4 p-6"}>
       <PageHeader
         variant={variant}
         crumbs={[{ href: `${basePath}/products`, label: "产品", ariaLabel: "返回产品管理" }]}

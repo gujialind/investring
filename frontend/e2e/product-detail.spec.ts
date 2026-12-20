@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { E2E_ACTIVE, collectPageErrors, dialogByTitle, gotoPortfolioDetail, openPopover, productTrigger, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout, mockProductNavAnalysisCurve, navCurveInCard, setNavTextScale, NAV_CURVE_LONG } from "./helpers";
+import { E2E_ACTIVE, collectPageErrors, dialogByTitle, gotoPortfolioDetail, openPopover, productTrigger, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout, mockProductNavAnalysisCurve, navCurveInCard, setNavTextScale, NAV_CURVE_LONG } from "./helpers";
 
 /**
  * #595 步骤③ 持仓产品详情页（M3/D3，双端共享 ProductDetailContent）。
@@ -19,7 +19,7 @@ import { E2E_ACTIVE, collectPageErrors, dialogByTitle, gotoPortfolioDetail, open
 const PRODUCT_PATH = `/portfolio/${E2E_ACTIVE}/product/510300.SH?market=CN_EXCHANGE`;
 
 test.describe("产品详情页", () => {
-  test("页头与概览卡：短页眉+全文身份区、代码·市场、市值、份额与收益", async ({ page }) => {
+  test("页头与概览卡：短页眉+全文身份区、代码·市场、市值、份额与收益", async ({ page }, testInfo) => {
     await page.goto(PRODUCT_PATH);
     const portfolioCrumb = page.getByRole("link", { name: "返回组合详情" });
     await expect(portfolioCrumb).toHaveText("E2E 活跃组合");
@@ -31,6 +31,9 @@ test.describe("产品详情页", () => {
 
     const overview = page.getByTestId("product-overview-card");
     await expect(overview).toBeVisible();
+    if (testInfo.project.name === "mobile") {
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), overview]);
+    }
     await expect(overview).toContainText("63,000.00");
     await expect(overview).toContainText("15,000.00");
     // #729 统计卡主数值与标签同侧左对齐（visual-spec §5）：修复前挂 number-cell utility

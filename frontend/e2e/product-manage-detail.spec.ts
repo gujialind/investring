@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Request } from "@playwright/test";
 import { subMonths } from "date-fns";
-import { collectPageErrors, expectSingleLine, expectDialogSingleScroll, dialogByTitle, pickCalendarDay, toISODate, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout } from "./helpers";
+import { collectPageErrors, expectSingleLine, expectDialogSingleScroll, dialogByTitle, pickCalendarDay, toISODate, openAppAndAuth, mockNavHistoryStress, expectNavHistoryGeometry, expectNavHistoryHScroll, measureNavDetailLayout, expectNavDetailColumns, expectTopNavDetailLayout, expectMobilePageInsets, expectProductDetailIdentity, expectFullNameReadable, expectProductHeaderCollapsed, scrollWindowTo, captureNavCardThemes, expectNavCurveGeometry, expectNavRangeLayout } from "./helpers";
 
 /**
  * #824 产品管理页列合并与净值型产品详情页。
@@ -200,7 +200,7 @@ test.describe("产品管理表格列合并（#824 Part 1）", () => {
 });
 
 test.describe("净值型产品详情页（#824 Part 3）", () => {
-  test("四卡齐备：基本信息 / 分类维度 / 同步操作 / 净值三卡", async ({ page }) => {
+  test("四卡齐备：基本信息 / 分类维度 / 同步操作 / 净值三卡", async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     await page.goto(DETAIL_PATH);
 
@@ -249,6 +249,9 @@ test.describe("净值型产品详情页（#824 Part 3）", () => {
       page.getByTestId("product-curve-card").getByRole("heading", { name: "收盘价走势（市价）" })
     ).toBeVisible();
 
+    if (testInfo.project.name === "mobile") {
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), basic, dim, sync]);
+    }
     expect(errors, `页面抛出未捕获异常: ${errors.join(" | ")}`).toHaveLength(0);
   });
 

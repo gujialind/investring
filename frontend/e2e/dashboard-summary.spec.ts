@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import type { DashboardSummary } from '../src/lib/api/dashboard';
 import type { Subscription } from '../src/types/subscription';
 import type { Trade } from '../src/types/trade';
-import { collectPageErrors } from './helpers';
+import { collectPageErrors, expectMobilePageInsets } from './helpers';
 
 const subscriptions: Subscription[] = [
   {
@@ -175,6 +175,7 @@ test.describe('首页汇总（#944 Phase 3.2）', () => {
     await expect(page.getByTestId('dashboard-recent-item')).toHaveCount(4);
     await expect(page.getByTestId('dashboard-recent-activity')).not.toContainText('CASH');
     if (testInfo.project.name === 'mobile') {
+      await expectMobilePageInsets(page, [summary, agenda, page.getByTestId('dashboard-recent-activity')]);
       await expect(page.getByRole('button', { name: '用户菜单', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: '账户', exact: true })).toHaveCount(0);
     }

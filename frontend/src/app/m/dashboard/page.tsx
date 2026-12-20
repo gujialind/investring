@@ -41,7 +41,7 @@ export default function MobileDashboardPage() {
   };
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="space-y-4 py-4">
       <div>
         <h1 className="text-xl font-semibold leading-7">首页</h1>
         <p className="text-sm text-muted-foreground">家庭财务档案，总账</p>

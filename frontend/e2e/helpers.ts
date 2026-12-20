@@ -2010,6 +2010,31 @@ export async function expectTopNavDetailLayout(
   }).toPass({ timeout: 5_000 });
 }
 
+export async function expectMobilePageInsets(page: Page, surfaces: Locator[]): Promise<void> {
+  const viewport = page.viewportSize()!;
+  try {
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      await scrollWindowTo(page, 0);
+      await expect.poll(() => page.getByRole('heading', { level: 1 }).evaluate((element) => ({
+        titleAligned: Math.abs(element.getBoundingClientRect().left - 16) <= 1,
+        documentFits: document.documentElement.scrollWidth - document.documentElement.clientWidth <= 1,
+      }))).toEqual({ titleAligned: true, documentFits: true });
+      for (const surface of surfaces) {
+        await expect.poll(() => surface.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            leftAligned: Math.abs(rect.left - 16) <= 1,
+            rightAligned: Math.abs(document.documentElement.clientWidth - rect.right - 16) <= 1,
+          };
+        })).toEqual({ leftAligned: true, rightAligned: true });
+      }
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+}
+
 /** #935 页标题 h1 字号单点（展开/折叠共用，防两处字面量漂移；ocr r2） */
 async function expectPageTitleTypography(h1: Locator): Promise<void> {
   await expect(h1).toHaveCSS('font-size', '20px');

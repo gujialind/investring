@@ -16,6 +16,7 @@ import {
   measureNavDetailLayout,
   expectNavDetailColumns,
   expectTopNavDetailLayout,
+  expectMobilePageInsets,
   expectProductDetailIdentity,
   expectFullNameReadable,
   expectProductHeaderCollapsed,
@@ -98,7 +99,7 @@ function dialogDateTrigger(dlg: Locator): Locator {
 }
 
 test.describe("平台详情页", () => {
-  test("页头与概览卡：平台名、代码·类型、市值、指标行", async ({ page }) => {
+  test("页头与概览卡：平台名、代码·类型、市值、指标行", async ({ page }, testInfo) => {
     await page.goto(PLATFORM_PATH);
     const portfolioCrumb = page.getByRole("link", { name: "返回组合详情" });
     await expect(portfolioCrumb).toHaveText("E2E 活跃组合");
@@ -112,6 +113,9 @@ test.describe("平台详情页", () => {
 
     const overview = page.getByTestId("platform-overview-card");
     await expect(overview).toBeVisible();
+    if (testInfo.project.name === "mobile") {
+      await expectMobilePageInsets(page, [overview]);
+    }
     // 持仓市值大数字（含该平台现金与在途）
     await expect(overview).toContainText(/\d{2,},\d{3}\.\d{2}/);
     // #729 统计卡主数值与标签同侧左对齐（visual-spec §5）：钉住调用点的实际对齐，
@@ -439,7 +443,7 @@ test.describe("平台详情页", () => {
 });
 
 test.describe("平台-产品详情页", () => {
-  test("页头与概览卡：短页眉+平台上下文+全文身份、切片市值、份额、收益、占产品比", async ({ page }) => {
+  test("页头与概览卡：短页眉+平台上下文+全文身份、切片市值、份额、收益、占产品比", async ({ page }, testInfo) => {
     await page.goto(PLATFORM_PRODUCT_PATH);
     // #935：短 h1「产品详情」；平台名独立上下文行，产品全名 h2（不再拼一行 heading）
     await expectProductDetailIdentity(page, {
@@ -452,6 +456,9 @@ test.describe("平台-产品详情页", () => {
 
     const overview = page.getByTestId("platform-product-overview-card");
     await expect(overview).toBeVisible();
+    if (testInfo.project.name === "mobile") {
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), overview]);
+    }
     await expect(overview).toContainText("63,000.00");
     await expect(overview).toContainText("15,000.00");
     await expect(overview).toContainText("100.0%");
