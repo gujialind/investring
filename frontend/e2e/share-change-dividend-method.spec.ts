@@ -51,7 +51,7 @@ async function setup(page: Page, info: TestInfo, scenario: string) {
   expect(days.length).toBeGreaterThan(index + 4);
   const [entitlement, ex, confirmDay, laterDay] = days.slice(index + 1, index + 5);
   const code = isolatedPortfolioCode('E775', info, scenario);
-  expect(code.length).toBeLessThanOrEqual(20);
+  expect(code.length).toBeLessThanOrEqual(20); // 兜底，主守门在 helpers.isolatedPortfolioCode
   await post(page, headers, '/api/portfolios', { code, name: `分红方式 ${code}` });
   const subscription = await post<{ id: number; confirm_date: string }>(page, headers, '/api/subscriptions', {
     portfolio_code: code, investor_code: 'ADMIN', platform_code: PLATFORM,

@@ -58,7 +58,7 @@ async function setupPortfolio(page: Page, testInfo: TestInfo, scenario: string) 
   const confirmDay = days[index + 3];
   const weekend = format(nextSaturday(parseISO(ex)), 'yyyy-MM-dd');
   const code = isolatedPortfolioCode('E522', testInfo, scenario);
-  expect(code.length).toBeLessThanOrEqual(20);
+  expect(code.length).toBeLessThanOrEqual(20); // 兜底，主守门在 helpers.isolatedPortfolioCode
   await post(page, headers, '/api/portfolios', { code, name: `分红到账日 ${code}` });
   return { code, headers, day: day!, apply: days[index - 1], entitlement, ex, confirmDay, weekend };
 }

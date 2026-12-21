@@ -770,9 +770,10 @@ export async function nextTradingDays(
  *   - CI 主 e2e job 带 `retries: 2`：失败重试若沿用同一 code，也会撞上上次残留。
  * - `repeat`：`--repeat-each` 每轮在末尾追加 `repeatEachIndex` 的裸十进制数字
  *   （`--retries 0` 时同 worker 的 project/worker/retry 均不变，只有它能区分迭代）。
- *   `repeatEachIndex === 0` 时不追加，**普通 run 输出与历史实现逐字符一致**。
- * - `suffix` 只允许非纯数字标记（纯数字直接抛错：避免 `suffix='1', repeat=0` 与
- *   `suffix='', repeat=1` 理论同形），且必须经本入参传入——调用点不得在返回值外再
+ *   `repeatEachIndex === 0` 时不追加，**既有 helper 调用点普通 run 输出与历史实现逐字符一致**
+ *   （本单从手写模板迁入的码按 SPEC 换形，如 `E595P_chromium_0` → `E595P<日期>D<w><r>`）。
+ * - `suffix` 只允许纯字母标记（空串允许；其余直接抛错，避免 `suffix='H1', repeat=0` 与
+ *   `suffix='H', repeat=1` 同形），且必须经本入参传入——调用点不得在返回值外再
  *   字符串拼接，否则内置长度守门覆盖不到最终完整码。
  *
  * 长度守门（fail-loud）：最终 `code.length > 20` 时直接抛错，错误含实际码、长度与
@@ -809,9 +810,9 @@ export function isolatedCode(
   },
   suffix = '',
 ): string {
-  if (/^\d+$/.test(suffix)) {
+  if (suffix !== '' && !/^[A-Za-z]+$/.test(suffix)) {
     throw new Error(
-      `isolatedCode suffix 只允许非纯数字标记（避免与 repeat 段同形）：prefix=${prefix} suffix=${suffix}`,
+      `isolatedCode suffix 只允许纯字母标记（空串允许，避免与 repeat 段同形）：prefix=${prefix} suffix=${suffix}`,
     );
   }
   const day = toISODate(new Date()).replace(/-/g, '');
@@ -828,10 +829,15 @@ export function isolatedCode(
   return code;
 }
 
-/** 组合隔离码入口（委托 `isolatedCode`；导出名、签名与普通 run 输出保持不变） */
+/** 组合隔离码入口（委托 `isolatedCode`；导出名、签名与既有调用点普通 run 输出保持不变） */
 export function isolatedPortfolioCode(
   prefix: string,
-  testInfo: { project: { name: string }; workerIndex: number; retry: number },
+  testInfo: {
+    project: { name: string };
+    workerIndex: number;
+    retry: number;
+    repeatEachIndex?: number;
+  },
   suffix = '',
 ): string {
   return isolatedCode(prefix, testInfo, suffix);
