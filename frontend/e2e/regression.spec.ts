@@ -578,8 +578,53 @@ test.describe('图标返回按钮的可访问名（#894 B）', () => {
       ]);
     }
 
+    const flowContents = {
+      trades: 'trade-list-card-content',
+      subscriptions: 'subscription-list-card-content',
+      'share-change-events': 'event-list-card-content',
+      snapshots: 'snapshot-list-card-content',
+      'cash-flows': 'cash-flow-list-card-content',
+    } as const;
     for (const sub of ['trades', 'subscriptions', 'share-change-events', 'snapshots', 'cash-flows'] as const) {
       await gotoPortfolioSubpage(page, E2E_ACTIVE, sub);
+      const content = page.getByTestId(flowContents[sub]);
+      await expect(content).toBeVisible();
+      const geometry = await content.evaluate((element) => {
+        const section = element.parentElement!;
+        const style = getComputedStyle(section);
+        return {
+          tag: section.tagName,
+          radius: style.borderRadius,
+          background: style.backgroundColor,
+          border: style.borderTopWidth,
+          contentX: element.getBoundingClientRect().x,
+          sectionX: section.getBoundingClientRect().x,
+          headingX: section.querySelector('h2')?.getBoundingClientRect().x ?? -1,
+        };
+      });
+      const titleX = (await page.getByRole('heading', { level: 1 }).boundingBox())!.x;
+      expect(geometry.tag, `${sub} 列表采用阅读分段`).toBe('SECTION');
+      expect(geometry.radius, `${sub} 外壳无圆角`).toBe('0px');
+      expect(geometry.background, `${sub} 外壳沿用页面底色`).toBe('rgba(0, 0, 0, 0)');
+      expect(geometry.border, `${sub} 普通分段使用轻线`).toBe('1px');
+      for (const x of [geometry.contentX, geometry.sectionX, geometry.headingX]) {
+        expect(Math.abs(x - titleX), `${sub} 页头、区块标题与内容同轴`).toBeLessThanOrEqual(1);
+      }
+      if (testInfo.project.name === 'chromium') {
+        const surface = await page.getByTestId('page-header').locator(':scope > div')
+          .evaluate((element) => getComputedStyle(element).backgroundColor);
+        await expect(content.locator('thead')).toHaveCSS('background-color', surface);
+      }
+      if (sub === 'snapshots' || sub === 'cash-flows') {
+        const sections = sub === 'snapshots'
+          ? [page.getByTestId('snapshot-status-card'), page.getByRole('region', { name: '快照操作', exact: true })]
+          : [page.getByRole('region', { name: '现金概览', exact: true })];
+        for (const section of sections) {
+          await expect(section).toHaveCSS('border-radius', '0px');
+          await expect(section).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          expect(Math.abs((await section.boundingBox())!.x - titleX), `${sub} 概览/操作同轴`).toBeLessThanOrEqual(1);
+        }
+      }
       const crumb = page.getByRole('link', { name: '返回组合详情' });
       await expect(crumb, `${sub} 的返回按钮应有可访问名`).toBeVisible();
       await expect(crumb).toHaveText('E2E 活跃组合');

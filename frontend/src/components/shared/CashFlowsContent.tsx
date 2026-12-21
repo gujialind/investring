@@ -16,7 +16,6 @@ import {
   Undo,
 } from "lucide-react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -681,7 +680,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
   if (isLoading) return <LoadingState />;
 
   return (
-    <div className="space-y-6">
+    <div className={isMobile ? "space-y-4" : "space-y-6"}>
       {/* 页头 */}
       <PageHeader
         variant={variant}
@@ -693,9 +692,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         meta={`组合代码: ${code} ｜ 现金按平台分账，本页聚合全部现金来源`}
       />
 
-      {/* 概览四卡 */}
-      <Card>
-        <CardContent className="pt-6 @container">
+      <section aria-label="现金概览" className="border-b border-foreground/20 pb-4 @container">
           <div className="mb-3 flex justify-end">
             <Button variant="outline" size="sm" data-testid="open-breakdown" onClick={() => setBreakdownOpen(true)}>
               按平台构成
@@ -727,25 +724,23 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
               </div>
             ))}
           </div>
-        </CardContent>
-      </Card>
+      </section>
 
-      {/* 移动端操作区（#984）：概览卡与明细卡之间；admin-only，viewer 无可用的写入口 */}
+      {/* viewer 无可用的写入口。 */}
       {isMobile && isAdmin && (
         <div data-testid="cash-flow-actions" className="flex gap-2">
           {mobileEntryButtons}
         </div>
       )}
 
-      {/* 明细卡 */}
-      <Card>
-        <CardHeader className={cn(isMobile ? "flex-row items-center justify-between space-y-0" : "flex-row items-start justify-between space-y-0")}>
+      <section aria-labelledby="cash-flow-records-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div className={cn("flex flex-wrap justify-between gap-3", isMobile ? "items-center" : "items-start")}>
           <div>
-            <CardTitle>{isMobile ? "明细" : "现金流水明细"}</CardTitle>
+            <h2 id="cash-flow-records-heading" className="text-base font-semibold leading-6">{isMobile ? "明细" : "现金流水明细"}</h2>
             {!isMobile && (
-              <CardDescription>
+              <p className="text-sm text-muted-foreground">
                 调仓配对现金腿 · 申赎确认 · 现金分红 · 平台间转移 · 手动更新可用现金
-              </CardDescription>
+              </p>
             )}
           </div>
           {isMobile ? (
@@ -780,8 +775,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
           ) : (
             <div className="flex gap-2">{entryButtons}</div>
           )}
-        </CardHeader>
-        <CardContent data-testid="cash-flow-list-card-content" className={isMobile ? "p-3" : undefined}>
+        </div>
+        <div data-testid="cash-flow-list-card-content">
           {/* 筛选栏（§9）：桌面平铺即时生效；移动端在页头筛选 Sheet 中编辑草稿 */}
           {!isMobile && (
             <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -842,7 +837,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
               </div>
             ) : (
               <Table data-testid="cash-flow-table">
-                <TableHeader>
+                <TableHeader className="lg:bg-background">
                   <TableRow>
                     <TableHead className="whitespace-nowrap">日期 · 平台</TableHead>
                     <TableHead>流水类型</TableHead>
@@ -954,8 +949,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
               setPage(1);
             }}
           />
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* 页头三入口弹窗（复用既有组件） */}
       <CashTransferDialog portfolioCode={code} open={transferOpen} onOpenChange={setTransferOpen} />

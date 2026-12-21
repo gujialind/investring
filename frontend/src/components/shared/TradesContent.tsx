@@ -4,7 +4,6 @@ import PageHeader from "@/components/shared/PageHeader";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -1040,7 +1039,7 @@ export default function TradesContent({
   if (isLoading) return <LoadingState />;
 
   return (
-    <div className="space-y-6">
+    <div className={isMobile ? "space-y-4" : "space-y-6"}>
       <PageHeader
         variant={variant}
         crumbs={[
@@ -1318,12 +1317,12 @@ export default function TradesContent({
         </Dialog>}
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>交易记录</CardTitle>
-          <CardDescription>买入和卖出记录</CardDescription>
-        </CardHeader>
-        <CardContent data-testid="trade-list-card-content" className={isMobile ? "p-3" : undefined}>
+      <section aria-labelledby="trade-records-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div>
+          <h2 id="trade-records-heading" className="text-base font-semibold leading-6">交易记录</h2>
+          <p className="text-sm text-muted-foreground">买入和卖出记录</p>
+        </div>
+        <div data-testid="trade-list-card-content">
           {/* 筛选栏（规范 §9）；移动端为底部 sheet + 激活计数 Badge（#904 P1c，控件 h-10） */}
           {variant === "mobile" ? (
             <MobileFilterSheet
@@ -1371,7 +1370,7 @@ export default function TradesContent({
               </div>
             ) : (
             <Table aria-busy={isFetching}>
-              <TableHeader>
+              <TableHeader className="lg:bg-background">
                 <TableRow>
                   <TableHead>产品</TableHead>
                   <TableHead>平台</TableHead>
@@ -1443,8 +1442,8 @@ export default function TradesContent({
               setPage(1);
             }}
           />
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* pending 交易编辑 Dialog（#174）：产品/平台/方向后端不支持改，只读展示 */}
       <Dialog open={!!editingTrade} onOpenChange={(open) => !open && setEditingTrade(null)}>
