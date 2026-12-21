@@ -4,7 +4,6 @@ import PageHeader from "@/components/shared/PageHeader";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -593,7 +592,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop", in
   if (isLoading) return <LoadingState />;
 
   return (
-    <div className="space-y-6">
+    <div className={isMobile ? "space-y-4" : "space-y-6"}>
       {isDraft && (
         <Alert>
           <AlertDescription>首次申购将激活组合，初始净值固定为 1.0000</AlertDescription>
@@ -749,13 +748,13 @@ export default function SubscriptionsContent({ basePath, variant = "desktop", in
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>申请记录</CardTitle>
-          <CardDescription>申购和赎回记录</CardDescription>
-        </CardHeader>
-        <CardContent data-testid="subscription-list-card-content" className={isMobile ? "p-3" : undefined}>
-          {/* 筛选栏（规范 §9：表格卡片内顶部）；移动端为草稿筛选 sheet + 激活计数 Badge */}
+      <section aria-labelledby="subscription-records-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div>
+          <h2 id="subscription-records-heading" className="text-base font-semibold leading-6">申请记录</h2>
+          <p className="text-sm text-muted-foreground">申购和赎回记录</p>
+        </div>
+        <div data-testid="subscription-list-card-content">
+          {/* 筛选栏（规范 §9）；移动端为草稿筛选 sheet + 激活计数 Badge */}
           {variant === "mobile" ? (
             <div className="mb-3 space-y-2">
               <MobileFilterSheet
@@ -807,7 +806,7 @@ export default function SubscriptionsContent({ basePath, variant = "desktop", in
               </div>
             ) : (
             <Table aria-busy={isFetching}>
-              <TableHeader>
+              <TableHeader className="lg:bg-background">
                 <TableRow>
                   <TableHead>投资人</TableHead>
                   <TableHead>平台</TableHead>
@@ -890,8 +889,8 @@ export default function SubscriptionsContent({ basePath, variant = "desktop", in
               setPage(1);
             }}
           />
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* pending 申赎编辑 Dialog（issue #202）：投资人/平台/类型后端不支持改，只读展示 */}
       <Dialog open={!!editingSub} onOpenChange={(open) => !open && setEditingSub(null)}>

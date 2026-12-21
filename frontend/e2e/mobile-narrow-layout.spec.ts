@@ -230,7 +230,7 @@ const PAGE_GEOMETRY = [
   { sub: 'cash-flows', content: 'cash-flow-list-card-content', list: 'cash-flow-cards', cardX: 16 },
 ] as const;
 
-/** 五页移动列表卡几何：CardContent 左右 p-3、Card 左缘、页面无横溢；再核调仓 FlowCard/子块左缘。 */
+/** 五页列表外壳与页头同轴，记录卡保留自身内边距。 */
 async function expectFivePageGeometry(page: Page): Promise<void> {
   for (const item of PAGE_GEOMETRY) {
     await gotoPortfolioSubpage(page, E2E_ACTIVE, item.sub);
@@ -240,32 +240,40 @@ async function expectFivePageGeometry(page: Page): Promise<void> {
     const content = page.getByTestId(item.content);
     const geometry = await content.evaluate((el) => {
       const style = getComputedStyle(el);
+      const section = el.parentElement!;
+      const sectionStyle = getComputedStyle(section);
       return {
-        paddingTop: parseFloat(style.paddingTop),
-        paddingBottom: parseFloat(style.paddingBottom),
         paddingLeft: parseFloat(style.paddingLeft),
         paddingRight: parseFloat(style.paddingRight),
-        cardX: el.parentElement?.getBoundingClientRect().x ?? -1,
+        contentX: el.getBoundingClientRect().x,
+        sectionX: section.getBoundingClientRect().x,
+        headingX: section.querySelector('h2')?.getBoundingClientRect().x ?? -1,
+        sectionTag: section.tagName,
+        radius: sectionStyle.borderRadius,
+        background: sectionStyle.backgroundColor,
       };
     });
-    // 基件默认 p-6 pt-0，移动端覆盖为 p-3 后四边均为 12（visual-spec §7「移动 p-3」）。
-    expect(geometry.paddingTop, `${item.sub} 列表卡内容上内边距`).toBe(12);
-    expect(geometry.paddingBottom, `${item.sub} 列表卡内容下内边距`).toBe(12);
-    expect(geometry.paddingLeft, `${item.sub} 列表卡内容左内边距`).toBe(12);
-    expect(geometry.paddingRight, `${item.sub} 列表卡内容右内边距`).toBe(12);
-    expect(Math.round(geometry.cardX), `${item.sub} 列表 Card 左缘`).toBe(item.cardX);
+    expect(geometry.paddingLeft, `${item.sub} 列表内容不重复内缩`).toBe(0);
+    expect(geometry.paddingRight, `${item.sub} 列表内容不重复内缩`).toBe(0);
+    expect(Math.round(geometry.contentX), `${item.sub} 列表内容轴`).toBe(item.cardX);
+    expect(Math.round(geometry.sectionX), `${item.sub} 列表分段轴`).toBe(item.cardX);
+    expect(Math.round(geometry.headingX), `${item.sub} 区块标题轴`).toBe(item.cardX);
+    expect(geometry.sectionTag, `${item.sub} 使用阅读分段`).toBe('SECTION');
+    expect(geometry.radius, `${item.sub} 外壳无圆角`).toBe('0px');
+    expect(geometry.background, `${item.sub} 外壳不覆盖页面底色`).toBe('rgba(0, 0, 0, 0)');
     await expectNoPageOverflow(page, `${item.sub} 页`);
   }
 
-  // FlowCard 与子块的实际左缘：main p-4(16) + 卡边框 1 + CardContent p-3(12) = 29；
-  // 子块再进 FlowCard 的边框 1 + p-3(12) = 42。
+  // 记录卡落在页面内容轴，子块只增加记录卡自身的边框与内边距。
   await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
   const card = page.getByTestId('trade-card').first();
   const subRow = page.getByTestId('trade-cash-subrow').first();
   const cardX = (await card.boundingBox())?.x ?? -1;
   const subRowX = (await subRow.boundingBox())?.x ?? -1;
-  expect(Math.round(cardX), 'FlowCard 左缘').toBe(29);
-  expect(Math.round(subRowX), '子块左缘').toBe(42);
+  expect(Math.round(cardX), 'FlowCard 左缘').toBe(16);
+  expect(Math.round(subRowX), '子块左缘').toBe(29);
+  await expect(card).toHaveCSS('padding-left', '12px');
+  await expect(card).toHaveCSS('padding-right', '12px');
 }
 
 /**
@@ -357,7 +365,7 @@ test.describe('移动端窄屏布局（#986，360px）', () => {
     expect(rowOverflow, '对手腿子块不应横向溢出').toBeLessThanOrEqual(1);
   });
 
-  test('五页列表 CardContent 移动端 p-3 几何核对', async ({ page }, testInfo) => {
+  test('五页列表通栏阅读轴与记录边界几何核对', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
     await expectFivePageGeometry(page);
   });
@@ -411,7 +419,7 @@ test.describe('移动端窄屏压力档（#986，320px）', () => {
     await expectCounterpartFragmentsContained(page, '调仓页（320px，125% 字号）');
   });
 
-  test('五页列表 CardContent 移动端 p-3 几何核对', async ({ page }, testInfo) => {
+  test('五页列表通栏阅读轴与记录边界几何核对', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', '仅移动端窄屏');
     await expectFivePageGeometry(page);
   });

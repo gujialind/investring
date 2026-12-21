@@ -284,9 +284,7 @@ test.describe('现金流水页（#725，双端）', () => {
     const order = await page.evaluate(() => {
       const actionRow = document.querySelector('[data-testid="cash-flow-actions"]');
       const overview = document.querySelector('[data-testid="stat-available"]');
-      const detailTitle = Array.from(document.querySelectorAll('h3')).find(
-        (el) => el.textContent?.trim() === '明细',
-      );
+      const detailTitle = document.getElementById('cash-flow-records-heading');
       if (!actionRow || !overview || !detailTitle) return null;
       return {
         overviewBeforeActions: Boolean(

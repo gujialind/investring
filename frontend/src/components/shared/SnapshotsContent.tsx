@@ -19,7 +19,6 @@ import {
   XCircle,
 } from "lucide-react";
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -377,27 +376,26 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
         meta="管理组合历史快照数据，支持手动生成、追平与区间重算"
       />
 
-      {/* 2. 状态概览 */}
-      <Card data-testid="snapshot-status-card">
-        <CardHeader>
-          <CardTitle>快照状态</CardTitle>
-          <CardDescription>组合快照数据统计</CardDescription>
-        </CardHeader>
-        <CardContent>
+      <section aria-labelledby="snapshot-status-heading" data-testid="snapshot-status-card" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div>
+          <h2 id="snapshot-status-heading" className="text-base font-semibold leading-6">快照状态</h2>
+          <p className="text-sm text-muted-foreground">组合快照数据统计</p>
+        </div>
+        <div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-4 border rounded-lg">
+            <div className="border-b border-foreground/10 pb-4 last:border-0 md:border-b-0 md:border-r md:pr-4">
               <div className="text-xs text-muted-foreground">最新快照日期</div>
               <div className="text-lg font-semibold mt-1">
                 {statusData?.latest_snapshot_date || "无"}
               </div>
             </div>
-            <div className="p-4 border rounded-lg">
+            <div className="border-b border-foreground/10 pb-4 last:border-0 md:border-b-0 md:border-r md:pr-4">
               <div className="text-xs text-muted-foreground">快照总数</div>
               <div className="text-lg font-semibold mt-1">
                 {statusData?.total_snapshots ?? 0}
               </div>
             </div>
-            <div className="p-4 border rounded-lg">
+            <div className="border-b border-foreground/10 pb-4 last:border-0 md:border-b-0 md:border-r md:pr-4">
               <div className="text-xs text-muted-foreground">最早快照日期</div>
               <div className="text-lg font-semibold mt-1">
                 {statusData?.first_snapshot_date || "无"}
@@ -453,15 +451,12 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
               </div>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      {/* 3. 操作区：主操作唯一（生成下一日），危险操作（批量删除）分区放置 */}
-      <Card>
-        <CardHeader>
-          <CardTitle>快照操作</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <section aria-labelledby="snapshot-actions-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <h2 id="snapshot-actions-heading" className="text-base font-semibold leading-6">快照操作</h2>
+        <div className="space-y-4">
           <div className={variant === "mobile" ? "grid grid-cols-2 gap-2" : "flex flex-wrap gap-2"}>
             <Button
               onClick={() => generateNext.mutate(code)}
@@ -493,8 +488,8 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
               批量删除
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* 4. 重算任务进度区块（规范 §14 行内区块，不引 Progress） */}
       {activeJobId != null && job && (
@@ -527,12 +522,12 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
       )}
 
       {/* 5. 历史快照表格 */}
-      <Card>
-        <CardHeader>
-          <CardTitle>历史快照</CardTitle>
-          <CardDescription>按交易日倒序；涨跌幅按相邻交易日净值计算</CardDescription>
-        </CardHeader>
-        <CardContent data-testid="snapshot-list-card-content" className={variant === "mobile" ? "p-3" : undefined}>
+      <section aria-labelledby="snapshot-history-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div>
+          <h2 id="snapshot-history-heading" className="text-base font-semibold leading-6">历史快照</h2>
+          <p className="text-sm text-muted-foreground">按交易日倒序；涨跌幅按相邻交易日净值计算</p>
+        </div>
+        <div data-testid="snapshot-list-card-content">
           {/* 筛选行（#152）：默认最近 1 年，X 清空后为后端默认最近 500 条（与调仓页语义一致） */}
           {variant === "mobile" ? (
             <div className="mb-3">
@@ -612,7 +607,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
               ) : (
               <div>
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="lg:bg-background">
                     <TableRow>
                       <TableHead className="text-muted-foreground">日期</TableHead>
                       <TableHead className={cn("text-muted-foreground", getNumberCellClass())}>净值</TableHead>
@@ -666,8 +661,8 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
               )}
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* 追平对话框：逐日 checkpoint 语义（单日失败前功保留） */}
       <Dialog open={catchUpOpen} onOpenChange={setCatchUpOpen}>

@@ -4,7 +4,6 @@ import PageHeader from "@/components/shared/PageHeader";
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -643,7 +642,7 @@ export default function ShareChangeEventsContent({
   if (!portfolio) return <LoadingState />;
 
   return (
-    <div className="space-y-6">
+    <div className={isMobile ? "space-y-4" : "space-y-6"}>
       <PageHeader
         variant={variant}
         crumbs={[
@@ -918,13 +917,13 @@ export default function ShareChangeEventsContent({
         }
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>事件列表</CardTitle>
-          <CardDescription>查看和管理份额变动事件</CardDescription>
-        </CardHeader>
-        <CardContent data-testid="event-list-card-content" className={isMobile ? "p-3" : undefined}>
-          {/* 筛选栏（#274，规范 §9：表格卡片内顶部）；移动端为草稿筛选 sheet + 激活计数 Badge */}
+      <section aria-labelledby="event-records-heading" className="space-y-4 border-t border-foreground/20 pt-4">
+        <div>
+          <h2 id="event-records-heading" className="text-base font-semibold leading-6">事件列表</h2>
+          <p className="text-sm text-muted-foreground">查看和管理份额变动事件</p>
+        </div>
+        <div data-testid="event-list-card-content">
+          {/* 筛选栏（规范 §9）；移动端为草稿筛选 sheet + 激活计数 Badge */}
           {variant === "mobile" ? (
             <div className="mb-3 space-y-2">
               <MobileFilterSheet
@@ -983,7 +982,7 @@ export default function ShareChangeEventsContent({
                   </div>
                 ) : (
                 <Table aria-busy={isFetching}>
-                  <TableHeader>
+                  <TableHeader className="lg:bg-background">
                     <TableRow>
                       {/* 纯 CJK 列无拉丁最小宽度，窄表（含空表仅表头）下会被压成一字宽竖排（#355 同族），
                           表头统一 nowrap 后溢出走横向滚动 */}
@@ -1091,8 +1090,8 @@ export default function ShareChangeEventsContent({
               />
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* #248/#424：确认信息核对弹窗（弹窗内拉取 /preview 展示预期变动量），二次确认才发起请求 */}
       <EventConfirmDialog
