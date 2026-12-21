@@ -206,6 +206,7 @@ export default function ProductDetailContent({ basePath, variant }: ProductDetai
         )}
         <div className={cn(
           "mt-3 grid [&>div]:min-w-0 [&>div]:border-foreground/15 [&>div]:p-3",
+          "[&>div>div:first-child]:flex [&>div>div:first-child]:min-h-11 [&>div>div:first-child]:items-center",
           isMobile
             ? "grid-cols-2 [&>div:nth-child(even)]:border-l [&>div:nth-child(n+3)]:border-t [&>div:nth-child(odd)]:pl-0"
             : "grid-cols-4 [&>div+div]:border-l [&>div:first-child]:pl-0",
