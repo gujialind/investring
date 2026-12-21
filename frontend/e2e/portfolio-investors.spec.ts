@@ -1,5 +1,12 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { E2E_ACTIVE, authHeaders, gotoPortfolioDetail, toISODate } from './helpers';
+import {
+  E2E_ACTIVE,
+  authHeaders,
+  gotoPortfolioDetail,
+  isolatedCode,
+  isolatedPortfolioCode,
+  toISODate,
+} from './helpers';
 
 /**
  * #693 组合投资人列表（?tab=investors）：表格化暴露 investor_holding 已落库的
@@ -15,15 +22,17 @@ import { E2E_ACTIVE, authHeaders, gotoPortfolioDetail, toISODate } from './helpe
  * confirm_date=d4）→ d3 快照 → confirm → d4 快照；终态 = 2 持仓行 + 1 清仓行，
  * 纯现金口径下三者累计收益均 0（真 0 显示 ¥0.00）。
  * 数值精算断言留给后端集成测试（test_portfolios.py），本 spec 钉结构与展示口径。
- * code 区分 tag/project/retry（组合无 DELETE 端点、投资人表全局唯一，同 spec
- * 内每个自建用例须各自 code；残留由每轮重建的 E2E 库吸收）。
+ * code 经 helpers 隔离（tag/project/worker/retry，repeat 时追加 repeat 段；投资人表全局
+ * 唯一，同 spec 内每个自建用例须各自 code）。组合激活并生成快照后删不掉（#820 的
+ * `DELETE /api/portfolios/{code}` 只放行 draft/closed 且零依赖行的空壳），残留由每轮重建的
+ * E2E 库吸收。
  */
 
 async function setupInvestorsPortfolio(
   page: Page, testInfo: TestInfo, tag: string, withRedeems = false,
 ): Promise<string> {
-  const code = `E693INV${tag}_${testInfo.project.name}_${testInfo.retry}`;
-  const third = `E693I3${tag}_${testInfo.project.name}_${testInfo.retry}`;
+  const code = isolatedPortfolioCode('E693INV', testInfo, tag);
+  const third = isolatedCode('E693I3', testInfo, tag);
   await gotoPortfolioDetail(page, E2E_ACTIVE);
   const headers = await authHeaders(page);
 

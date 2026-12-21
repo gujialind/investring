@@ -1,13 +1,14 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { authHeaders, dialogByTitle } from './helpers';
+import { authHeaders, dialogByTitle, isolatedCode } from './helpers';
 
 /**
  * #893 管理员重置他人密码（投资人管理页入口，双端共享 InvestorsContent）。
  *
  * 数据说明：**不改共享种子口令**——VIEWER/viewer123 被 cash-flows / portfolio-delete /
  * settings-redesign 等多个 spec 消费，重置它会污染并行用例（auth-lifecycle 同口径）。
- * 经 API 自建临时投资人（viewer、无份额），重置断言完成后 DELETE 清理；code 区分
- * project/retry（投资人表全局唯一），失败残留由每轮重建的 E2E 库吸收。
+ * 经 API 自建临时投资人（viewer、无份额），重置断言完成后 DELETE 清理；code 经
+ * helpers.isolatedCode 区分 project/worker/retry（repeat 时追加 repeat 段，投资人表全局
+ * 唯一），失败残留由每轮重建的 E2E 库吸收。
  * 锁定→重置→立即登录的后端语义归 tests/integration/test_auth.py::TestAdminResetPassword，
  * 本 spec 钉 UI 流程与会话撤销的端到端形态。
  */
@@ -16,7 +17,7 @@ const OLD_PASSWORD = 'e893old@2026';
 const NEW_PASSWORD = 'e893new@2026';
 
 function tempInvestorCode(testInfo: TestInfo, tag: string): string {
-  return `E893R${tag}_${testInfo.project.name}_${testInfo.retry}`;
+  return isolatedCode('E893R', testInfo, tag);
 }
 
 async function createTempInvestor(

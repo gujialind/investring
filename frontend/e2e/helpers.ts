@@ -759,20 +759,30 @@ export async function nextTradingDays(
 }
 
 /**
- * 本 worker 独占的隔离组合 code（≤20 字符，`portfolio.code` 是 String(20)）。
- * `prefix` 是各 spec 的隔离契约（`E2E493` / `E2E725` / `E2E734`），必填、不给默认值；
- * 用例后缀两种用法都保留：经 `suffix` 入参，或调用点字符串追加。
+ * 隔离码生成内核（组合与投资人均适用；`Portfolio.code` / `Investor.code` 均为 String(20)）。
+ * `prefix` 是各 spec 的隔离契约（`E2E493` / `E2E725` / `E2E734`），必填、不给默认值。
  *
- * 必须同时区分 **project / worker / retry**，否则必然撞车：
- * - `chromium` 与 `mobile` 两个 project 都会跑同一 spec，而 `workerIndex`（与
- *   `parallelIndex`）都是**每个 project 内**从 0 重新计数 → 只用 worker 槽位会让
- *   mobile 复用 chromium 已建的同名组合，`POST /api/portfolios` 撞主键直接失败。
- * - CI 主 e2e job 带 `retries: 2`：失败重试若沿用同一 code，也会撞上上次残留的组合。
+ * 格式：`prefix + yyyyMMdd + project(D|M) + workerIndex + retry + suffix + repeat段`
+ * - 必须同时区分 **project / worker / retry**，否则必然撞车：
+ *   - `chromium` 与 `mobile` 两个 project 都会跑同一 spec，而 `workerIndex`（与
+ *     `parallelIndex`）都是**每个 project 内**从 0 重新计数 → 只用 worker 槽位会让
+ *     mobile 复用 chromium 已建的同名组合/投资人，`POST /api/portfolios` 撞主键直接失败。
+ *   - CI 主 e2e job 带 `retries: 2`：失败重试若沿用同一 code，也会撞上上次残留。
+ * - `repeat`：`--repeat-each` 每轮在末尾追加 `repeatEachIndex` 的裸十进制数字
+ *   （`--retries 0` 时同 worker 的 project/worker/retry 均不变，只有它能区分迭代）。
+ *   `repeatEachIndex === 0` 时不追加，**普通 run 输出与历史实现逐字符一致**。
+ * - `suffix` 只允许非纯数字标记（纯数字直接抛错：避免 `suffix='1', repeat=0` 与
+ *   `suffix='', repeat=1` 理论同形），且必须经本入参传入——调用点不得在返回值外再
+ *   字符串拼接，否则内置长度守门覆盖不到最终完整码。
  *
- * 长度：prefix(6) + 日期(8) + project(1) + worker(1) + retry(1) = 17，加用例后缀 1 位 = 18。
- * ⚠️ 这个 18 只在 workerIndex/retry **均为个位数**时成立：两者按十进制原样插值，而本地
- * `workers` 默认取 CPU 数（CI 才钉 2），任一进两位就撑到 19（16 核本地即如此）、两位齐全
- * 就到 20 上限。**但腾位不是 §4 的决定性理由**——见下。
+ * 长度守门（fail-loud）：最终 `code.length > 20` 时直接抛错，错误含实际码、长度与
+ * `Portfolio/Investor.code 为 String(20)` 的原因，在测试数据准备阶段就暴露，避免
+ * 「本地 SQLite 不校验、CI MySQL 才红」。普通 run 最坏 19 位（`E693INV`(7) + tag(1) +
+ * 日期 8 + project 1 + worker 1 + retry 1）；本地高核数下 workerIndex 进两位即到 20。
+ * 推荐压力命令 `--repeat-each 10 --workers 2 --retries 0` 下最坏为
+ * `E693INV`(7) + tag(1) + 固定段(日期 8 + project 1 + worker 1 + retry 1) + repeat(1) = 20；
+ * `--repeat-each ≥ 11` 时 repeat 两位会撑到 21，
+ * 由守门 fail-loud（届时另评估启用预留的日期压缩 `yyyyMMdd` → `yyMMdd`）。
  *
  * **per-run nonce：#551 §4 评估后决定不加**，这是定案不是欠账。两条理由按严重度排：
  * ① 数据前提一破就会**响亮失败**：`POST /api/portfolios` 撞 `ALREADY_EXISTS` 400，第一次
@@ -789,14 +799,42 @@ export async function nextTradingDays(
  * 若日后推翻本定案，腾位首选压日期段（`yyyyMMdd` → `yyMMdd` 省 2 位），**不要**删 project
  * 标记或 retry 段：那两段正是跨 project / 跨 retry 唯一性所系，删一个就重新引入上面要防的撞车。
  */
+export function isolatedCode(
+  prefix: string,
+  testInfo: {
+    project: { name: string };
+    workerIndex: number;
+    retry: number;
+    repeatEachIndex?: number;
+  },
+  suffix = '',
+): string {
+  if (/^\d+$/.test(suffix)) {
+    throw new Error(
+      `isolatedCode suffix 只允许非纯数字标记（避免与 repeat 段同形）：prefix=${prefix} suffix=${suffix}`,
+    );
+  }
+  const day = toISODate(new Date()).replace(/-/g, '');
+  const proj = testInfo.project.name === 'mobile' ? 'M' : 'D';
+  const repeatEachIndex = testInfo.repeatEachIndex ?? 0;
+  const repeat = repeatEachIndex > 0 ? String(repeatEachIndex) : '';
+  const code = `${prefix}${day}${proj}${testInfo.workerIndex}${testInfo.retry}${suffix}${repeat}`;
+  if (code.length > 20) {
+    throw new Error(
+      `isolatedCode 生成码超长（${code.length} > 20）：${code} —— ` +
+        `Portfolio/Investor.code 为 String(20)，本地 SQLite 不校验长度、CI MySQL 会拒绝`,
+    );
+  }
+  return code;
+}
+
+/** 组合隔离码入口（委托 `isolatedCode`；导出名、签名与普通 run 输出保持不变） */
 export function isolatedPortfolioCode(
   prefix: string,
   testInfo: { project: { name: string }; workerIndex: number; retry: number },
   suffix = '',
 ): string {
-  const day = toISODate(new Date()).replace(/-/g, '');
-  const proj = testInfo.project.name === 'mobile' ? 'M' : 'D';
-  return `${prefix}${day}${proj}${testInfo.workerIndex}${testInfo.retry}${suffix}`;
+  return isolatedCode(prefix, testInfo, suffix);
 }
 
 // ===========================================================================

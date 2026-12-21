@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   E2E_ACTIVE,
   gotoPortfolioDetail,
+  isolatedPortfolioCode,
   openPopover,
   authHeaders,
   dialogByTitle,
@@ -755,7 +756,7 @@ test.describe("平台-产品详情页", () => {
  */
 test.describe("Blocker 1 回归：pending 场外价格渲染", () => {
   test("场外 pending 调仓价格显示 -- 而非 0.0000", async ({ page }, testInfo) => {
-    const code = `E595P_${testInfo.project.name}_${testInfo.retry}`;
+    const code = isolatedPortfolioCode('E595P', testInfo);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
     const headers = await authHeaders(page);
 
@@ -849,7 +850,7 @@ test.describe("更新可用现金 Dialog", () => {
     // chromium/mobile 两 project 共享 DB 时同日更新记录互相干扰（第二个 project 会
     // 进入「保存修改」态，断言口径就变了）。
     test.setTimeout(60_000);
-    const code = `C976D_${testInfo.project.name}_${testInfo.retry}`;
+    const code = isolatedPortfolioCode('C976D', testInfo);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
     const headers = await authHeaders(page);
     const post = async <T = unknown>(path: string, data?: unknown): Promise<T> => {
@@ -990,7 +991,7 @@ test.describe("更新可用现金 Dialog", () => {
     //   d3（≤ 最新快照日）→ 拦截态；d4（> 最新快照日 且当日无 CASH 腿）→ warnings 空、✓ 支
     // mobile/webkit 比 chromium 慢 3~4 倍（trade-in-transit.spec.ts 的 CI 实测与同款放宽）
     test.setTimeout(60_000);
-    const code = `C660_${testInfo.project.name}_${testInfo.retry}`;
+    const code = isolatedPortfolioCode('C660', testInfo);
     await gotoPortfolioDetail(page, E2E_ACTIVE);
     const headers = await authHeaders(page);
     const post = async <T = unknown>(path: string, data?: unknown): Promise<T> => {

@@ -17,6 +17,7 @@ import {
   collectPageErrors,
   dialogByTitle,
   gotoPortfolioSubpage,
+  isolatedPortfolioCode,
   openPopover,
   pickPlatformOption,
   platformPopover,
@@ -56,7 +57,7 @@ async function setupPortfolio(page: Page, testInfo: TestInfo, scenario: string) 
   // #743：份额确认日须为晚于除息日的交易日
   const confirmDay = days[index + 3];
   const weekend = format(nextSaturday(parseISO(ex)), 'yyyy-MM-dd');
-  const code = `E522_${testInfo.project.name}_${testInfo.retry}_${scenario}`;
+  const code = isolatedPortfolioCode('E522', testInfo, scenario);
   expect(code.length).toBeLessThanOrEqual(20);
   await post(page, headers, '/api/portfolios', { code, name: `分红到账日 ${code}` });
   return { code, headers, day: day!, apply: days[index - 1], entitlement, ex, confirmDay, weekend };

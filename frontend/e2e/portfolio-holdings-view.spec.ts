@@ -6,6 +6,7 @@ import {
   authHeaders,
   closePortfolioViaApi,
   gotoPortfolioDetail,
+  isolatedPortfolioCode,
   openPopover,
   openPortfolioMoreMenu,
   toISODate,
@@ -38,7 +39,7 @@ import type { HoldingsByProductResponse } from '../src/types/holding';
  * 生成快照，删不掉；「不加分 per-run nonce」仍是既有定案（helpers.isolatedPortfolioCode）。
  */
 async function setupInTransitPortfolio(page: Page, testInfo: TestInfo): Promise<string> {
-  const code = `E595IT_${testInfo.project.name}_${testInfo.retry}`;
+  const code = isolatedPortfolioCode('E595IT', testInfo);
   await gotoPortfolioDetail(page, E2E_ACTIVE);
   const headers = await authHeaders(page);
 
@@ -739,15 +740,15 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
   test('draft/closed 更多菜单保留历史入口、快照与危险操作（#943 S4，双端）', async ({ page }, testInfo) => {
     await gotoPortfolioDetail(page, E2E_ACTIVE);
     const headers = await authHeaders(page);
-    const suffix = `${testInfo.project.name}_${testInfo.retry}`;
-    const draftCode = `E943D_${suffix}`;
+    // `E943D` 与 portfolio-header-labels.spec.ts 同 prefix，须用 suffix 区分（'H' 为本 spec 专用）。
+    const draftCode = isolatedPortfolioCode('E943D', testInfo, 'H');
     const draftResp = await page.request.post('/api/portfolios', {
       data: { code: draftCode, name: `更多菜单 draft ${draftCode}` },
       headers,
     });
     await expect(draftResp, `创建 draft 组合失败 ${draftResp.status()}`).toBeOK();
 
-    const closedCode = `E943C_${suffix}`;
+    const closedCode = isolatedPortfolioCode('E943C', testInfo, 'H');
     const closedResp = await page.request.post('/api/portfolios', {
       data: { code: closedCode, name: `更多菜单 closed ${closedCode}` },
       headers,
@@ -788,7 +789,7 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     // 的自建组合模式造 fixture，code 区分 project/retry。本用例的空壳 draft 虽已可经
     // #820 的 DELETE 清理，但清理策略不变：残留由每轮重建的 E2E 库吸收，删除端点只在
     // portfolio-delete.spec.ts 的显式用例里被测到（不在每个夹具用例里顺手加清理动作）。
-    const code = `E595_${testInfo.project.name}_${testInfo.retry}`;
+    const code = isolatedPortfolioCode('E595', testInfo);
     await gotoPortfolioDetail(page, E2E_PORT);
     const headers = await authHeaders(page);
     const createResp = await page.request.post('/api/portfolios', {
