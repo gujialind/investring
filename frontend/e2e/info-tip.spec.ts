@@ -1,4 +1,4 @@
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { E2E_ACTIVE, collectPageErrors, openPopover, settlePopovers } from "./helpers";
 
 const PRODUCT_PATH = `/portfolio/${E2E_ACTIVE}/product/510300.SH?market=CN_EXCHANGE`;
@@ -15,11 +15,50 @@ const metricHints = [
   ["年化波动率", "日净值收益率的标准差按 252 交易日年化。数值越大净值波动越剧烈。"],
 ] as const;
 
+async function expectOverviewMetricAlignment(page: Page, overview: Locator, value: Locator, testInfo: TestInfo) {
+  const viewport = page.viewportSize()!;
+  const widths = testInfo.project.name === "mobile" ? [360, 390, 430] : [900, 1280, 1440];
+  const trigger = overview.getByRole("button", { name: "查看累计收益说明" });
+
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    if (theme === "dark") await expect(page.locator("html")).toHaveClass(/dark/);
+    else await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: viewport.height });
+      await expect.poll(async () => value.locator("../..").evaluate((grid) => {
+        const cells = Array.from(grid.children).map((cell) => ({
+          top: cell.getBoundingClientRect().top,
+          labelHeight: cell.children[0].getBoundingClientRect().height,
+          valueTop: cell.children[1].getBoundingClientRect().top,
+        }));
+        return Math.max(...cells.flatMap((cell) => cells
+          .filter((peer) => Math.abs(peer.top - cell.top) <= 1)
+          .flatMap((peer) => [Math.abs(peer.labelHeight - cell.labelHeight), Math.abs(peer.valueTop - cell.valueTop)])));
+      }), { message: `${theme}/${width}px：同排指标标题等高、数值齐平` }).toBeLessThanOrEqual(1);
+      const triggerBox = await trigger.boundingBox();
+      const valueBox = await value.boundingBox();
+      expect(triggerBox).not.toBeNull();
+      expect(valueBox).not.toBeNull();
+      expect(triggerBox!.width).toBe(44);
+      expect(triggerBox!.height).toBe(44);
+      expect(triggerBox!.y + triggerBox!.height).toBeLessThanOrEqual(valueBox!.y + 1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize(viewport);
+    await overview.screenshot({ path: testInfo.outputPath(`overview-metrics-${theme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
 test.describe("共享说明触发器（#943 S2）", () => {
   test("产品累计收益说明支持桌面悬停/聚焦与移动点按，触控区至少 44px", async ({ page }, testInfo) => {
     test.setTimeout(testInfo.project.name === "mobile" ? 90_000 : 60_000);
     const errors = collectPageErrors(page);
     await page.goto(PRODUCT_PATH);
+    await expect(page.getByTestId("product-cumulative-profit")).toBeVisible();
+    await expectOverviewMetricAlignment(page, page.getByTestId("product-overview-card"), page.getByTestId("product-cumulative-profit"), testInfo);
 
     const trigger = page.getByRole("button", { name: "查看累计收益说明" });
     const content = page.getByTestId("info-tip-content");
@@ -128,12 +167,14 @@ test.describe("共享说明触发器（#943 S2）", () => {
     expect(errors, `页面抛出未捕获异常: ${errors.join(" | ")}`).toHaveLength(0);
   });
 
-  test("平台内产品累计收益触控区不覆盖下方数值", async ({ page }) => {
+  test("平台内产品累计收益触控区不覆盖下方数值", async ({ page }, testInfo) => {
     await page.goto(
       `/portfolio/${E2E_ACTIVE}/platforms/HBZQ/products/510300.SH?market=CN_EXCHANGE`,
     );
     const trigger = page.getByRole("button", { name: "查看累计收益说明" });
     const value = page.getByTestId("platform-product-cumulative-profit");
+    await expect(value).toBeVisible();
+    await expectOverviewMetricAlignment(page, page.getByTestId("platform-product-overview-card"), value, testInfo);
     const triggerBox = await trigger.boundingBox();
     const valueBox = await value.boundingBox();
     expect(triggerBox).not.toBeNull();
