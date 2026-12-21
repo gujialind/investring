@@ -248,7 +248,7 @@ export default function DashboardSummary({
   }, [subscriptions, trades]);
 
   return (
-    <div data-testid="dashboard-summary" aria-busy={isFetching} className="space-y-6">
+    <div data-testid="dashboard-summary" aria-busy={isFetching} className={isMobile ? "space-y-4" : "space-y-6"}>
       <section className="relative border-b pb-6" aria-label="家庭财务汇总">
         {isFetching && (
           <Loader2
@@ -461,7 +461,7 @@ export default function DashboardSummary({
         )}
         {summary.portfolios.length > 0 && !isMobile && (
           <Table>
-            <TableHeader>
+            <TableHeader className="lg:bg-background">
               <TableRow>
                 <TableHead>组合 / 代码</TableHead>
                 <TableHead className="text-right">总资产</TableHead>

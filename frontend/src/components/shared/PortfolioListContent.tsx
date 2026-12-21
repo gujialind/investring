@@ -128,7 +128,7 @@ export default function PortfolioListContent({ basePath, variant = "desktop" }: 
     variant === "mobile" ? "grid grid-cols-1 gap-3" : "grid gap-4 md:grid-cols-2 lg:grid-cols-3";
 
   return (
-    <div className="space-y-6">
+    <div className={variant === "mobile" ? "space-y-4" : "space-y-6"}>
       <PageHeader
         variant={variant}
         title="组合管理"
