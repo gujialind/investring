@@ -692,7 +692,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         meta={`组合代码: ${code} ｜ 现金按平台分账，本页聚合全部现金来源`}
       />
 
-      <section aria-label="现金概览" className="border-b border-foreground/20 pb-4 @container">
+      <section aria-label="现金概览" className="pb-4 @container">
           <div className="mb-3 flex justify-end">
             <Button variant="outline" size="sm" data-testid="open-breakdown" onClick={() => setBreakdownOpen(true)}>
               按平台构成
