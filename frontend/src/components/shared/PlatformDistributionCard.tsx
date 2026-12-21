@@ -38,12 +38,12 @@ export default function PlatformDistributionCard({
   const percents = largestRemainderPercents(slices.map((s) => s.market_value));
 
   return (
-    <section className="rounded-lg border border-border bg-card p-4" data-testid={testId}>
+    <section className="border-t border-foreground/20 pt-4" data-testid={testId}>
       <h3 className="text-base font-semibold leading-6">{title}</h3>
       {slices.length === 0 ? (
         <p className="mt-3 text-sm text-muted-foreground">暂无平台持仓</p>
       ) : (
-        <ul className="mt-2 space-y-2">
+        <ul className="mt-2 divide-y divide-border">
           {slices.map((slice, i) => {
             const href = rowLinkPrefix(slice);
             const content = (
@@ -82,7 +82,7 @@ export default function PlatformDistributionCard({
                 <li key={slice.platform_code ?? "unknown"} data-testid="platform-distribution-row">
                   <Link
                     href={href}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex items-center justify-between gap-2 py-3 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {content}
                   </Link>
@@ -94,7 +94,7 @@ export default function PlatformDistributionCard({
               <li
                 key={slice.platform_code ?? "unknown"}
                 data-testid="platform-distribution-row"
-                className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2"
+                className="flex items-center justify-between gap-2 py-3"
               >
                 {content}
               </li>

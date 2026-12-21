@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Settings2 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import LoadingState from "@/components/shared/LoadingState";
@@ -15,7 +14,6 @@ import QueryErrorState from "@/components/shared/QueryErrorState";
 import HoldingProductCard from "./HoldingProductCard";
 import DividendConfigDialog from "./DividendConfigDialog";
 import RowActionButton from "./RowActionButton";
-import { cardGridClass } from "./PortfolioHoldings";
 import { tradeDirectionColors } from "@/lib/colors";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { CASH_PRODUCT_CODE } from "@/lib/allocation";
@@ -54,7 +52,7 @@ interface PlatformDetailContentProps {
 
 /**
  * #595 步骤④ 平台详情页（M4/D4，双端共享）：
- * 概览卡 → 操作行（买入/卖出/事件，trades 平台预填）→ 持仓明细（该平台产品卡 + 现金卡）→ 交易记录。
+ * 概览 → 操作行（买入/卖出/事件，trades 平台预填）→ 持仓明细（该平台产品行 + 现金行）→ 交易记录。
  * 数据源：holdings/by-product（按 platforms 含本平台过滤）+ holdings/by-platform（概览指标）+
  * trades 列表 platform_code 过滤。
  * 交易记录经 groupTradeRows 结对展示（CASH 腿折叠为子行，与 TradesContent 同口径）。
@@ -179,8 +177,8 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   const inTransitValue = platform.in_transit_market_value ?? 0;
 
   const overview = (
-    <Card data-testid="platform-overview-card">
-      <CardContent className="pt-4">
+    <section data-testid="platform-overview-card" className="border-b border-foreground/20 pb-3">
+      <div>
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <span>持仓市值</span>
           <span>最新快照 {snapshotDate ? formatDate(snapshotDate) : "--"}</span>
@@ -193,7 +191,12 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
         >
           {formatCurrency(platform.market_value)}
         </div>
-        <div className={`mt-3 grid gap-3 ${isMobile ? "grid-cols-2" : "grid-cols-4"}`}>
+        <div className={cn(
+          "mt-3 grid [&>div]:min-w-0 [&>div]:border-foreground/15 [&>div]:p-3",
+          isMobile
+            ? "grid-cols-2 [&>div:nth-child(even)]:border-l [&>div:nth-child(n+3)]:border-t [&>div:nth-child(odd)]:pl-0"
+            : "grid-cols-4 [&>div+div]:border-l [&>div:first-child]:pl-0",
+        )}>
           <div>
             <div className="text-sm text-muted-foreground">持有收益</div>
             <div className={`text-sm font-medium tabular-nums ${getReturnColorClass(platform.holding_profit)}`}>
@@ -221,8 +224,8 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
             </div>
           </div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   const actionRow = (
@@ -240,13 +243,13 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   );
 
   const holdingsSection = (
-    <section data-testid="platform-holdings-section">
+    <section data-testid="platform-holdings-section" className="border-t-2 border-foreground pt-4">
       <h3 className="text-base font-semibold leading-6">持仓明细</h3>
       {platformProducts.length === 0 && !cashProduct ? (
         <p className="mt-3 text-sm text-muted-foreground">暂无持仓</p>
       ) : (
         <>
-          <div className={`mt-2 ${cardGridClass(isMobile ? "mobile" : "desktop")}`}>
+          <div className="mt-2 divide-y divide-border">
             {platformProducts.map((p, i) => {
               const slice = p.platforms.find((s) => s.platform_code === platformCode)!;
               // N1：slice 由 filter 保证存在，直接取切片字段（null 交给格式化函数 → "--"）
@@ -261,6 +264,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
               return (
                 <div key={`${p.product_code}-${p.market}`} className="space-y-1">
                   <HoldingProductCard
+                    surface="row"
                     product={cardProduct}
                     percent={productPercents[i] ?? 0}
                     snapshotDate={snapshotDate}
@@ -280,11 +284,11 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
             {cashProduct && (
               <Link
                 href={`${basePath}/${portfolioCode}/platforms/${platformCode}/products/${CASH_PRODUCT_CODE}?market=`}
-                className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="block hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <div
                   data-testid="platform-cash-card"
-                  className="rounded-lg border border-border bg-card px-4 py-3"
+                  className="py-3"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-semibold">现金</span>
@@ -304,7 +308,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
               testid 供 E2E 按元素断言（#654 L2 S2：整段 toContainText 将来可能变松） */}
           {inTransitValue > 0 && (
             <p data-testid="platform-in-transit-note" className="mt-2 text-xs text-muted-foreground">
-              *持仓市值含在途资金 ¥{formatCurrency(inTransitValue).replace("¥", "")}，上方卡片不含在途
+              *持仓市值含在途资金 ¥{formatCurrency(inTransitValue).replace("¥", "")}，上方持仓不含在途
             </p>
           )}
         </>
@@ -347,7 +351,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   );
 
   const tradesCard = (
-    <section className="rounded-lg border border-border bg-card p-4" data-testid="platform-trades-card">
+    <section className="border-t border-foreground/20 pt-4" data-testid="platform-trades-card">
       <div className="flex items-center justify-between">
         <h3 className="text-base font-semibold leading-6">交易记录</h3>
         <Link href={tradesLink} className="text-sm text-primary hover:underline">
@@ -391,7 +395,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   );
 
   return (
-    <div className={isMobile ? "space-y-3 py-3" : "space-y-4 p-6"}>
+    <div className={isMobile ? "space-y-4 py-3" : "mx-auto w-full max-w-[1088px] space-y-6 p-6"}>
       <PageHeader
         variant={variant}
         crumbs={[
@@ -412,12 +416,14 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
           {tradesCard}
         </>
       ) : (
-        <div className="grid grid-cols-[1fr_360px] gap-4">
-          <div className="space-y-4">
-            {holdingsSection}
-          </div>
-          <div className="space-y-4">
-            {tradesCard}
+        <div className="@container">
+          <div className="grid grid-cols-1 gap-4 @min-[800px]:grid-cols-[minmax(0,1fr)_360px]">
+            <div className="min-w-0 space-y-6">
+              {holdingsSection}
+            </div>
+            <div className="min-w-0 space-y-6">
+              {tradesCard}
+            </div>
           </div>
         </div>
       )}

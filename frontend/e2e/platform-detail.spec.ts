@@ -16,7 +16,7 @@ import {
   measureNavDetailLayout,
   expectNavDetailColumns,
   expectTopNavDetailLayout,
-  expectMobilePageInsets,
+  expectMobilePageInsets, expectDetailReadingLayout,
   expectProductDetailIdentity,
   expectFullNameReadable,
   expectProductHeaderCollapsed,
@@ -113,8 +113,11 @@ test.describe("平台详情页", () => {
 
     const overview = page.getByTestId("platform-overview-card");
     await expect(overview).toBeVisible();
+    const surfaces = [overview, page.getByTestId('platform-holdings-section'), page.getByTestId('platform-trades-card')];
+    await expectDetailReadingLayout(page, surfaces);
+    await expect(page.getByTestId('platform-holdings-section')).toHaveCSS('border-top-width', '2px');
     if (testInfo.project.name === "mobile") {
-      await expectMobilePageInsets(page, [overview]);
+      await expectMobilePageInsets(page, surfaces);
     }
     // 持仓市值大数字（含该平台现金与在途）
     await expect(overview).toContainText(/\d{2,},\d{3}\.\d{2}/);
@@ -208,6 +211,12 @@ test.describe("平台详情页", () => {
     await expect(card.getByTestId("total-profit-value")).toHaveText("+2,222.20");
     await expect(card.getByTestId("total-profit-value")).not.toHaveText("+1,111.10");
     await expect(card.getByTestId("total-profit-value")).not.toHaveText("-1,234.50");
+    await expectDetailReadingLayout(page, [card, page.getByTestId('platform-cash-card')]);
+    const tip = page.getByTestId('info-tip-content');
+    await openPopover(page, card.getByRole('button', { name: '查看累计收益说明' }), tip);
+    await expect(tip).toHaveText('累计收益含已卖出实现盈亏');
+    await page.keyboard.press('Escape');
+    await expect(tip).toHaveCount(0);
     // 点击产品卡 → 平台-产品详情页（#935 起平台上下文与产品名分别断言）
     await holdings.getByRole("link", { name: /沪深300ETF/ }).first().click();
     await page.waitForURL(/\/platforms\/HBZQ\/products\/510300\.SH/);
@@ -456,8 +465,10 @@ test.describe("平台-产品详情页", () => {
 
     const overview = page.getByTestId("platform-product-overview-card");
     await expect(overview).toBeVisible();
+    const surfaces = [overview, ...['platform-product-curve-card', 'platform-product-returns-card', 'platform-product-history-card', 'platform-product-trades-card'].map(id => page.getByTestId(id))];
+    await expectDetailReadingLayout(page, surfaces);
     if (testInfo.project.name === "mobile") {
-      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), overview]);
+      await expectMobilePageInsets(page, [page.getByTestId("product-identity"), ...surfaces]);
     }
     await expect(overview).toContainText("63,000.00");
     await expect(overview).toContainText("15,000.00");

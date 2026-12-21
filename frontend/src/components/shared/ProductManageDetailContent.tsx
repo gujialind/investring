@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { subMonths, subYears } from "date-fns";
 import { CheckCircle, XCircle, RefreshCw, Loader2, Pencil, Trash2, Ban } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -65,7 +64,7 @@ interface ProductManageDetailContentProps {
   variant: "desktop" | "mobile";
 }
 
-/** 基本信息 / 分类维度卡的标签-值行（值缺失走 `--`，不折成误导性 0） */
+/** 缺失值显示 `--`，不折成误导性 0。 */
 function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
@@ -189,11 +188,9 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
     );
 
   const basicInfoCard = (
-    <Card data-testid="product-basic-info-card">
-      <CardHeader>
-        <CardTitle>基本信息</CardTitle>
-      </CardHeader>
-      <CardContent>
+    <section data-testid="product-basic-info-card" className="border-t border-foreground/20 pt-4">
+      <h3 className="mb-3 text-base font-semibold leading-6">基本信息</h3>
+      <div>
         <div className={`grid gap-3 ${isMobile ? "grid-cols-2" : "grid-cols-3"}`}>
           <Field label="显示码" value={codeLabel} />
           <Field label="市场" value={formatMarketName(product.market)} />
@@ -215,16 +212,14 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
             value={product.created_at ? formatDateTime(product.created_at) : "--"}
           />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   const dimensionCard = (
-    <Card data-testid="product-dimension-card">
-      <CardHeader>
-        <CardTitle>分类维度</CardTitle>
-      </CardHeader>
-      <CardContent>
+    <section data-testid="product-dimension-card" className="border-t border-foreground/20 pt-4">
+      <h3 className="mb-3 text-base font-semibold leading-6">分类维度</h3>
+      <div>
         <div className={`grid gap-3 ${isMobile ? "grid-cols-2" : "grid-cols-3"}`}>
           <Field label="大类" value={dimLabel(product.asset_class_code)} />
           <Field label="地区" value={dimLabel(product.region_code)} />
@@ -232,16 +227,14 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
           <Field label="规模" value={dimLabel(product.size_code)} />
           <Field label="细分" value={dimLabel(product.segment_code)} />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   const syncCard = isNavType && (
-    <Card data-testid="product-sync-card">
-      <CardHeader>
-        <CardTitle>数据同步</CardTitle>
-      </CardHeader>
-      <CardContent>
+    <section data-testid="product-sync-card" className="border-t border-foreground/20 pt-4">
+      <h3 className="mb-3 text-base font-semibold leading-6">数据同步</h3>
+      <div>
         <div className="space-y-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Select value={period} onValueChange={(v) => setPeriod(v as Period)}>
@@ -295,12 +288,12 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
                 : "按所选周期重刷净值，结束日期为今天。"}
           </p>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 
   return (
-    <div className={isMobile ? "space-y-3 py-3" : "space-y-4 p-6"}>
+    <div className={isMobile ? "space-y-4 py-3" : "mx-auto w-full max-w-[1088px] space-y-6 p-6"}>
       <PageHeader
         variant={variant}
         crumbs={[{ href: `${basePath}/products`, label: "产品", ariaLabel: "返回产品管理" }]}
@@ -370,20 +363,14 @@ export default function ProductManageDetailContent({ basePath, variant }: Produc
           {isNavType && <ProductNavCards productCode={code} market={market} variant={variant} />}
         </>
       ) : (
-        /* #934 S4：净值型产品按内容容器宽降栏（≥800px 双栏，否则左组上/右组下），
-           断点看容器不看 viewport；现金/虚拟产品保持原固定右栏布局不变。 */
-        <div className={isNavType ? "@container" : undefined}>
-          <div
-            className={
-              isNavType
-                ? "grid grid-cols-1 gap-4 @min-[800px]:grid-cols-[minmax(0,1fr)_360px]"
-                : "grid grid-cols-[1fr_360px] gap-4"
-            }
-          >
-            <div className="min-w-0 space-y-4">
-              {isNavType && <ProductNavCards productCode={code} market={market} variant={variant} />}
-            </div>
-            <div className="space-y-4">
+        <div className="@container">
+          <div className={isNavType ? "grid grid-cols-1 gap-4 @min-[800px]:grid-cols-[minmax(0,1fr)_360px]" : "grid grid-cols-1 gap-4"}>
+            {isNavType && (
+              <div className="min-w-0 space-y-6">
+                <ProductNavCards productCode={code} market={market} variant={variant} />
+              </div>
+            )}
+            <div className="min-w-0 space-y-6">
               {basicInfoCard}
               {dimensionCard}
               {syncCard}

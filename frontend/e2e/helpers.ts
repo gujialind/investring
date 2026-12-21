@@ -2042,6 +2042,29 @@ export async function expectMobilePageInsets(page: Page, surfaces: Locator[]): P
   }
 }
 
+export async function expectDetailReadingLayout(page: Page, surfaces: Locator[]): Promise<void> {
+  const header = page.getByTestId('page-header');
+  await expect(header).toBeVisible();
+  const geometry = await header.locator('..').evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return {
+      width: rect.width - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+      centerOffset: Math.abs(rect.left + rect.width / 2 - document.documentElement.clientWidth / 2),
+    };
+  });
+  expect(geometry.width, '详情阅读宽度不应超过 1040px').toBeLessThanOrEqual(1040);
+  expect(geometry.centerOffset, '详情阅读区应居中').toBeLessThanOrEqual(1);
+  for (const surface of surfaces) {
+    await expect(surface).toBeVisible();
+    await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(surface).toHaveCSS('border-radius', '0px');
+    await expect(surface).toHaveCSS('padding-left', '0px');
+    await expect(surface).toHaveCSS('padding-right', '0px');
+    await expect(surface).toHaveCSS('box-shadow', 'none');
+  }
+}
+
 /** #935 页标题 h1 字号单点（展开/折叠共用，防两处字面量漂移；ocr r2） */
 async function expectPageTitleTypography(h1: Locator): Promise<void> {
   await expect(h1).toHaveCSS('font-size', '20px');
