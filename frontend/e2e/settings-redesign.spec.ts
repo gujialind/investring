@@ -92,24 +92,24 @@ test.describe('设置角色门控（#878 L2 Blocker 1）', () => {
         await expect(loginCard).toHaveJSProperty('tagName', 'SECTION');
         await expect(loginCard).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expectBoxX(loginCard, 16);
+        // 登录日志在种子/auth.setup 与前置真实登录后必有记录，显式等待表格可见（不用 isVisible 条件分支，避免慢响应下静默跳过断言）
         const loginTable = loginCard.locator('table');
-        if (await loginTable.isVisible()) {
-          // #1156 移动宽表目检发现的 CJK 竖排回归门禁：表头单行 nowrap、失败原因表头不被压窄，
-          // 且面板内横滚容器只有共享 Table 自身 wrapper 一个（无外层重复 overflow-x-auto）。
-          const reasonHead = loginTable.locator('th').filter({ hasText: '失败原因' });
-          await expect(reasonHead).toHaveCSS('white-space', 'nowrap');
-          const reasonBox = await reasonHead.boundingBox();
-          expect(reasonBox).not.toBeNull();
-          expect(reasonBox!.height).toBeCloseTo(48, 0);
-          expect(reasonBox!.width).toBeGreaterThan(56);
-          const hScrollDivs = await loginCard.evaluate((el) =>
-            Array.from(el.querySelectorAll('div')).filter((d) => {
-              const ox = getComputedStyle(d).overflowX;
-              return ox === 'auto' || ox === 'scroll';
-            }).length,
-          );
-          expect(hScrollDivs).toBe(1);
-        }
+        await expect(loginTable).toBeVisible();
+        // #1156 移动宽表目检发现的 CJK 竖排回归门禁：表头单行 nowrap、失败原因表头不被压窄，
+        // 且面板内横滚容器只有共享 Table 自身 wrapper 一个（无外层重复 overflow-x-auto）。
+        const reasonHead = loginTable.locator('th').filter({ hasText: '失败原因' });
+        await expect(reasonHead).toHaveCSS('white-space', 'nowrap');
+        const reasonBox = await reasonHead.boundingBox();
+        expect(reasonBox).not.toBeNull();
+        expect(reasonBox!.height).toBeCloseTo(48, 0);
+        expect(reasonBox!.width).toBeGreaterThan(56);
+        const hScrollDivs = await loginCard.evaluate((el) =>
+          Array.from(el.querySelectorAll('div')).filter((d) => {
+            const ox = getComputedStyle(d).overflowX;
+            return ox === 'auto' || ox === 'scroll';
+          }).length,
+        );
+        expect(hScrollDivs).toBe(1);
       }
     }
 
