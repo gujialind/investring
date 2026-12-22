@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -43,6 +44,7 @@ import { useRoleCheck } from "@/hooks/useAuth";
 import { useTradingCalendar } from "@/hooks/useTradingCalendar";
 import { useDataSourceConfig, useUpdateDataSource, useSyncTradingCalendar } from "@/hooks/useSystem";
 import ChangePasswordDialog from "@/components/shared/ChangePasswordDialog";
+import PageHeader from "@/components/shared/PageHeader";
 
 /**
  * 设置页分区组件（#878）：原 SettingsContent 的六个 Tab 拆成自包含卡片，供桌面「通用」
@@ -54,11 +56,11 @@ export function AppearanceCard() {
   const { theme, setTheme } = useTheme();
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="p-3 lg:p-6">
         <CardTitle>外观</CardTitle>
         <CardDescription>选择浅色、深色或跟随系统</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="space-y-2 p-3 pt-0 lg:p-6 lg:pt-0">
         <Select value={theme ?? "system"} onValueChange={setTheme}>
           <SelectTrigger data-testid="theme-select" className="w-full sm:w-64">
             <SelectValue />
@@ -111,11 +113,11 @@ export function DataSourceCard() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="p-3 lg:p-6">
         <CardTitle>数据源配置</CardTitle>
         <CardDescription>配置外部数据源API</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 p-3 pt-0 lg:p-6 lg:pt-0">
         {isLoading ? (
           <div className="flex items-center gap-2 text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -137,12 +139,10 @@ export function DataSourceCard() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              <input
+              <Checkbox
                 id="akshare_enabled"
-                type="checkbox"
                 checked={config.akshare_enabled}
-                onChange={(e) => setConfig({ ...config, akshare_enabled: e.target.checked })}
-                className="h-4 w-4 rounded border-input"
+                onCheckedChange={(checked) => setConfig({ ...config, akshare_enabled: checked === true })}
               />
               <Label htmlFor="akshare_enabled">启用AkShare</Label>
             </div>
@@ -167,11 +167,11 @@ export function DataSourceCard() {
 export function SystemInfoCard() {
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="p-3 lg:p-6">
         <CardTitle>系统信息</CardTitle>
         <CardDescription>InvestRing 系统信息</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="space-y-2 p-3 pt-0 lg:p-6 lg:pt-0">
         <div className="flex justify-between">
           <span className="text-muted-foreground">系统版本</span>
           <span>v{process.env.NEXT_PUBLIC_APP_VERSION}</span>
@@ -198,11 +198,11 @@ export function PasswordCard() {
   const [open, setOpen] = useState(false);
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="p-3 lg:p-6">
         <CardTitle>账户安全</CardTitle>
         <CardDescription>修改您的登录密码</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-3 pt-0 lg:p-6 lg:pt-0">
         <Button variant="outline" onClick={() => setOpen(true)}>
           <KeyRound className="mr-2 h-4 w-4" />
           修改密码
@@ -250,11 +250,11 @@ export function CalendarSyncCard() {
 
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="p-3 lg:p-6">
         <CardTitle>交易日历同步</CardTitle>
         <CardDescription>从 Tushare 同步 A 股交易日历数据</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 p-3 pt-0 lg:p-6 lg:pt-0">
         <div className="flex items-end gap-4">
           <div className="space-y-2">
             <Label htmlFor="sync_year">年份</Label>
@@ -292,25 +292,19 @@ export function CalendarSyncCard() {
           </div>
         )}
 
-        <div className="grid grid-cols-3 gap-4">
-          <Card>
-            <CardContent className="pt-6">
-              <div className="text-2xl font-bold">{tradingDays}</div>
-              <p className="text-xs text-muted-foreground">交易日</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-6">
-              <div className="text-2xl font-bold">{restDays}</div>
-              <p className="text-xs text-muted-foreground">休息日</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="pt-6">
-              <div className="text-2xl font-bold">{calendarData?.length || 0}</div>
-              <p className="text-xs text-muted-foreground">总天数</p>
-            </CardContent>
-          </Card>
+        <div data-testid="calendar-stats" className="grid grid-cols-3 divide-x rounded-md border py-3">
+          <div className="px-3 text-center">
+            <div className="text-lg font-semibold tabular-nums lg:text-2xl">{tradingDays}</div>
+            <p className="mt-1 text-xs text-muted-foreground">交易日</p>
+          </div>
+          <div className="px-3 text-center">
+            <div className="text-lg font-semibold tabular-nums lg:text-2xl">{restDays}</div>
+            <p className="mt-1 text-xs text-muted-foreground">休息日</p>
+          </div>
+          <div className="px-3 text-center">
+            <div className="text-lg font-semibold tabular-nums lg:text-2xl">{calendarData?.length || 0}</div>
+            <p className="mt-1 text-xs text-muted-foreground">总天数</p>
+          </div>
         </div>
 
         <div>
@@ -403,11 +397,8 @@ export function MobileSettingsList() {
   const { isAdmin } = useRoleCheck();
   const [passwordOpen, setPasswordOpen] = useState(false);
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold leading-7">设置</h1>
-        <p className="text-muted-foreground">系统设置和配置</p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader variant="mobile" title="设置" meta="系统设置和配置" />
 
       <div className="space-y-2">
         <h2 className="px-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">通用</h2>
