@@ -16,6 +16,7 @@ import {
   collectPageErrors,
   dialogByTitle,
   gotoPortfolioSubpage,
+  isolatedPortfolioCode,
   openAppAndAuth,
   openPopover,
   pickCalendarDay,
@@ -52,8 +53,8 @@ async function setup(page: Page, info: TestInfo, scenario: string) {
   expect(index).toBeGreaterThan(0);
   expect(days.length).toBeGreaterThan(index + 4);
   const [entitlement, ex, confirmDay] = days.slice(index + 1, index + 4);
-  const code = `E887_${info.project.name}_${info.retry}_${scenario}`;
-  expect(code.length).toBeLessThanOrEqual(20);
+  const code = isolatedPortfolioCode('E887', info, scenario);
+  expect(code.length).toBeLessThanOrEqual(20); // 兜底，主守门在 helpers.isolatedPortfolioCode
   await post(page, headers, '/api/portfolios', { code, name: `分红配置 ${code}` });
   const subscription = await post<{ id: number; confirm_date: string }>(page, headers, '/api/subscriptions', {
     portfolio_code: code, investor_code: 'ADMIN', platform_code: PLATFORM,

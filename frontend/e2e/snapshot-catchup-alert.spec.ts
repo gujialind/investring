@@ -60,7 +60,7 @@ test.describe('快照停更可见提示（#906）', () => {
   test('停更组合：详情页 Alert 可见，含最新快照日与缺口数', async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     const headers = await openAppAndAuth(page);
-    const code = isolatedPortfolioCode('E2E906', testInfo) + 'S';
+    const code = isolatedPortfolioCode('E2E906', testInfo, 'S');
     const { latest } = await setupStalePortfolio(page, headers, code);
 
     // 后端真算的 trailing 缺口非空（SPEC §4 断言 1 的读侧前提）
@@ -82,7 +82,7 @@ test.describe('快照停更可见提示（#906）', () => {
   test('追平至业务昨日：Alert 不渲染', async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     const headers = await openAppAndAuth(page);
-    const code = isolatedPortfolioCode('E2E906', testInfo) + 'C';
+    const code = isolatedPortfolioCode('E2E906', testInfo, 'C');
     await setupStalePortfolio(page, headers, code);
 
     const target = await latestTradingDayOnOrBefore(page, headers, businessDateISO(-1));
@@ -116,7 +116,7 @@ test.describe('快照停更可见提示（#906）', () => {
   test('台账型组合：恒不渲染停更 Alert', async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     const headers = await openAppAndAuth(page);
-    const code = isolatedPortfolioCode('E2E906', testInfo) + 'L';
+    const code = isolatedPortfolioCode('E2E906', testInfo, 'L');
     const createResp = await page.request.post('/api/portfolios', {
       headers,
       data: { code, name: `台账停更夹具 ${code}`, kind: 'ledger', owner_investor_code: 'ADMIN' },
@@ -149,7 +149,7 @@ test.describe('快照停更可见提示（#906）', () => {
   test('closed 刻意停更：不渲染停更 Alert（L2 r1）', async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     const headers = await openAppAndAuth(page);
-    const code = isolatedPortfolioCode('E2E906', testInfo) + 'X';
+    const code = isolatedPortfolioCode('E2E906', testInfo, 'X');
     await setupStalePortfolio(page, headers, code);
     const close = await page.request.post(`/api/portfolios/${code}/close`, { headers });
     expect(close.ok(), `关闭组合失败 ${close.status()} ${await close.text()}`).toBeTruthy();

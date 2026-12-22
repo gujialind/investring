@@ -15,8 +15,8 @@
  *      - 已确认卖出的窄表单只提交到账日（+备注），其他财务字段仍走「先取消确认」提示。
  *
  * 数据说明（与 helpers.ts 的种子契约互补）：
- * - 本 spec **自建隔离组合**（`E2E493<yyyyMMdd><D|M><workerIndex><retry>`，见
- *   `helpers.isolatedPortfolioCode`，经 POST /api/portfolios）而不用
+ * - 本 spec **自建隔离组合**（`E2E493<yyyyMMdd><D|M><workerIndex><retry><B|S|C|X>`
+ *   及 repeat 段，见 `helpers.isolatedPortfolioCode`，经 POST /api/portfolios）而不用
  *   种子契约组合：完整买卖链需要「零快照 → 逐日生成 → 连续快照」且不得与其它 spec 共享
  *   在途/现金状态；`E2E_PORT` 是零交易契约组合（被其它 spec 依赖）、`E2E_ACTIVE` 禁止
  *   recalculate/catch-up/generate-next（#354 红线）。每 worker 独立组合亦使本 spec 天然
@@ -378,7 +378,7 @@ test.describe('调仓在途资金生命周期（#493）', () => {
     const headers = await openAppAndAuth(page);
     const d = await nearestTradingDay(page, headers);
     const [d1] = await nextTradingDays(page, headers, d, 1);
-    const code = isolatedPortfolioCode('E2E493', testInfo) + 'B';
+    const code = isolatedPortfolioCode('E2E493', testInfo, 'B');
     await setupIsolatedPortfolio(page, headers, code, [d, d1, '']);
 
     // ---- 1. 创建买入（真实表单）：买入侧有扣款平台、无到账信息，并明示「提交即记扣款」----
@@ -468,7 +468,7 @@ test.describe('调仓在途资金生命周期（#493）', () => {
     const headers = await openAppAndAuth(page);
     const d = await nearestTradingDay(page, headers);
     const [d1, d2, d3, d4] = await nextTradingDays(page, headers, d, 4);
-    const code = isolatedPortfolioCode('E2E493', testInfo) + 'S';
+    const code = isolatedPortfolioCode('E2E493', testInfo, 'S');
     await setupIsolatedPortfolio(page, headers, code, [d, d1, d2]);
 
     // ---- 1. 先在 UI 建一笔买入并在 D+1 确认，取得可卖份额 ----
@@ -718,7 +718,7 @@ test.describe('调仓在途资金生命周期（#493）', () => {
     const headers = await openAppAndAuth(page);
     const d = await nearestTradingDay(page, headers);
     const [d1] = await nextTradingDays(page, headers, d, 1);
-    const code = isolatedPortfolioCode('E2E493', testInfo) + 'C';
+    const code = isolatedPortfolioCode('E2E493', testInfo, 'C');
     await setupIsolatedPortfolio(page, headers, code, [d, d1, '']);
 
     // 经 API 造一笔买入（创建即生成 confirmed 扣款腿），再过滤出「现金」产品行
@@ -775,7 +775,7 @@ test.describe('调仓在途资金生命周期（#493）', () => {
     const headers = await openAppAndAuth(page);
     const d = await nearestTradingDay(page, headers);
     const [d1, d2] = await nextTradingDays(page, headers, d, 2);
-    const code = isolatedPortfolioCode('E2E493', testInfo) + 'X';
+    const code = isolatedPortfolioCode('E2E493', testInfo, 'X');
     await setupIsolatedPortfolio(page, headers, code, [d, d1, d2]);
 
     // ---- 1. 赎回：D 快照（定价基准）→ 申请日 D1 → D1 快照 → 确认 ⇒ sub_ 组 CASH sell ----
