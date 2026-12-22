@@ -202,24 +202,34 @@ def update_subscription(
     db: Session = Depends(get_db),
     current_user: Investor = Depends(get_current_admin),
 ):
-    # 与 cancel/confirm 一致：锁定后刷新，避免 PUT 用读取时的 pending 旧状态
-    # 覆盖并发取消并把已释放的 dedupe_key 重新写回（#997）。
-    db_subscription = (
-        db.query(Subscription)
-        .filter(Subscription.id == id)
-        .populate_existing()
-        .with_for_update()
-        .first()
-    )
-    if not db_subscription:
-        raise HTTPException(status_code=404, detail="申赎记录不存在")
+    def unit_of_work():
+        # 与 cancel/confirm 一致：锁定后刷新，避免 PUT 用读取时的 pending 旧状态
+        # 覆盖并发取消并把已释放的 dedupe_key 重新写回（#997）。
+        # #1166：锁读必须在重试工作单元内——整事务回滚后外部先读的 ORM 对象
+        # 已失效，重放只能重读。
+        db_subscription = (
+            db.query(Subscription)
+            .filter(Subscription.id == id)
+            .populate_existing()
+            .with_for_update()
+            .first()
+        )
+        if not db_subscription:
+            raise HTTPException(status_code=404, detail="申赎记录不存在")
 
-    # 业务校验单一实现于 service 层（issue #202：apply_date 编辑支持）
-    update_subscription_service(db, db_subscription, subscription.dict(exclude_unset=True))
+        # 业务校验单一实现于 service 层（issue #202：apply_date 编辑支持）
+        # updates 每轮重建：service 会就地量化金额/份额并补 confirm_date。
+        update_subscription_service(
+            db, db_subscription, subscription.dict(exclude_unset=True)
+        )
 
-    db.commit()
-    db.refresh(db_subscription)
-    return db_subscription
+        db.commit()
+        db.refresh(db_subscription)
+        return db_subscription
+
+    # #1166：交叉换键并发时 PRIMARY 与 uq_subscription_dedupe_key 锁序反转会
+    # 1213；整事务被服务端回滚后整段重放（含取锁读与 commit）。
+    return retry_on_deadlock(db, unit_of_work, operation="update_subscription")
 
 
 @router.delete("/{id}")
