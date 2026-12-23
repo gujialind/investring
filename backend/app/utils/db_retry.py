@@ -54,16 +54,22 @@ READ** 下，那条**命中 0 行**的 DELETE 一样会在唯一索引上留下 
 
 接入范围与响应契约
 ------------------
-`POST /api/snapshots/generate` 的单日生成端点，以及 #997 的申赎、份额事件、
-现金转移三个创建端点已接入。各端点的重试范围均覆盖 service 的 flush 与
-router 的 commit；快照端点预算耗尽后继续冒到既有 `except Exception`，由
-`report_unexpected` 留痕并返回 500 `SNAPSHOT_GENERATION_FAILED`。重试层不吞
-异常、不改成功响应；仅在还有下一次尝试前 `db.rollback()`，耗尽或遇到不可重试
-异常时不替调用点 rollback，由端点既有 except 分支处理。
+`POST /api/snapshots/generate` 的单日生成端点，#997 的申赎、份额事件、现金转移
+三个创建端点，以及 #1166 的申赎、份额事件两个更新端点（`PUT /api/subscriptions/{id}`、
+`PUT /api/share-change-events/{id}`）已接入。各端点的重试范围均覆盖 service 的
+flush 与 router 的 commit；#1166 的两个更新端点还把 `with_for_update()` 取锁读
+一并放进工作单元——整事务回滚后外部先读的 ORM 对象已失效，重放必须重读行，且
+每轮从请求体重建 updates（service 会就地量化金额/份额并补 confirm_date）。
+快照端点预算耗尽后继续冒到既有 `except Exception`，由 `report_unexpected` 留痕并
+返回 500 `SNAPSHOT_GENERATION_FAILED`；更新端点预算耗尽则冒到 main 兜底 500
+（与未接重试前同一契约）。重试层不吞异常、不改成功响应；仅在还有下一次尝试前
+`db.rollback()`，耗尽或遇到不可重试异常时不替调用点 rollback，由调用点的 except
+分支或全局兜底 handler 处理，会话随请求关闭回收。
 
-recalculate / catch-up / generate-next / 调度路径，以及上述三类记录的
-更新/确认/取消端点刻意未接：这些工作单元的提交、副作用与重试语义须逐项审查。
-recalculate 整区间单事务，
+recalculate / catch-up / generate-next / 调度路径，以及上述三类记录（申赎、份额事件、
+现金转移）的确认/取消/反确认、删除与交易等其余写端点仍刻意未接：这些工作单元的
+提交、副作用与重试语义须逐项审查（#1166 验收已要求逐端点给出实测结论或明确记录
+为不覆盖）。recalculate 整区间单事务，
 有 errors 时整体 rollback（响应仍可为 `200 + errors`）；catch-up 逐日 checkpoint/commit；
 generate-next 与调度路径又各有事务边界。套用前必须逐条重审，不能把它们概括成同一种
 “部分成功”；#618 的现场证据只覆盖 generate。helper 可复用不等于所有快照写端点都应自动重试。
@@ -139,9 +145,9 @@ def retry_on_deadlock(
         `unit_of_work()` 的返回值。
 
     Raises:
-        原异常: 非 1213，或重试预算耗尽。耗尽时**刻意不** rollback——各端点的
-            rollback 时机与错误码映射不同，留给调用点既有的 `except` 分支处理，
-            保持响应契约不变。
+        原异常: 非 1213，或重试预算耗尽。耗尽时**刻意不** rollback——各调用点的
+            rollback 时机与错误码映射不同，由调用点的 `except` 分支或全局兜底
+            handler 处理，会话随请求关闭回收，保持响应契约不变。
     """
     attempt = 0
     while True:

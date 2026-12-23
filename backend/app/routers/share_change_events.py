@@ -256,16 +256,23 @@ def update_share_change_event(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_admin),
 ):
-    db_event = db.query(ShareChangeEvent).filter(ShareChangeEvent.id == id).populate_existing().with_for_update().first()
-    if not db_event:
-        raise HTTPException(status_code=404, detail="份额变动事件不存在")
+    def unit_of_work():
+        # #1166：锁读与 commit 都在重试工作单元内——整事务回滚后外部先读的
+        # ORM 对象已失效，重放只能重读。
+        db_event = db.query(ShareChangeEvent).filter(ShareChangeEvent.id == id).populate_existing().with_for_update().first()
+        if not db_event:
+            raise HTTPException(status_code=404, detail="份额变动事件不存在")
 
-    # confirmed 阻断、日期重校验均在 service 单点实现（REST/CLI 共用）
-    update_event_service(db, db_event, event.dict(exclude_unset=True))
+        # confirmed 阻断、日期重校验均在 service 单点实现（REST/CLI 共用）
+        update_event_service(db, db_event, event.dict(exclude_unset=True))
 
-    db.commit()
-    db.refresh(db_event)
-    return db_event
+        db.commit()
+        db.refresh(db_event)
+        return db_event
+
+    # #1166：交叉换键并发时 PRIMARY 与 uq_share_change_event_dedupe_key 锁序
+    # 反转会 1213；整事务被服务端回滚后整段重放（含取锁读与 commit）。
+    return retry_on_deadlock(db, unit_of_work, operation="update_share_change_event")
 
 
 @router.delete("/{id}")

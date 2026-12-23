@@ -118,6 +118,31 @@ class TestIsRetryableDeadlock:
         except RuntimeError as outer:
             assert is_retryable_deadlock(outer)
 
+    def test_masked_by_savepoint_1305_after_deadlock(self):
+        """#1166 现场：1213 已被 InnoDB 整体回滚，dedupe_write_scope 对已消失的
+        savepoint 再发 ROLLBACK 撞 1305，外层 SQLAlchemy 只露出 1305——真因 1213
+        挂在 __context__ 链上，仍必须判成可重试。"""
+        try:
+            try:
+                raise sa_deadlock()
+            except OperationalError:
+                raise pymysql.err.OperationalError(
+                    1305, "SAVEPOINT sa_savepoint_1 does not exist"
+                )
+        except pymysql.err.OperationalError as masked:
+            try:
+                raise OperationalError(
+                    "ROLLBACK TO SAVEPOINT sa_savepoint_1", {}, masked
+                )
+            except OperationalError as outer:
+                assert is_retryable_deadlock(outer)
+
+    def test_savepoint_1305_without_deadlock_in_chain_is_not_retryable(self):
+        """只有 1305、链上没有 1213 → 不重试（不能把 1305 本身当死锁）"""
+        assert not is_retryable_deadlock(sa_error(
+            1305, "SAVEPOINT sa_savepoint_1 does not exist"
+        ))
+
     def test_errno_constant_is_pinned(self):
         """errno 常量本身钉死：改这个数等于改重试范围，必须是有意识的动作"""
         assert MYSQL_DEADLOCK == 1213
