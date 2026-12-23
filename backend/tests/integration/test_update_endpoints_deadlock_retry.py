@@ -10,12 +10,14 @@ test_db_retry.py 钉死 helper 本身，test_snapshots_deadlock_retry.py 钉住 
   3. 取锁读与 commit 都在重试工作单元内：每轮重读行（不拿旧 ORM），
      首轮内存脏改不进入落库终值；每次尝试拿到新重建的 updates（service 会就地改它）
   4. 预算耗尽 → main 兜底 500（与接线前同一契约），尝试次数有界，
-     record_system_error 拿到的是原始异常（不是 PendingRollbackError）
+     耗尽后原样冒泡注入的原始异常（接线语义，不证明会话复位）
   5. 1205 与非 dedupe 的 IntegrityError 不重试、不转换、不吞
   6. 404 与成功路径零额外开销
 
 SQLite 造不出 1213，这里用真实 errno 形状的异常驱动端点；被测对象是重试接线，
-与方言无关（同 test_snapshots_deadlock_retry.py）。
+与方言无关（同 test_snapshots_deadlock_retry.py）。异常均在 service 调用边界注入
+（进入真实现之前抛出），不覆盖失败 savepoint 后的会话复位；该证据归 #1166
+断言 1/3 的隔离 MySQL 演练。
 """
 
 from datetime import date
@@ -204,7 +206,10 @@ class TestUpdateEndpointsAbsorbDeadlock:
     def test_masked_flush_deadlock_is_absorbed(
         self, kind, client, admin_headers, test_db, monkeypatch, json_log_capture
     ):
-        """#1166 现场：flush 阶段 1213 被 1305 掩蔽，重放后 200 且终值落库"""
+        """接线级：在 service 边界注入 1305 掩蔽的 1213（未进入真实现 flush）。
+
+        验证重放后 200 且终值落库，不证明失败 savepoint 后的会话复位。
+        """
         case = _setup_case(kind, client, admin_headers, test_db)
         calls = _patch_update_service(monkeypatch, case, _deadlock_behavior(1))
 
@@ -300,7 +305,10 @@ class TestUpdateEndpointsFailureContract:
     def test_budget_exhausted_returns_500_with_original_cause(
         self, kind, client, admin_headers, test_db, monkeypatch, json_log_capture
     ):
-        """预算耗尽 → main 兜底 500（与接线前同一契约），报的是原始异常"""
+        """接线级：异常在 service 边界注入（未进入真实现）。
+
+        验证预算耗尽后原样冒泡注入异常并走 main 兜底 500，不证明会话复位。
+        """
         case = _setup_case(kind, client, admin_headers, test_db)
         calls = _patch_update_service(monkeypatch, case, _deadlock_behavior(99))
         spy = MagicMock()
@@ -319,6 +327,7 @@ class TestUpdateEndpointsFailureContract:
         kwargs = spy.call_args.kwargs
         assert kwargs["error_type"] == "OperationalError"
         assert SAVEPOINT_MISSING_MSG in kwargs["error_message"]
+        # 接线语义：耗尽后原样冒泡注入异常；不证明失败 savepoint 后的会话复位
         assert "PendingRollbackError" not in kwargs["error_type"]
         assert kwargs["request_path"] == case["url"]
         assert kwargs["request_method"] == "PUT"

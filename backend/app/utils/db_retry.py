@@ -63,8 +63,8 @@ flush 与 router 的 commit；#1166 的两个更新端点还把 `with_for_update
 快照端点预算耗尽后继续冒到既有 `except Exception`，由 `report_unexpected` 留痕并
 返回 500 `SNAPSHOT_GENERATION_FAILED`；更新端点预算耗尽则冒到 main 兜底 500
 （与未接重试前同一契约）。重试层不吞异常、不改成功响应；仅在还有下一次尝试前
-`db.rollback()`，耗尽或遇到不可重试异常时不替调用点 rollback，由端点既有 except
-分支处理。
+`db.rollback()`，耗尽或遇到不可重试异常时不替调用点 rollback，由调用点的 except
+分支或全局兜底 handler 处理，会话随请求关闭回收。
 
 recalculate / catch-up / generate-next / 调度路径，以及上述三类记录（申赎、份额事件、
 现金转移）的确认/取消/反确认、删除与交易等其余写端点仍刻意未接：这些工作单元的
@@ -145,9 +145,9 @@ def retry_on_deadlock(
         `unit_of_work()` 的返回值。
 
     Raises:
-        原异常: 非 1213，或重试预算耗尽。耗尽时**刻意不** rollback——各端点的
-            rollback 时机与错误码映射不同，留给调用点既有的 `except` 分支处理，
-            保持响应契约不变。
+        原异常: 非 1213，或重试预算耗尽。耗尽时**刻意不** rollback——各调用点的
+            rollback 时机与错误码映射不同，由调用点的 `except` 分支或全局兜底
+            handler 处理，会话随请求关闭回收，保持响应契约不变。
     """
     attempt = 0
     while True:
