@@ -441,9 +441,9 @@ class TestReadSnapshotWiringWithCache:
         """SET TRANSACTION READ ONLY 的触发契约（flagged 会话恰好一次 commit+SET）。
 
         SQLite 真实接线不会走到 MySQL 专有语句，故用 fake 会话在本文件再钉一次，
-        保证缓存改动没有触碰 begin_products_read_snapshot。
+        保证缓存改动没有触碰 begin_consistent_read_snapshot。
         """
-        from app.database import begin_products_read_snapshot, _CONSISTENT_READ_FLAG
+        from app.database import begin_consistent_read_snapshot, _CONSISTENT_READ_FLAG
 
         sql_calls = []
 
@@ -465,7 +465,7 @@ class TestReadSnapshotWiringWithCache:
                 return self.connection_obj
 
         session = FakeSession()
-        begin_products_read_snapshot(session)
+        begin_consistent_read_snapshot(session)
         assert session.calls == ["commit", "connection"]
         assert sql_calls == ["SET TRANSACTION READ ONLY"]
 

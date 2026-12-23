@@ -1,12 +1,21 @@
-"""产品列表收益排序摘要的进程内结果缓存（#1077）。
+"""产品收益摘要的进程内结果缓存（#1077 产品列表 / #1169 持仓按产品）。
 
 缓存对象是 ``market_data_service.get_product_market_summaries_aggregated`` 返回的
 **整包纯 dict 摘要**（含全部收益窗口），而不是 ORM 实例或 HTTP 响应：排序方向、
 return_period 选择、page/page_size 切片、include_metrics 裁剪全部是命中之后的下游
 Python 操作，因此同一产品集合的任意排序/翻页/窗口/指标开关共享同一条目。
 
-一致性模型（方案决策与 L2 评审留痕见 issue #1077 / PR #1149；业务口径落点见
-``docs/rules/rule-product.md`` 的 #1077「列表行情与收益」缓存段）：
+两个消费方共用本模块的 LRU/TTL/single-flight 基础设施与 ``app_cache_version``
+版本协调，但条目空间隔离（#1169）：
+
+- 产品列表三窗整包：``namespace="product_summary"``、``SCHEMA_VERSION``；
+- 持仓按产品五档整包（m1/m3/y1/y3/ytd + ytd clip + 日涨跌）：
+  ``namespace="holding_summary"``、``HOLDING_SCHEMA_VERSION``，独立 LRU 单例；
+  ``data_version`` 复用 ``product_summary`` 计数——价格/产品写路径已 bump，
+  持仓摘要依赖同一份行情数据，无需新迁移或新埋点。
+
+一致性模型（方案决策与 L2 评审留痕见 issue #1077 / PR #1149、issue #1169；业务口径
+落点见 ``docs/rules/rule-product.md`` 的 #1077「列表行情与收益」缓存段）：
 
 - 键 = ``(namespace, SCHEMA_VERSION, data_version, 排序后的 (code, market) 集合)``；
 - ``data_version`` 来自共享表 ``app_cache_version``，写路径在业务事务内 bump，
@@ -32,6 +41,7 @@ from collections import OrderedDict
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 from app.config import get_settings
+from app.constants.return_periods import HOLDING_RETURN_KEYS
 from app.services.read_model_version_service import (
     SUMMARY_VERSION_NAMESPACE,
     get_version,
@@ -295,4 +305,91 @@ def get_cached_product_summaries(
     # 版本读与产品/count 查询、（未命中时）聚合 SQL 同处请求的 RR 只读事务快照。
     version = get_version(db)
     key = build_summary_cache_key(version, products)
+    return active_cache.get_or_load(key, lambda: active_loader(db, products))
+
+
+# ---------------------------------------------------------------------------
+# #1169 持仓按产品五档摘要：独立条目空间 + 独立 LRU 单例，版本计数复用 product_summary
+# ---------------------------------------------------------------------------
+
+#: 持仓摘要缓存命名空间：内容形状（五档 + clip + 日涨跌）与产品列表三窗整包不同，
+#: 条目互不可达；data_version 仍读 product_summary 行（写路径已 bump）。
+HOLDING_SUMMARY_NAMESPACE = "holding_summary"
+
+#: 持仓摘要结构/口径或缓存装配发生不兼容变化时 +1（与产品列表 SCHEMA_VERSION 独立）。
+HOLDING_SCHEMA_VERSION = 1
+
+_default_holding_cache: Optional[ProductSummaryCache] = None
+_holding_provider_lock = threading.Lock()
+
+
+def get_holding_summary_cache() -> ProductSummaryCache:
+    """持仓摘要进程单例（与产品列表单例各自独立 LRU，互不挤占；配置旋钮共用）。"""
+    global _default_holding_cache
+    if _default_holding_cache is None:
+        with _holding_provider_lock:
+            if _default_holding_cache is None:
+                settings = get_settings()
+                _default_holding_cache = ProductSummaryCache(
+                    ttl_seconds=settings.product_summary_cache_ttl_seconds,
+                    max_entries=settings.product_summary_cache_max_entries,
+                )
+    return _default_holding_cache
+
+
+def reset_holding_summary_cache() -> None:
+    """清空并摘除持仓摘要进程单例（测试隔离 / 配置变更后重建用）。"""
+    global _default_holding_cache
+    with _holding_provider_lock:
+        if _default_holding_cache is not None:
+            _default_holding_cache.clear()
+        _default_holding_cache = None
+
+
+def get_cached_holding_summaries(
+    db,
+    products: Sequence[Any],
+    *,
+    cache: Optional[ProductSummaryCache] = None,
+    loader: Optional[Callable[..., SummaryBundle]] = None,
+) -> SummaryBundle:
+    """持仓按产品读侧的缓存编排入口（#1169，替代旧全历史摘要直调）。
+
+    形状固定为五档 + ytd clip + 日涨跌（``HOLDING_RETURN_KEYS``），与旧
+    ``get_product_market_summaries(fields=HOLDING_RETURN_KEYS,
+    clip_ytd_to_first=True, include_daily_change=True)`` 逐字段等价。
+    开关/TTL/LRU/single-flight/版本协调与产品列表共用基础设施；
+    ``product_summary_cache_enabled=False`` 时完全旁路（不读版本表、不缓存）。
+    ``cache`` / ``loader`` 仅测试注入。
+    """
+    settings = get_settings()
+
+    def _default_loader(session, product_sequence):
+        # 函数内局部 import：避免模块环依赖，并保留测试 monkeypatch 聚合函数的替换点。
+        from app.services.market_data_service import (
+            get_product_market_summaries_aggregated,
+        )
+
+        return get_product_market_summaries_aggregated(
+            session,
+            product_sequence,
+            fields=HOLDING_RETURN_KEYS,
+            clip_ytd_to_first=True,
+            include_daily_change=True,
+        )
+
+    active_loader = loader if loader is not None else _default_loader
+
+    if not settings.product_summary_cache_enabled:
+        return active_loader(db, products)
+
+    active_cache = cache if cache is not None else get_holding_summary_cache()
+    # 版本读与持仓聚合 SQL 同处请求的 RR 只读事务快照（路由已接线，#1169）。
+    version = get_version(db)
+    key = build_summary_cache_key(
+        version,
+        products,
+        schema_version=HOLDING_SCHEMA_VERSION,
+        namespace=HOLDING_SUMMARY_NAMESPACE,
+    )
     return active_cache.get_or_load(key, lambda: active_loader(db, products))

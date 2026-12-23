@@ -50,6 +50,69 @@ def test_is_income_sorted_products_request_matrix():
     ) is True
 
 
+def test_is_holdings_by_product_request_matrix():
+    template = "/api/positions/portfolio/{portfolio_code}/holdings/by-product"
+    real = "/api/positions/portfolio/PORT005/holdings/by-product"
+    assert database._is_holdings_by_product_request(_request(path=template)) is True
+    assert database._is_holdings_by_product_request(
+        _request(path=template, route_path=template + "/")
+    ) is True
+    assert database._is_holdings_by_product_request(
+        _request(method="POST", path=template)
+    ) is False
+    assert database._is_holdings_by_product_request(
+        _request(path="/api/positions/portfolio/{portfolio_code}/holdings/by-platform")
+    ) is False
+    assert database._is_holdings_by_product_request(_request(path="/api/products")) is False
+    # 无 route 时按实际 URL 形态兜底；多段路径/其他端点不得误命中
+    assert database._is_holdings_by_product_request(
+        SimpleNamespace(method="GET", scope={}, url=SimpleNamespace(path=real), query_params={})
+    ) is True
+    assert database._is_holdings_by_product_request(
+        SimpleNamespace(method="GET", scope={}, url=SimpleNamespace(path=real + "/"), query_params={})
+    ) is True
+    assert database._is_holdings_by_product_request(
+        SimpleNamespace(method="GET", scope={}, url=SimpleNamespace(path=real + "/extra"), query_params={})
+    ) is False
+    assert database._is_holdings_by_product_request(
+        _request(route_path="", path=real)
+    ) is True
+
+
+def test_get_db_holdings_branch_uses_consistent_read_session(monkeypatch):
+    events = []
+    fake_session = SimpleNamespace(close=lambda: events.append("close"), info={})
+
+    @contextmanager
+    def fake_consistent(bind_engine=None):
+        events.append("consistent")
+        try:
+            yield fake_session
+        finally:
+            fake_session.close()
+
+    def fake_plain():
+        events.append("plain")
+        return fake_session
+
+    monkeypatch.setattr(database, "_consistent_read_session", fake_consistent)
+    monkeypatch.setattr(database, "SessionLocal", fake_plain)
+
+    template = "/api/positions/portfolio/{portfolio_code}/holdings/by-product"
+    generator = database.get_db(_request(path=template))
+    assert next(generator) is fake_session
+    generator.close()
+    assert events == ["consistent", "close"]
+
+    events.clear()
+    generator = database.get_db(
+        _request(path="/api/positions/portfolio/{portfolio_code}/holdings/by-platform")
+    )
+    assert next(generator) is fake_session
+    generator.close()
+    assert events == ["plain", "close"]
+
+
 def test_consistent_read_session_sqlite_uses_session_factory_and_closes(monkeypatch):
     events = []
     sessions = []
@@ -126,7 +189,7 @@ def test_consistent_read_session_mysql_sets_isolation_and_closes(
     assert "session_close" in events
 
 
-def test_begin_products_read_snapshot_behavior_and_failures():
+def test_begin_consistent_read_snapshot_behavior_and_failures():
     sql_calls = []
 
     class FakeConnection:
@@ -147,12 +210,12 @@ def test_begin_products_read_snapshot_behavior_and_failures():
             return self.connection_obj
 
     no_flag = FakeSession(False)
-    database.begin_products_read_snapshot(no_flag)
+    database.begin_consistent_read_snapshot(no_flag)
     assert no_flag.calls == []
     assert sql_calls == []
 
     flagged = FakeSession(True)
-    database.begin_products_read_snapshot(flagged)
+    database.begin_consistent_read_snapshot(flagged)
     assert flagged.calls == ["commit", "connection"]
     assert sql_calls == ["SET TRANSACTION READ ONLY"]
 
@@ -160,7 +223,7 @@ def test_begin_products_read_snapshot_behavior_and_failures():
     failing_commit = FakeSession(True)
     failing_commit.commit = Mock(side_effect=RuntimeError("commit failed"))
     with pytest.raises(RuntimeError, match="commit failed"):
-        database.begin_products_read_snapshot(failing_commit)
+        database.begin_consistent_read_snapshot(failing_commit)
     assert sql_calls == []
 
     failing_exec = FakeSession(True)
@@ -169,7 +232,7 @@ def test_begin_products_read_snapshot_behavior_and_failures():
         "set read only failed"
     )
     with pytest.raises(RuntimeError, match="set read only failed"):
-        database.begin_products_read_snapshot(failing_exec)
+        database.begin_consistent_read_snapshot(failing_exec)
 
 
 def test_get_db_default_branch_yields_and_closes(monkeypatch):

@@ -12,15 +12,21 @@ from types import SimpleNamespace
 import pytest
 
 from app.config import get_settings
+from app.constants.return_periods import HOLDING_RETURN_KEYS
 from app.services import product_summary_cache as psc
 from app.services.product_summary_cache import (
+    HOLDING_SCHEMA_VERSION,
+    HOLDING_SUMMARY_NAMESPACE,
     SCHEMA_VERSION,
     ProductSummaryCache,
     _fresh_stats,
     build_product_set_key,
     build_summary_cache_key,
+    get_cached_holding_summaries,
     get_cached_product_summaries,
+    get_holding_summary_cache,
     get_summary_cache,
+    reset_holding_summary_cache,
     reset_summary_cache,
 )
 
@@ -399,3 +405,131 @@ class TestWrapperSwitchAndInjection:
         third = get_summary_cache()
         assert third is not first
         reset_summary_cache()
+
+
+# ---------------------------------------------------------------------------
+# #1169 持仓按产品编排入口
+# ---------------------------------------------------------------------------
+
+
+class TestHoldingWrapper:
+    @pytest.fixture(autouse=True)
+    def _isolated_singletons(self):
+        reset_summary_cache()
+        reset_holding_summary_cache()
+        yield
+        reset_summary_cache()
+        reset_holding_summary_cache()
+
+    def test_disabled_mode_bypasses_everything(self, monkeypatch):
+        settings = get_settings()
+        monkeypatch.setattr(settings, "product_summary_cache_enabled", False)
+
+        cache = ProductSummaryCache()
+        calls = []
+
+        def loader(db, products):
+            calls.append((db, list(products)))
+            return {"ok": True}
+
+        products = [_product()]
+        first = get_cached_holding_summaries(None, products, cache=cache, loader=loader)
+        second = get_cached_holding_summaries(None, products, cache=cache, loader=loader)
+        assert first == second == {"ok": True}
+        assert len(calls) == 2
+        assert calls[0][0] is None and calls[0][1] == products
+        assert cache.stats == _fresh_stats()
+
+    def test_enabled_mode_key_namespace_schema_and_version_reuse(self, monkeypatch):
+        settings = get_settings()
+        monkeypatch.setattr(settings, "product_summary_cache_enabled", True)
+        versions = iter([7, 7])
+        monkeypatch.setattr(psc, "get_version", lambda db: next(versions))
+
+        cache = ProductSummaryCache()
+        calls = []
+
+        def loader(db, products):
+            calls.append(1)
+            return _bundle()
+
+        products = [_product()]
+        db = object()
+        first = get_cached_holding_summaries(db, products, cache=cache, loader=loader)
+        second = get_cached_holding_summaries(db, products, cache=cache, loader=loader)
+        assert first == second == _bundle()
+        assert len(calls) == 1
+        assert cache.stats["misses"] == 1
+        assert cache.stats["hits"] == 1
+        key = next(iter(cache._store))
+        assert key[0] == HOLDING_SUMMARY_NAMESPACE == "holding_summary"
+        assert key[1] == HOLDING_SCHEMA_VERSION
+        assert key[2] == 7  # data_version 复用 product_summary 计数
+
+    def test_holding_and_product_entries_isolated_in_shared_cache(self, monkeypatch):
+        settings = get_settings()
+        monkeypatch.setattr(settings, "product_summary_cache_enabled", True)
+        monkeypatch.setattr(psc, "get_version", lambda db: 3)
+
+        shared = ProductSummaryCache()
+        products = [_product()]
+        db = object()
+        holding_loads = []
+        product_loads = []
+
+        def holding_loader(db, products):
+            holding_loads.append(1)
+            return _bundle(value=2.0)
+
+        def product_loader(db, products):
+            product_loads.append(1)
+            return _bundle(value=1.0)
+
+        h1 = get_cached_holding_summaries(db, products, cache=shared, loader=holding_loader)
+        p1 = get_cached_product_summaries(db, products, cache=shared, loader=product_loader)
+        assert len(holding_loads) == 1 and len(product_loads) == 1
+        assert h1 != p1  # 同集合同版本，不同 namespace → 两条目
+        assert len(shared._store) == 2
+
+        get_cached_holding_summaries(db, products, cache=shared, loader=holding_loader)
+        get_cached_product_summaries(db, products, cache=shared, loader=product_loader)
+        assert len(holding_loads) == 1 and len(product_loads) == 1
+        assert shared.stats["hits"] == 2
+
+    def test_default_loader_fixes_holding_shape(self, monkeypatch):
+        from app.services import market_data_service as mds
+
+        settings = get_settings()
+        monkeypatch.setattr(settings, "product_summary_cache_enabled", False)
+        captured = {}
+
+        def spy(session, products, **kwargs):
+            captured.update(kwargs)
+            captured["products"] = list(products)
+            return {}
+
+        monkeypatch.setattr(mds, "get_product_market_summaries_aggregated", spy)
+        products = [_product()]
+        assert get_cached_holding_summaries(None, products) == {}
+        assert captured["fields"] == HOLDING_RETURN_KEYS
+        assert captured["clip_ytd_to_first"] is True
+        assert captured["include_daily_change"] is True
+        assert captured["products"] == products
+
+    def test_singleton_provider_reuses_and_reset_rebuilds(self, monkeypatch):
+        settings = get_settings()
+        monkeypatch.setattr(settings, "product_summary_cache_ttl_seconds", 21)
+        monkeypatch.setattr(settings, "product_summary_cache_max_entries", 43)
+        reset_holding_summary_cache()
+
+        first = get_holding_summary_cache()
+        second = get_holding_summary_cache()
+        assert first is second
+        assert first is not get_summary_cache()  # 与产品列表单例各自独立 LRU
+        assert first._ttl_seconds == 21
+        assert first._max_entries == 43
+
+        reset_holding_summary_cache()
+        third = get_holding_summary_cache()
+        assert third is not first
+        reset_holding_summary_cache()
