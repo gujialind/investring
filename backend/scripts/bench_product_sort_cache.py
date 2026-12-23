@@ -132,6 +132,9 @@ def percentile(values: list[float], p: float) -> float:
 
 
 def print_timing(name: str, values_ms: list[float]) -> None:
+    if not values_ms:
+        print(f"{name}: n=0 无样本，跳过统计")
+        return
     print(
         f"{name}: n={len(values_ms)} P50={percentile(values_ms, .50):.1f}ms "
         f"P95={percentile(values_ms, .95):.1f}ms P99={percentile(values_ms, .99):.1f}ms "
@@ -384,15 +387,24 @@ def holdings_bench(args) -> None:
         cold_ms: list[float] = []
         cold_sql = None
         cold_counts = []
+        n: int | None = None
         for i in range(args.cold):
             ms, n, sql = holdings_once(collector, cold=True, return_period=period)
             cold_ms.append(ms)
             cold_counts.append(sql["by_kind"].get("price", 0))
             if i == 0:
                 cold_sql = sql
-        print(f"[{period}] COLD n={n}")
-        print_timing(f"[{period}] COLD", cold_ms)
-        print(f"[{period}] cold_price_sql_counts=", sorted(set(cold_counts)), "first_sql=", cold_sql)
+        if not cold_ms:
+            print(f"[{period}] COLD 跳过（--cold={args.cold}，无冷样本）")
+        else:
+            print(f"[{period}] COLD n={n}")
+            print_timing(f"[{period}] COLD", cold_ms)
+            print(
+                f"[{period}] cold_price_sql_counts=",
+                sorted(set(cold_counts)),
+                "first_sql=",
+                cold_sql,
+            )
 
         for _ in range(max(3, args.warmup)):
             holdings_once(collector, cold=False, return_period=period)

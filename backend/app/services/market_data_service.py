@@ -447,8 +447,9 @@ def get_product_market_summaries_aggregated(
     ``get_product_market_summaries`` 逐字段等价；持仓按产品读侧传
     ``fields=HOLDING_RETURN_KEYS, clip_ytd_to_first=True, include_daily_change=True``
     （#1169），复用同一 S1/S2/S3 取数与 ``_nav_interval_return``，不存在第二套
-    原因码/舍入。``include_daily_change`` 只让 S3 单位末行臂多取一列 ``pct_change``
-    （每产品 1 行回表），S2 与其余端点臂仍走覆盖索引不回表。
+    原因码/舍入。``include_daily_change`` 只让 S3 单位末行臂多取一列 ``pct_change``：
+    臂的 SELECT 恒含同样不在覆盖索引内的 ``unit_price``，每臂本就随 ``LIMIT 1``
+    回表取行，多取一列不增加回表行数；只走覆盖索引不回表的是 S1 全历史计数臂。
     """
     summaries = {}
     requests = []
@@ -521,9 +522,11 @@ def _constant_request_arm_sql(
     作为索引范围边界并在索引顺序上早停。
 
     ``include_pct_change``（#1169）仅供 S3 单位末行臂取日涨跌：该列不在覆盖
-    索引内，但每产品只取 1 行，回表代价有界；其余臂不得开启以免破坏覆盖。
-    ``pad_pct_change`` 给同批其余 S3 臂补 ``NULL AS pct_change`` 占位——
-    UNION ALL 要求各分支列数一致（SQLite/MySQL 同），占位不产生回表。
+    索引内，但下面的 SELECT 恒取同样不在索引内的 ``p2.unit_price``，每臂随
+    ``LIMIT 1`` 单行取数、回表行数有界，多带这一列不增加回表行数；其余臂不开
+    只为少读一列，不是覆盖索引红线。``pad_pct_change`` 给同批其余 S3 臂补
+    ``NULL AS pct_change`` 占位——UNION ALL 要求各分支列数一致（SQLite/MySQL 同），
+    占位不产生回表。
     """
     arm_key = f"{prefix}_{index}"
     code_param = f"c{arm_key}"
