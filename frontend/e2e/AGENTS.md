@@ -31,11 +31,11 @@
 ## 2. 运行前置检查
 
 - `scripts/local_stack.py` 顶层依赖 `fcntl`/`os.killpg`，本地 E2E/visual 的进程管理只支持 POSIX（Linux/macOS/WSL），Windows 原生请用 WSL 或 CI；`scripts/verify.py plan` 与 `run env` 懒加载该模块，因此这两个子命令可在任意平台做影响面与环境核对。
-- E2E 与 visual 共用的其余前置约定以代码为唯一持有者，本文件不复制：前端依赖安装口径（`npm ci`、`verify-frontend.sh`）见 [前端指南「质量门禁」](../AGENTS.md#2-质量门禁)；端口占用即拒且不杀未知进程、并行 worktree 须用 `scripts/local_stack.py` 的端口参数显式换端口、构建锁与 standalone 环境变量、产物目录不作为缓存，见 `scripts/local_stack.py`、`scripts/verify-frontend.sh` 与 `frontend/playwright.config.ts`。
+- E2E 与 visual 共用的其余前置约定以代码为唯一持有者，本文件不复制：前端依赖安装口径（`npm ci`、`verify-frontend.sh`）见 [前端指南「质量门禁」](../AGENTS.md#2-质量门禁)；端口占用即拒且不杀未知进程、并行 worktree 须用 `scripts/local_stack.py` 的 `--backend-port`/`--frontend-port` 显式换端口、构建锁与 standalone 环境变量、产物目录不作为缓存，见 `scripts/local_stack.py`、`scripts/verify-frontend.sh` 与 `frontend/playwright.config.ts`。
 
 ## 3. 归一化对比（纯测试重构验证）
 
-纯测试重构（helper 收敛、skip 复核等）须证明 pass/skip 形态未变。判定本体是 `scripts/e2e_morph_compare.py`，归一化是 `scripts/e2e_normalize.py`；触发路径集合、TSV 六列与 status 双枚举、CI 六处耦合、MySQL 最小权限账号、flaky 汇总两档判红分别以 `.github/workflows/ci.yml` 的 changes job、`.github/workflows/e2e-stack.yml`、`scripts/e2e_normalize.py` 头注释、`scripts/tests/test_ci_e2e_compare.py`、`scripts/tests/test_ci_mysql_account.py` 为准（均有测试或 CI 守门，本节不复制）。以下只留代码读不到的操作语义：
+纯测试重构（helper 收敛、skip 复核等）须证明 pass/skip 形态未变。判定本体是 `scripts/e2e_morph_compare.py`，归一化是 `scripts/e2e_normalize.py`；触发路径集合、TSV 六列与 status 双枚举、CI 六处耦合、MySQL 最小权限账号、flaky 汇总两档判红分别以 `.github/workflows/ci.yml` 的 changes job、`.github/workflows/e2e-stack.yml`（caller 硬约束见该文件头注释）、`scripts/e2e_normalize.py` 头注释、`scripts/tests/test_ci_e2e_compare.py`、`scripts/tests/test_ci_mysql_account.py` 为准（均有测试或 CI 守门，本节不复制）。以下只留代码读不到的操作语义：
 
 - **预期形态变化走标签豁免**：增删用例、改 skip 文案或 skip 状态属于形态差异，compare 硬 fail；给 PR 加 `e2e-morph-expected` 标签后，labeled 事件触发重跑并把 compare 转为 warning 放行；标签用完即摘，长期挂载会被 `.github/workflows/label-hygiene.yml` 巡检点名。
 - **跨 0 点的假形态 diff**：两侧 capture 跨午夜起跑时，`backend/tests/seed_base.py` 中 `date.today()` 锚定的动态种子日期窗口落到不同日期，可能产出整行差异；重跑同一 run 即愈，不要据此修改归一化规则。
