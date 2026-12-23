@@ -10,6 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -75,6 +83,9 @@ interface FormState {
   /** 仅 asset_class：dimension -> rule；无键 = forbidden */
   rules: Record<string, DimensionRule>;
 }
+
+// Radix SelectItem 禁止空字符串 value（保留给清空选择），「禁止」用非空哨兵映射回 setFormRule 的 "" 删键
+const RULE_FORBIDDEN = "forbidden";
 
 const EMPTY_FORM: FormState = {
   code: "",
@@ -338,20 +349,23 @@ export default function AssetClassificationsContent({
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="ac-dimension">维度</Label>
-                      <select
-                        id="ac-dimension"
+                      <Select
                         value={form.dimension}
-                        onChange={(e) =>
-                          setForm({ ...form, dimension: e.target.value, applicable: [], rules: {} })
+                        onValueChange={(value) =>
+                          setForm({ ...form, dimension: value, applicable: [], rules: {} })
                         }
-                        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                       >
-                        {Object.entries(DIMENSION_LABELS).map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}（{CODE_PREFIX_OF_DIMENSION[value]}*）
-                          </option>
-                        ))}
-                      </select>
+                        <SelectTrigger id="ac-dimension">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(DIMENSION_LABELS).map(([value, label]) => (
+                            <SelectItem key={value} value={value}>
+                              {label}（{CODE_PREFIX_OF_DIMENSION[value]}*）
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="ac-code">代码</Label>
@@ -401,12 +415,10 @@ export default function AssetClassificationsContent({
                 </div>
                 {editingItem && (
                   <div className="flex items-center gap-2">
-                    <input
+                    <Checkbox
                       id="ac-is-active"
-                      type="checkbox"
                       checked={form.is_active}
-                      onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-                      className="h-4 w-4 rounded border-input"
+                      onCheckedChange={(checked) => setForm({ ...form, is_active: checked === true })}
                     />
                     <Label htmlFor="ac-is-active">启用（停用后新建/变更引用被拒，存量引用不受影响）</Label>
                   </div>
@@ -417,15 +429,21 @@ export default function AssetClassificationsContent({
                     {RULE_DIMENSIONS.map((d) => (
                       <div key={d} className="flex items-center justify-between gap-2">
                         <span className="text-sm">{DIMENSION_LABELS[d]}</span>
-                        <select
-                          value={form.rules[d] ?? ""}
-                          onChange={(e) => setFormRule(d, e.target.value)}
-                          className="flex h-10 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                        <Select
+                          value={form.rules[d] ?? RULE_FORBIDDEN}
+                          onValueChange={(value) =>
+                            setFormRule(d, value === RULE_FORBIDDEN ? "" : value)
+                          }
                         >
-                          <option value="">禁止</option>
-                          <option value="optional">选填</option>
-                          <option value="required">必填</option>
-                        </select>
+                          <SelectTrigger data-testid="dimension-rule-select" className="w-28" aria-label={DIMENSION_LABELS[d]}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value={RULE_FORBIDDEN}>禁止</SelectItem>
+                            <SelectItem value="optional">选填</SelectItem>
+                            <SelectItem value="required">必填</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     ))}
                     <p className="text-xs text-muted-foreground">
@@ -489,28 +507,34 @@ export default function AssetClassificationsContent({
       ) : (
       <>
       {/* 大区：asset_class 管理（规则摘要 + 编辑） */}
-      <Card>
-        <CardHeader>
-          <CardTitle>大类</CardTitle>
-          <CardDescription>排序号即饼图/分区色板序位；规则决定该大类产品的必填/可填维度</CardDescription>
-        </CardHeader>
-        <CardContent className={isMobile ? "p-3 space-y-3" : undefined}>
-          {isMobile ? (
-            classes.map((c) => (
-              <div key={c.code} data-testid="asset-class-card" className="rounded-lg border p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium">{c.name}</span>
-                    {inactiveBadge(c)}
-                  </div>
-                  <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(c)} />
+      {isMobile ? (
+        <section className="space-y-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold leading-6">大类</h2>
+            <p className="text-sm text-muted-foreground">排序号即饼图/分区色板序位；规则决定该大类产品的必填/可填维度</p>
+          </div>
+          {classes.map((c) => (
+            <div key={c.code} data-testid="asset-class-card" className="rounded-lg border bg-card p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium">{c.name}</span>
+                  {inactiveBadge(c)}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {c.code} · 排序 {c.sort_order} · {rulesSummary(c.code)}
-                </p>
+                <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(c)} />
               </div>
-            ))
-          ) : (
+              <p className="text-xs text-muted-foreground">
+                {c.code} · 排序 {c.sort_order} · {rulesSummary(c.code)}
+              </p>
+            </div>
+          ))}
+        </section>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>大类</CardTitle>
+            <CardDescription>排序号即饼图/分区色板序位；规则决定该大类产品的必填/可填维度</CardDescription>
+          </CardHeader>
+          <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
@@ -541,70 +565,77 @@ export default function AssetClassificationsContent({
                 ))}
               </TableBody>
             </Table>
-          )}
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
       {/* 四个维度的适用矩阵 */}
       {RULE_DIMENSIONS.map((dimension) => {
         const values = items.filter((i) => i.dimension === dimension);
+        if (isMobile) {
+          return (
+            <section key={dimension} className="space-y-3">
+              <div className="space-y-1">
+                <h2 className="text-base font-semibold leading-6">{DIMENSION_LABELS[dimension]}</h2>
+                <p className="text-sm text-muted-foreground">{DIMENSION_DESCRIPTIONS[dimension]}</p>
+              </div>
+              {values.map((v) => (
+                <div key={v.code} className="rounded-lg border bg-card p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium">{v.name}</span>
+                      {inactiveBadge(v)}
+                    </div>
+                    <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(v)} />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{v.code}</p>
+                  {applicableChips(v)}
+                </div>
+              ))}
+            </section>
+          );
+        }
         return (
           <Card key={dimension}>
             <CardHeader>
               <CardTitle>{DIMENSION_LABELS[dimension]}</CardTitle>
               <CardDescription>{DIMENSION_DESCRIPTIONS[dimension]}</CardDescription>
             </CardHeader>
-            <CardContent className={isMobile ? "p-3 space-y-3" : undefined}>
-              {isMobile ? (
-                values.map((v) => (
-                  <div key={v.code} className="rounded-lg border p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">{v.name}</span>
-                        {inactiveBadge(v)}
-                      </div>
-                      <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(v)} />
-                    </div>
-                    <p className="text-xs text-muted-foreground">{v.code}</p>
-                    {applicableChips(v)}
-                  </div>
-                ))
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>维度值</TableHead>
-                      {classes.map((c) => (
-                        <TableHead key={c.code} className="text-center">
-                          {c.name}
-                        </TableHead>
-                      ))}
-                      <TableHead className="text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {values.map((v) => (
-                      <TableRow key={v.code}>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <span>{v.name}</span>
-                            <span className="text-xs text-muted-foreground">{v.code}</span>
-                            {inactiveBadge(v)}
-                          </div>
-                        </TableCell>
-                        {classes.map((c) => (
-                          <TableCell key={c.code} className="text-center">
-                            {matrixCell(v, c.code)}
-                          </TableCell>
-                        ))}
-                        <TableCell className="text-right">
-                          <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(v)} />
-                        </TableCell>
-                      </TableRow>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>维度值</TableHead>
+                    {classes.map((c) => (
+                      <TableHead key={c.code} className="text-center">
+                        {c.name}
+                      </TableHead>
                     ))}
-                  </TableBody>
-                </Table>
-              )}
+                    <TableHead className="text-right">操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {values.map((v) => (
+                    <TableRow key={v.code}>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <span>{v.name}</span>
+                          <span className="text-xs text-muted-foreground">{v.code}</span>
+                          {inactiveBadge(v)}
+                        </div>
+                      </TableCell>
+                      {classes.map((c) => (
+                        <TableCell key={c.code} className="text-center">
+                          {matrixCell(v, c.code)}
+                        </TableCell>
+                      ))}
+                      <TableCell className="text-right">
+                        <RowActionButton icon={Pencil} label="编辑" onClick={() => openEdit(v)} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
         );

@@ -1,9 +1,11 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
   collectPageErrors,
   dialogByTitle,
   dialogTestViewports,
   expectDialogSingleScroll,
+  openPopover,
+  settlePopovers,
 } from "./helpers";
 
 /**
@@ -15,9 +17,16 @@ import {
  *
  * 数据边界：字典读取走真实种子（ASSET_STOCK 股票恒存在）；写操作全部 route mock
  * （POST/PUT /api/asset-classifications），不修改共享种子分类的规则或排序。
- * 表单均为原生 <select>（selectOption），无 Popover/DatePicker 场景。
+ * 表单下拉均为共享 Select（Radix combobox + role=option 浮层），无 DatePicker 场景。
  * 两端共用 AssetClassificationsContent，mobile project 经 proxy 落 /m 前缀同跑。
  */
+
+/** 共享 Select 点选：option portal 到 body（不在 dlg 内），须 page 级定位并等浮层卸载 */
+async function pickSelectOption(page: Page, trigger: Locator, optionName: string) {
+  await openPopover(page, trigger, page.getByRole("listbox"));
+  await page.getByRole("option", { name: optionName, exact: true }).click();
+  await settlePopovers(page);
+}
 
 /** 打开「新建维度值」弹窗（页头主动作，双端同名） */
 async function openCreateDialog(page: Page) {
@@ -53,12 +62,17 @@ test.describe("资产分类弹窗滚动契约（#910）", () => {
       await dlg.getByRole("button", { name: "股票", exact: true }).click();
       await expect(dlg.getByRole("button", { name: "创建", exact: true })).toBeEnabled();
 
-      // 切大类维度：四条原生规则 select 展开为长表单，整体滚动只归内层
-      await dlg.locator("select#ac-dimension").selectOption("asset_class");
-      const ruleSelects = dlg.locator("select:not([id])");
+      // 切大类维度：四条规则 Select 展开为长表单，整体滚动只归内层
+      await pickSelectOption(page, dlg.locator("#ac-dimension"), "大类（ASSET_*）");
+      const ruleSelects = dlg.getByTestId("dimension-rule-select");
       await expect(ruleSelects).toHaveCount(4);
-      await ruleSelects.first().selectOption("required");
-      await expect(ruleSelects.first()).toHaveValue("required");
+      await pickSelectOption(page, ruleSelects.first(), "必填");
+      await expect(ruleSelects.first()).toContainText("必填");
+      // 「禁止」经哨兵值映射回空规则键：UI 回显禁止且不抛 Radix 空 value 异常
+      await pickSelectOption(page, ruleSelects.first(), "禁止");
+      await expect(ruleSelects.first()).toContainText("禁止");
+      await pickSelectOption(page, ruleSelects.first(), "必填");
+      await expect(ruleSelects.first()).toContainText("必填");
       await expectDialogSingleScroll(dlg, `${label} 大类长表单`, {
         bottomAction: dlg.getByRole("button", { name: "创建", exact: true }),
       });
@@ -161,10 +175,15 @@ test.describe("资产分类提交链路（#910，真实 UI + 精确 mock）", ()
     // 编辑态：code 与维度不可改（不渲染输入），启用开关存在
     await expect(dlg.locator("#ac-code")).toHaveCount(0);
     await expect(dlg.locator("#ac-dimension")).toHaveCount(0);
-    await expect(dlg.locator("#ac-is-active")).toBeChecked();
+    const activeCheckbox = dlg.locator("#ac-is-active");
+    await expect(activeCheckbox).toBeChecked();
+    await activeCheckbox.click();
+    await expect(activeCheckbox).not.toBeChecked();
+    await activeCheckbox.click();
+    await expect(activeCheckbox).toBeChecked();
     await expect(dlg.locator("#ac-name")).toHaveValue("股票");
 
-    const ruleSelects = dlg.locator("select:not([id])");
+    const ruleSelects = dlg.getByTestId("dimension-rule-select");
     await expect(ruleSelects).toHaveCount(4);
     await expectDialogSingleScroll(dlg, "编辑大类长表单", {
       bottomAction: dlg.getByRole("button", { name: "保存修改" }),
@@ -172,9 +191,11 @@ test.describe("资产分类提交链路（#910，真实 UI + 精确 mock）", ()
 
     // 改一条规则（不预设种子现值，取与当前不同的合法档），保存经 PUT 全量下发
     const last = ruleSelects.last();
-    const current = await last.inputValue();
-    const next = current === "required" ? "optional" : "required";
-    await last.selectOption(next);
+    const currentLabel = (await last.textContent())?.trim();
+    const next = currentLabel === "必填" ? "optional" : "required";
+    const nextLabel = next === "required" ? "必填" : "选填";
+    await pickSelectOption(page, last, nextLabel);
+    await expect(last).toContainText(nextLabel);
     const put = page.waitForRequest(
       (r) => r.method() === "PUT" && /\/api\/asset-classifications\/ASSET_STOCK(\?|$)/.test(r.url())
     );

@@ -185,7 +185,7 @@ export default function PlatformsContent({ variant = "desktop" }: PlatformsConte
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
       ) : (
-      <Card>
+      <Card className={isMobile ? "border-0 bg-transparent" : undefined}>
         {!isMobile && (
           <CardHeader>
             <CardTitle>平台列表</CardTitle>
@@ -194,11 +194,11 @@ export default function PlatformsContent({ variant = "desktop" }: PlatformsConte
             </CardDescription>
           </CardHeader>
         )}
-        <CardContent className={isMobile ? "p-3 space-y-3" : undefined}>
+        <CardContent className={isMobile ? "p-0 space-y-3" : undefined}>
           {isMobile ? (
             <div className="space-y-3" data-testid="platform-card-list">
               {platforms.map((platform) => (
-                <div key={platform.code} className="rounded-lg border p-3 space-y-2" data-testid="platform-card">
+                <div key={platform.code} className="rounded-lg border bg-card p-3 space-y-2" data-testid="platform-card">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm" data-testid="platform-card-name">{platform.name}</span>
                     <div className="flex shrink-0 items-center">

@@ -10,6 +10,13 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -184,15 +191,18 @@ export default function InvestorsContent({ variant = "desktop" }: InvestorsConte
                 )}
                 <div className="space-y-2">
                   <Label htmlFor="role">角色</Label>
-                  <select
-                    id="role"
+                  <Select
                     value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    onValueChange={(value) => setFormData({ ...formData, role: value })}
                   >
-                    <option value="viewer">投资人</option>
-                    <option value="admin">管理员</option>
-                  </select>
+                    <SelectTrigger id="role">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="viewer">投资人</SelectItem>
+                      <SelectItem value="admin">管理员</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="phone">电话</Label>
@@ -231,7 +241,7 @@ export default function InvestorsContent({ variant = "desktop" }: InvestorsConte
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
         </div>
       ) : (
-      <Card>
+      <Card className={isMobile ? "border-0 bg-transparent" : undefined}>
         {!isMobile && (
           <CardHeader>
             <CardTitle>投资人列表</CardTitle>
@@ -240,11 +250,11 @@ export default function InvestorsContent({ variant = "desktop" }: InvestorsConte
             </CardDescription>
           </CardHeader>
         )}
-        <CardContent className={isMobile ? "p-3 space-y-3" : undefined}>
+        <CardContent className={isMobile ? "p-0 space-y-3" : undefined}>
           {isMobile ? (
             <div className="space-y-3" data-testid="investor-card-list">
               {investors.map((investor) => (
-                <div key={investor.code} className="rounded-lg border p-3 space-y-2" data-testid="investor-card">
+                <div key={investor.code} className="rounded-lg border bg-card p-3 space-y-2" data-testid="investor-card">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm" data-testid="investor-card-name">{investor.name}</span>

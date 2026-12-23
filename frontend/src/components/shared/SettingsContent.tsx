@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useRoleCheck } from "@/hooks/useAuth";
 import LogsContent from "@/components/shared/LogsContent";
+import PageHeader from "@/components/shared/PageHeader";
 import {
   AppearanceCard,
   CalendarSyncCard,
@@ -30,10 +31,7 @@ function SettingsTabs() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold leading-7">设置</h1>
-        <p className="text-muted-foreground">系统设置和配置</p>
-      </div>
+      <PageHeader variant="desktop" title="设置" meta="系统设置和配置" />
 
       <Tabs defaultValue={defaultTab} className="space-y-4">
         <TabsList>
@@ -43,7 +41,7 @@ function SettingsTabs() {
           {isAdmin && <TabsTrigger value="logs">日志管理</TabsTrigger>}
         </TabsList>
 
-        <TabsContent value="general" className="space-y-4">
+        <TabsContent value="general" className="space-y-4 lg:space-y-6">
           <AppearanceCard />
           <PasswordCard />
           <DataSourceCard />

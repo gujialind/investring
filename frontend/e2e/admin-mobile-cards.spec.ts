@@ -8,6 +8,7 @@ import {
   nearestTradingDay,
   nextTradingDays,
   openAppAndAuth,
+  settlePopovers,
 } from './helpers';
 
 /**
@@ -37,6 +38,11 @@ test('投资人管理页：移动卡片形态 / 桌面表格形态，字段承�
 
     const adminCard = page.getByTestId('investor-card').filter({ hasText: '测试管理员' });
     await expect(adminCard).toBeVisible();
+    // #1156：去外层套卡后记录卡直接落在布局 16px 内容轴上
+    const adminCardBox = await adminCard.boundingBox();
+    expect(adminCardBox).not.toBeNull();
+    expect(adminCardBox!.x).toBeCloseTo(16, 0);
+    expect(adminCardBox!.x + adminCardBox!.width).toBeCloseTo(page.viewportSize()!.width - 16, 0);
     await expectSingleLine(adminCard.getByTestId('investor-card-name'), '投资人卡姓名');
     await expectSingleLine(adminCard.getByTestId('investor-card-code'), '投资人卡用户名行');
     // 定案①：用户名带标签，与电话/邮箱同口径；种子无电话/邮箱 → -- 承载位
@@ -54,6 +60,17 @@ test('投资人管理页：移动卡片形态 / 桌面表格形态，字段承�
     await adminCard.getByRole('button', { name: '编辑' }).click();
     const editDlg = dialogByTitle(page, '编辑投资人');
     await expect(editDlg).toBeVisible();
+    // #1156：角色由原生 select 收敛为共享 Select（combobox），展开选层后 Escape 仅收浮层不改值
+    const roleTrigger = editDlg.getByRole('combobox');
+    await expect(roleTrigger).toBeVisible();
+    const roleBefore = (await roleTrigger.textContent())?.trim();
+    await roleTrigger.click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await expect(page.getByRole('option', { name: '管理员', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await settlePopovers(page);
+    await expect(editDlg).toBeVisible();
+    await expect(roleTrigger).toHaveText(roleBefore ?? '管理员');
     await page.keyboard.press('Escape');
     await expect(editDlg).toBeHidden();
     await adminCard.getByRole('button', { name: '删除' }).click();
@@ -98,6 +115,11 @@ test('平台管理页：移动卡片形态 / 桌面表格形态，名称与代�
 
     const mycfCard = page.getByTestId('platform-card').filter({ hasText: '蚂蚁财富' });
     await expect(mycfCard).toBeVisible();
+    // #1156：去外层套卡后记录卡直接落在布局 16px 内容轴上
+    const mycfBox = await mycfCard.boundingBox();
+    expect(mycfBox).not.toBeNull();
+    expect(mycfBox!.x).toBeCloseTo(16, 0);
+    expect(mycfBox!.x + mycfBox!.width).toBeCloseTo(page.viewportSize()!.width - 16, 0);
     await expectSingleLine(mycfCard.getByTestId('platform-card-name'), '平台卡名称');
     await expectSingleLine(mycfCard.getByTestId('platform-card-meta'), '平台卡代码·类型次行');
     await expect(mycfCard.getByText('MYCF · 第三方平台', { exact: true })).toBeVisible();

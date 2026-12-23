@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useRoleCheck } from "@/hooks/useAuth";
 import LogsContent from "@/components/shared/LogsContent";
+import PageHeader from "@/components/shared/PageHeader";
 import {
   AppearanceCard,
   CalendarSyncCard,
@@ -44,13 +42,11 @@ export default function MobileSettingsSectionPage() {
 
   return (
     <div className="space-y-4">
-      <Button asChild variant="ghost" size="sm" className="-ml-2 text-muted-foreground">
-        <Link href="/m/settings" aria-label="返回设置">
-          <ArrowLeft className="mr-2 h-4 w-4" />
-          返回设置
-        </Link>
-      </Button>
-      <h1 className="text-xl font-semibold leading-7">{meta.title}</h1>
+      <PageHeader
+        variant="mobile"
+        crumbs={[{ href: "/m/settings", label: "设置" }]}
+        title={meta.title}
+      />
       {section === "appearance" && <AppearanceCard />}
       {section === "datasource" && <DataSourceCard />}
       {section === "system" && <SystemInfoCard />}

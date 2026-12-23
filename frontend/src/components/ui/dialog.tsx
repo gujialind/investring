@@ -60,8 +60,10 @@ const DialogContent = React.forwardRef<
           {/* #191 矮视口兜底（对齐 #161 修法）：内层滚动容器限高，内容超高时内部
               滚动，修复长表单弹窗（如编辑交易）矮视口下执行按钮不可达；44rem 上限
               对常规视口无影响。滚动容器与弹层平级——弹层（方案 C 注入 Content 节点）
-              不在本容器内，故不被 overflow 裁剪；Close 按钮在容器外始终可见 */}
-          <div className="grid max-h-[min(calc(100dvh_-_2rem),44rem)] gap-4 overflow-y-auto p-6">
+              不在本容器内，故不被 overflow 裁剪；Close 按钮在容器外始终可见。
+              relative 让 Radix Select 的 BubbleSelect（position:absolute 隐藏原生 select）
+              锚定在本滚动容器内裁剪，避免靠底部 Select 把外层 scrollHeight 撑出双滚动条。 */}
+          <div className="relative grid max-h-[min(calc(100dvh_-_2rem),44rem)] gap-4 overflow-y-auto p-6">
             {children}
           </div>
         </DialogPortalContainerContext.Provider>

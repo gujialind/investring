@@ -60,11 +60,66 @@ test.describe('设置角色门控（#878 L2 Blocker 1）', () => {
       testInfo.project.name !== 'mobile',
       '移动钻取分区仅移动项目（桌面为三 Tab，由跨 UA 映射用例覆盖）',
     );
+    const expectBoxX = async (locator: ReturnType<Page['locator']>, x: number) => {
+      const box = await locator.boundingBox();
+      expect(box, `区块几何盒 x 期望 ${x}`).not.toBeNull();
+      expect(box!.x).toBeCloseTo(x, 0);
+    };
     for (const s of SECTIONS) {
       await page.goto(`/m/settings/${s.key}`);
-      await expect(page.getByRole('link', { name: '返回设置' })).toBeVisible();
+      const back = page.getByRole('link', { name: '返回设置' });
+      await expect(back).toBeVisible();
+      await expect(back).toHaveAttribute('href', '/m/settings');
       await expect(page.getByRole('heading', { level: 1, name: s.title, exact: true })).toBeVisible();
+
+      // #1156 设置与管理批：移动卡片 p-3、日历去内嵌小卡、日志去外层白卡并落 16px 内容轴
+      if (s.key === 'appearance') {
+        const themeSelect = page.getByTestId('theme-select');
+        await expect(themeSelect).toBeVisible();
+        await expect(themeSelect.locator('xpath=..')).toHaveCSS('padding-left', '12px');
+        await expect(themeSelect.locator('xpath=..')).toHaveCSS('padding-top', '0px');
+        await expectBoxX(themeSelect, 16 + 1 + 12);
+      } else if (s.key === 'calendar') {
+        const stats = page.getByTestId('calendar-stats');
+        await expect(stats).toBeVisible();
+        await expect(stats.locator('xpath=..')).toHaveCSS('padding-left', '12px');
+        const tradingValue = stats.getByText('交易日', { exact: true }).locator('xpath=preceding-sibling::div[1]');
+        await expect(tradingValue).toHaveCSS('font-size', '18px');
+        await expectBoxX(stats, 16 + 1 + 12);
+      } else if (s.key === 'logs') {
+        const loginCard = page.getByTestId('login-logs-card');
+        await expect(loginCard).toBeVisible();
+        await expect(loginCard).toHaveJSProperty('tagName', 'SECTION');
+        await expect(loginCard).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expectBoxX(loginCard, 16);
+        // 登录日志在种子/auth.setup 与前置真实登录后必有记录，显式等待表格可见（不用 isVisible 条件分支，避免慢响应下静默跳过断言）
+        const loginTable = loginCard.locator('table');
+        await expect(loginTable).toBeVisible();
+        // #1156 移动宽表目检发现的 CJK 竖排回归门禁：表头单行 nowrap、失败原因表头不被压窄，
+        // 且面板内横滚容器只有共享 Table 自身 wrapper 一个（无外层重复 overflow-x-auto）。
+        const reasonHead = loginTable.locator('th').filter({ hasText: '失败原因' });
+        await expect(reasonHead).toHaveCSS('white-space', 'nowrap');
+        const reasonBox = await reasonHead.boundingBox();
+        expect(reasonBox).not.toBeNull();
+        expect(reasonBox!.height).toBeCloseTo(48, 0);
+        expect(reasonBox!.width).toBeGreaterThan(56);
+        const hScrollDivs = await loginCard.evaluate((el) =>
+          Array.from(el.querySelectorAll('div')).filter((d) => {
+            const ox = getComputedStyle(d).overflowX;
+            return ox === 'auto' || ox === 'scroll';
+          }).length,
+        );
+        expect(hScrollDivs).toBe(1);
+      }
     }
+
+    await page.goto('/m/settings');
+    await expect(page.getByRole('heading', { level: 1, name: '设置', exact: true })).toBeVisible();
+    const generalGroupCard = page.getByRole('heading', { name: '通用', exact: true }).locator('xpath=following-sibling::div[1]');
+    await expect(generalGroupCard).toBeVisible();
+    await expectBoxX(generalGroupCard, 16);
+    const box = await generalGroupCard.boundingBox();
+    expect(box!.width).toBeCloseTo(page.viewportSize()!.width - 32, 0);
   });
 });
 
