@@ -389,6 +389,8 @@ class _SparseNavRow(NamedTuple):
     price_date: date
     unit_price: Any
     accumulated_nav: Any
+    #: 仅 S3 单位末行臂在 include_daily_change 时选取（#1169）；其余臂恒 None。
+    pct_change: Any = None
 
 
 def _coerce_sql_date(value: Any) -> Any:
@@ -434,8 +436,20 @@ def _request_rows_sql(columns, rows, dialect_name, *, prefix="req"):
 def get_product_market_summaries_aggregated(
     db: Session,
     products: Sequence[Product],
+    *,
+    fields: Sequence[str] = SUMMARY_INTERVAL_KEYS,
+    clip_ytd_to_first: bool = False,
+    include_daily_change: bool = False,
 ) -> Dict[Tuple[str, str], dict]:
-    fields = SUMMARY_INTERVAL_KEYS
+    """DB 侧聚合摘要（#1077；#1169 参数化窗口集合 / ytd clip / 日涨跌）。
+
+    缺省参数即产品列表三窗口径（m3/y1/y3、不 clip、无日涨跌），与旧
+    ``get_product_market_summaries`` 逐字段等价；持仓按产品读侧传
+    ``fields=HOLDING_RETURN_KEYS, clip_ytd_to_first=True, include_daily_change=True``
+    （#1169），复用同一 S1/S2/S3 取数与 ``_nav_interval_return``，不存在第二套
+    原因码/舍入。``include_daily_change`` 只让 S3 单位末行臂多取一列 ``pct_change``
+    （每产品 1 行回表），S2 与其余端点臂仍走覆盖索引不回表。
+    """
     summaries = {}
     requests = []
     from app.services.product_service import VIRTUAL_PRODUCT_TYPES
@@ -454,6 +468,8 @@ def get_product_market_summaries_aggregated(
             "return_basis": None,
             "return_as_of": None,
         }
+        if include_daily_change:
+            summaries[key]["daily_change_percent"] = None
         if not virtual:
             requests.append((len(requests), key[0], key[1]))
     if not requests:
@@ -466,7 +482,9 @@ def get_product_market_summaries_aggregated(
             batch_start:batch_start + _AGGREGATED_BATCH_SIZE
         ]
         _aggregate_market_summary_batch(
-            db, dialect_name, batch_requests, request_columns, summaries
+            db, dialect_name, batch_requests, request_columns, summaries,
+            fields=fields, clip_ytd_to_first=clip_ytd_to_first,
+            include_daily_change=include_daily_change,
         )
     return summaries
 
@@ -493,12 +511,19 @@ def _constant_request_arm_sql(
     start_date: date | None = None,
     filter_accumulated: bool = False,
     order_direction: str = "ASC",
+    include_pct_change: bool = False,
+    pad_pct_change: bool = False,
 ):
     """每请求常量臂：按常量索引条件直接排序取一条记录。
 
     参数按分支前缀 + 臂序号命名（c{n}/m{n}/d{n}），由调用方保证同批 SQL 内
     全局唯一；不再生成多行 req 派生表或相关标量子查询，让 MySQL 将日期条件
     作为索引范围边界并在索引顺序上早停。
+
+    ``include_pct_change``（#1169）仅供 S3 单位末行臂取日涨跌：该列不在覆盖
+    索引内，但每产品只取 1 行，回表代价有界；其余臂不得开启以免破坏覆盖。
+    ``pad_pct_change`` 给同批其余 S3 臂补 ``NULL AS pct_change`` 占位——
+    UNION ALL 要求各分支列数一致（SQLite/MySQL 同），占位不产生回表。
     """
     arm_key = f"{prefix}_{index}"
     code_param = f"c{arm_key}"
@@ -516,9 +541,15 @@ def _constant_request_arm_sql(
         )
     if filter_accumulated:
         conditions.append("p2.accumulated_nav IS NOT NULL")
+    if include_pct_change:
+        extra_columns = ", p2.pct_change"
+    elif pad_pct_change:
+        extra_columns = ", NULL AS pct_change"
+    else:
+        extra_columns = ""
     sql = (
         f"SELECT {rid} AS rid, {label_sql}, p2.id, p2.price_date, "
-        f"p2.unit_price, p2.accumulated_nav "
+        f"p2.unit_price, p2.accumulated_nav{extra_columns} "
         f"FROM price_record AS p2 WHERE {' AND '.join(conditions)} "
         f"ORDER BY p2.price_date {order_direction} LIMIT 1"
     )
@@ -570,6 +601,8 @@ def _endpoint_branch_sql(
     role: int,
     first: bool,
     filter_accumulated: bool,
+    include_pct_change: bool = False,
+    pad_pct_change: bool = False,
 ):
     """S3 单端点分支：每请求一条常量臂，按日期索引正/反向取端点或单位末行。"""
     direction = "ASC" if first else "DESC"
@@ -587,6 +620,8 @@ def _endpoint_branch_sql(
             start_date=None,
             filter_accumulated=filter_accumulated,
             order_direction=direction,
+            include_pct_change=include_pct_change,
+            pad_pct_change=pad_pct_change,
         )
         arms.append(arm_sql)
         params.update(arm_params)
@@ -604,8 +639,11 @@ def _aggregate_market_summary_batch(
     requests: Sequence[Tuple[int, str, str]],
     request_columns,
     summaries: Dict[Tuple[str, str], dict],
+    *,
+    fields: Sequence[str] = SUMMARY_INTERVAL_KEYS,
+    clip_ytd_to_first: bool = False,
+    include_daily_change: bool = False,
 ) -> None:
-    fields = SUMMARY_INTERVAL_KEYS
     s1_sql, s1_params = _request_rows_sql(request_columns, requests, dialect_name)
     # unit_price 自迁移 0017 起 NOT NULL，因此行数（COUNT(price_date)）即单位序列长度，
     # MAX(price_date) 即单位末日；避免读取不在覆盖索引内的 unit_price 列。
@@ -696,7 +734,8 @@ def _aggregate_market_summary_batch(
         for row in s2_rows:
             rid = int(row.rid)
             parsed = _SparseNavRow(
-                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav
+                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav,
+                getattr(row, "pct_change", None),
             )
             sparse_rows_by_rid.setdefault(rid, {})[parsed.price_date] = parsed
 
@@ -717,6 +756,7 @@ def _aggregate_market_summary_batch(
                 role=role,
                 first=first,
                 filter_accumulated=filter_accumulated,
+                pad_pct_change=include_daily_change,
             )
             s3_parts.append(branch_sql)
             s3_params.update(branch_params)
@@ -728,6 +768,7 @@ def _aggregate_market_summary_batch(
             role=2,
             first=False,
             filter_accumulated=False,
+            include_pct_change=include_daily_change,
         )
         s3_parts.append(branch_sql)
         s3_params.update(branch_params)
@@ -736,7 +777,8 @@ def _aggregate_market_summary_batch(
         for row in s3_rows:
             rid = int(row.rid)
             parsed = _SparseNavRow(
-                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav
+                _coerce_sql_date(row.price_date), row.unit_price, row.accumulated_nav,
+                getattr(row, "pct_change", None),
             )
             if int(row.role) == 2:
                 latest_unit_by_rid[rid] = parsed
@@ -759,6 +801,13 @@ def _aggregate_market_summary_batch(
                 latest_value_date=latest_unit.price_date,
                 value_basis=value_basis,
             )
+            if include_daily_change:
+                # 日涨跌取单位末行 pct_change（#1169，与旧路径 unit_records[-1] 同口径）：
+                # 平盘 0.0 是真实值，缺值保持 None，不伪造。
+                summary["daily_change_percent"] = (
+                    float(latest_unit.pct_change)
+                    if latest_unit.pct_change is not None else None
+                )
         selected_by_date = sparse_rows_by_rid.get(rid, {})
         records = [selected_by_date[day] for day in sorted(selected_by_date)]
         interval_returns = {}
@@ -769,7 +818,7 @@ def _aggregate_market_summary_batch(
                     records,
                     window_start(latest_date, field),
                     column=column,
-                    clip_to_first=False,
+                    clip_to_first=clip_ytd_to_first and field == "ytd",
                 )
             else:
                 value, reason = None, REASON_MISSING

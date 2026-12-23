@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""#1077 产品收益排序缓存的 MySQL 8.4 可复现基准（验证脚本，不被 app/ 运行时导入）。
+"""#1077 产品收益排序缓存 / #1169 持仓按产品聚合的 MySQL 8.4 可复现基准。
+
+（验证脚本，不被 app/ 运行时导入。）
 
 前置：目标库已 ``python -m app.bootstrap prepare`` 到最新迁移（含 0033），账号有
 CREATE/DELETE/INSERT/SELECT 权限。seed 只清理/写入 ``BENCH%`` 前缀的产品、净值与
-一个 ``BENCH_ADMIN`` 用户，不触碰其他数据，但仍建议使用专用基准库。
+一个 ``BENCH_ADMIN`` 用户（``--with-portfolio`` 另含 ``BENCH_PORT`` 组合/平台/持仓
+快照），不触碰其他数据，但仍建议使用专用基准库。
 
 用法（从仓库根，DATABASE_URL 指向基准库）：
   export DATABASE_URL='mysql+pymysql://USER:PASSWORD@127.0.0.1:3306/ir_bench?charset=utf8mb4'
@@ -11,10 +14,15 @@ CREATE/DELETE/INSERT/SELECT 权限。seed 只清理/写入 ``BENCH%`` 前缀的�
   python backend/scripts/bench_product_sort_cache.py service --cold 30 --hot 100
   # 另起 uvicorn（同 DATABASE_URL 与 PRODUCT_SUMMARY_CACHE_ENABLED=true）后：
   python backend/scripts/bench_product_sort_cache.py http --base-url http://127.0.0.1:8000 --hot 100
+  # #1169 持仓形态（PORT005 同形态：45 只 × 约 2257 行）：
+  python backend/scripts/bench_product_sort_cache.py seed --products 45 --days 2257 --with-portfolio
+  python backend/scripts/bench_product_sort_cache.py holdings --cold 10 --hot 50
 
 service 模式走真实 router 同款依赖：_consistent_read_session + SET TRANSACTION READ
-ONLY + product_service.get_product_page；用 SQLAlchemy 事件统计真实 SQL 条数。
-脚本强制 DEBUG=false（关闭 SQL echo，避免日志 I/O 污染计时）与缓存开关开启。
+ONLY + product_service.get_product_page；holdings 模式同款快照接线 +
+holding_aggregation_service.aggregate_holdings_by_product（五档逐档计时）。
+用 SQLAlchemy 事件统计真实 SQL 条数。脚本强制 DEBUG=false（关闭 SQL echo，避免
+日志 I/O 污染计时）与缓存开关开启。
 """
 from __future__ import annotations
 
@@ -25,6 +33,7 @@ import statistics
 import sys
 import time
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -46,10 +55,20 @@ from sqlalchemy import event  # noqa: E402
 
 from app.database import _consistent_read_session, engine  # noqa: E402
 from app.models.investor import Investor  # noqa: E402
+from app.models.platform import Platform  # noqa: E402
+from app.models.portfolio import Portfolio  # noqa: E402
+from app.models.portfolio_position import PortfolioPosition  # noqa: E402
+from app.models.portfolio_value_snapshot import PortfolioValueSnapshot  # noqa: E402
 from app.models.price_record import PriceRecord  # noqa: E402
 from app.models.product import Product  # noqa: E402
 from app.services import product_service  # noqa: E402
-from app.services.product_summary_cache import get_summary_cache, reset_summary_cache  # noqa: E402
+from app.services.holding_aggregation_service import aggregate_holdings_by_product  # noqa: E402
+from app.services.product_summary_cache import (  # noqa: E402
+    get_holding_summary_cache,
+    get_summary_cache,
+    reset_holding_summary_cache,
+    reset_summary_cache,
+)
 from app.services.read_model_version_service import bump_version  # noqa: E402
 from app.utils.security import get_password_hash  # noqa: E402
 
@@ -57,6 +76,8 @@ from app.utils.security import get_password_hash  # noqa: E402
 ADMIN_CODE = "BENCH_ADMIN"
 ADMIN_PASSWORD = "bench-admin-2026"
 CODE_PREFIX = "BENCH"
+PORTFOLIO_CODE = "BENCH_PORT"
+PLATFORM_CODE = "BENCH_PLAT"
 
 
 class SqlCollector:
@@ -125,7 +146,15 @@ def seed(args) -> None:
     try:
         like = f"{CODE_PREFIX}%"
         db.query(PriceRecord).filter(PriceRecord.product_code.like(like)).delete(synchronize_session=False)
+        db.query(PortfolioPosition).filter(
+            PortfolioPosition.portfolio_code == PORTFOLIO_CODE
+        ).delete(synchronize_session=False)
+        db.query(PortfolioValueSnapshot).filter(
+            PortfolioValueSnapshot.portfolio_code == PORTFOLIO_CODE
+        ).delete(synchronize_session=False)
         db.query(Product).filter(Product.code.like(like)).delete(synchronize_session=False)
+        db.query(Portfolio).filter(Portfolio.code == PORTFOLIO_CODE).delete(synchronize_session=False)
+        db.query(Platform).filter(Platform.code == PLATFORM_CODE).delete(synchronize_session=False)
         admin = db.query(Investor).filter(Investor.code == ADMIN_CODE).first()
         if admin is None:
             admin = Investor(code=ADMIN_CODE, name="基准管理员", role="admin")
@@ -145,6 +174,7 @@ def seed(args) -> None:
 
         total_rows = 0
         batch: list[dict] = []
+        final_navs: dict[str, float] = {}
         started = time.perf_counter()
         for i in range(args.products):
             code = f"{CODE_PREFIX}{i:04d}"
@@ -186,11 +216,39 @@ def seed(args) -> None:
                     db.commit()
                     total_rows += len(batch)
                     batch.clear()
+            final_navs[code] = nav
             db.commit()
         if batch:
             db.bulk_insert_mappings(PriceRecord, batch)
             db.commit()
             total_rows += len(batch)
+        if args.with_portfolio:
+            # #1169 持仓形态：BENCH_PORT 持有全部 BENCH 产品（最新种子日快照），
+            # 与生产 PORT005「45 只可见非现金持仓」同形态（--products 45）。
+            db.add(Portfolio(
+                code=PORTFOLIO_CODE, name="基准组合", status="active", kind="nav",
+            ))
+            db.add(Platform(code=PLATFORM_CODE, name="基准平台", platform_type="第三方平台"))
+            db.flush()
+            total_mv = 0.0
+            for code, nav in final_navs.items():
+                mv = round(100.0 * nav, 4)
+                total_mv += mv
+                db.add(PortfolioPosition(
+                    portfolio_code=PORTFOLIO_CODE, platform_code=PLATFORM_CODE,
+                    product_code=code, market="CN_OTC", snapshot_date=days[-1],
+                    shares=Decimal("100"), cost_price=Decimal("1.0"),
+                    unit_price=Decimal(str(round(nav, 4))),
+                    market_value=Decimal(str(mv)),
+                ))
+            db.add(PortfolioValueSnapshot(
+                portfolio_code=PORTFOLIO_CODE, snapshot_date=days[-1],
+                total_value=Decimal(str(round(total_mv, 4))),
+                total_shares=Decimal(str(round(total_mv, 4))),
+                unit_price=Decimal("1.0"),
+            ))
+            db.commit()
+            print(f"portfolio={PORTFOLIO_CODE} positions={len(final_navs)} snapshot_date={days[-1]}")
         bump_version(db)
         db.commit()
         elapsed = time.perf_counter() - started
@@ -207,8 +265,8 @@ def service_once(collector: SqlCollector, *, cold: bool) -> tuple[float, int, in
     started = time.perf_counter()
     with _consistent_read_session() as db:
         # 与 routers/products.py 的收益排序入口一致；MySQL 上会发 SET TRANSACTION READ ONLY。
-        from app.database import begin_products_read_snapshot
-        begin_products_read_snapshot(db)
+        from app.database import begin_consistent_read_snapshot
+        begin_consistent_read_snapshot(db)
         query = db.query(Product).filter(
             Product.product_type.notin_(product_service.VIRTUAL_PRODUCT_TYPES)
         )
@@ -293,12 +351,64 @@ def http_bench(args) -> None:
     print_timing("HTTP_HOT", times)
 
 
+def holdings_once(collector: SqlCollector, *, cold: bool, return_period: str) -> tuple[float, int, dict]:
+    if cold:
+        reset_holding_summary_cache()
+    collector.reset()
+    started = time.perf_counter()
+    with _consistent_read_session() as db:
+        # 与 routers/positions.py 的 holdings/by-product 入口一致（#1169）。
+        from app.database import begin_consistent_read_snapshot
+        begin_consistent_read_snapshot(db)
+        result = aggregate_holdings_by_product(
+            db, PORTFOLIO_CODE, return_period=return_period
+        )
+        products_len = len(result["products"])
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return elapsed_ms, products_len, collector.summary()
+
+
+def holdings_bench(args) -> None:
+    collector = SqlCollector()
+    periods = args.periods.split(",")
+    for period in periods:
+        cold_ms: list[float] = []
+        cold_sql = None
+        cold_counts = []
+        for i in range(args.cold):
+            ms, n, sql = holdings_once(collector, cold=True, return_period=period)
+            cold_ms.append(ms)
+            cold_counts.append(sql["by_kind"].get("price", 0))
+            if i == 0:
+                cold_sql = sql
+        print(f"[{period}] COLD n={n}")
+        print_timing(f"[{period}] COLD", cold_ms)
+        print(f"[{period}] cold_price_sql_counts=", sorted(set(cold_counts)), "first_sql=", cold_sql)
+
+        for _ in range(max(3, args.warmup)):
+            holdings_once(collector, cold=False, return_period=period)
+        hot_ms: list[float] = []
+        hot_price_sql = []
+        hot_sql = None
+        for i in range(args.hot):
+            ms, n, sql = holdings_once(collector, cold=False, return_period=period)
+            hot_ms.append(ms)
+            hot_price_sql.append(sql["by_kind"].get("price", 0))
+            if i == args.hot - 1:
+                hot_sql = sql
+        print_timing(f"[{period}] HOT ", hot_ms)
+        print(f"[{period}] hot_price_sql_counts=", sorted(set(hot_price_sql)), "last_sql=", hot_sql)
+    print("holding_cache_stats=", get_holding_summary_cache().stats)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_seed = sub.add_parser("seed")
     p_seed.add_argument("--products", type=int, default=134)
     p_seed.add_argument("--days", type=int, default=2500)
+    p_seed.add_argument("--with-portfolio", action="store_true",
+                        help="另建 BENCH_PORT 组合持有全部基准产品（#1169 holdings 模式前置）")
     p_seed.set_defaults(func=seed)
 
     p_service = sub.add_parser("service")
@@ -312,6 +422,13 @@ def main() -> None:
     p_http.add_argument("--hot", type=int, default=100)
     p_http.add_argument("--warmup", type=int, default=5)
     p_http.set_defaults(func=http_bench)
+
+    p_holdings = sub.add_parser("holdings")
+    p_holdings.add_argument("--cold", type=int, default=10)
+    p_holdings.add_argument("--hot", type=int, default=50)
+    p_holdings.add_argument("--warmup", type=int, default=3)
+    p_holdings.add_argument("--periods", default="m1,m3,y1,y3,ytd")
+    p_holdings.set_defaults(func=holdings_bench)
 
     args = parser.parse_args()
     args.func(args)

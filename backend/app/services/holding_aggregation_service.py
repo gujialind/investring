@@ -28,6 +28,11 @@
   平台-产品三粒度；**默认最新日路径**无当日组合市值快照时降级为 None（前端按
   可空占位渲染），显式快照日不降级、`NOT_FOUND` 上抛（#672），
   `INVALID_AMOUNT` 等存量数据错误不吞。
+- 产品业绩区间收益（#992/#1169）：可见非现金产品经 DB 侧聚合五档摘要
+  （m1/m3/y1/y3/ytd，ytd clip 到本年首个有价日）+ 日涨跌，走结果缓存编排
+  `get_cached_holding_summaries`，不再物化全历史净值；窗口锚点/原因码/舍入与
+  产品列表同源（复用 `_nav_interval_return`），变体键按 DB 等值合并并回填
+  请求原键（#1077 D5 同构，持仓侧签认范围见 issue #1169）。
 - 过滤规则只隐藏卡，不改变合计基数：被过滤行的市值仍留在
   `total_market_value` 与平台市值里（防御性过滤的残差口径）。
 - 读侧不做量化：金额型累加保持 Decimal（`daily_profit`、现金收益与事件加回
@@ -44,7 +49,6 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.constants.return_periods import HOLDING_RETURN_KEYS
 from app.models.asset_classification import AssetClassification
 from app.models.platform import Platform
 from app.models.portfolio import Portfolio
@@ -52,8 +56,8 @@ from app.models.portfolio_position import PortfolioPosition
 from app.models.product import Product
 from app.services.cumulative_profit_service import compute_cumulative_profits
 from app.services.exceptions import NotFoundError
-from app.services.market_data_service import get_product_market_summaries
 from app.services.position_service import compute_derived_fields
+from app.services.product_summary_cache import get_cached_holding_summaries
 from app.utils.product_code import display_code
 
 logger = logging.getLogger(__name__)
@@ -414,17 +418,18 @@ def aggregate_holdings_by_product(
     products.sort(key=lambda p: (p["market_value"], p["product_code"], p["market"]),
                   reverse=True)
     # 产品业绩与投资人的持有/累计收益完全分栏（#992）：只对可见的非现金产品取
-    # 最新行情；查询批量化，锚点与原因码复用产品列表/详情的同一单点。
+    # 最新行情。#1169 起经 DB 侧聚合五档摘要（复用 #1077 S1/S2/S3 取数与
+    # _nav_interval_return）+ 结果缓存编排入口，不再物化全历史；窗口锚点、
+    # 原因码与舍入与产品列表/详情同源，变体键按 DB 等值合并并回填请求原键。
     market_products = [
         meta["product_map"][(p["product_code"], p["market"])]
         for p in products
         if p.get("cash_amount") is None
         and (p["product_code"], p["market"]) in meta["product_map"]
     ]
-    market_summaries = get_product_market_summaries(
-        db, market_products, fields=HOLDING_RETURN_KEYS,
-        clip_ytd_to_first=True, include_daily_change=True,
-    ) if market_products else {}
+    market_summaries = (
+        get_cached_holding_summaries(db, market_products) if market_products else {}
+    )
     for p in products:
         summary = market_summaries.get((p["product_code"], p["market"]))
         if p.get("cash_amount") is not None:

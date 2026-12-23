@@ -1,3 +1,4 @@
+import re
 from contextlib import contextmanager
 
 from fastapi import Request
@@ -41,6 +42,7 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 _INCOME_SORT_VALUES = ("return_desc", "return_asc")
 _CONSISTENT_READ_FLAG = "products_read_consistent_snapshot"
+_HOLDINGS_BY_PRODUCT_PATH = "/api/positions/portfolio/{portfolio_code}/holdings/by-product"
 
 
 def _is_income_sorted_products_request(request: Request) -> bool:
@@ -51,6 +53,28 @@ def _is_income_sorted_products_request(request: Request) -> bool:
     if path.rstrip("/") != "/api/products":
         return False
     return request.query_params.get("sort") in _INCOME_SORT_VALUES
+
+
+def _is_holdings_by_product_request(request: Request) -> bool:
+    """#1169：组合详情页按产品视图（五档收益聚合取数）同样需要一致读快照。
+
+    路由模板兼容两种形态：完整挂载路径与 include_router 前的相对路径
+    （不同 FastAPI 版本 scope["route"].path 口径不同）；无 route 或模板
+    不识别时按实际 URL 形态兜底（组合码段不含 `/`）。
+    by-platform 视图不取行情摘要，不在本判定内。
+    """
+    if request.method != "GET":
+        return False
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    if path and path.rstrip("/") in (
+        _HOLDINGS_BY_PRODUCT_PATH,
+        "/portfolio/{portfolio_code}/holdings/by-product",
+    ):
+        return True
+    return re.fullmatch(
+        r"/api/positions/portfolio/[^/]+/holdings/by-product/?", request.url.path
+    ) is not None
 
 
 @contextmanager
@@ -76,7 +100,13 @@ def _consistent_read_session(bind_engine=None):
         connection.close()
 
 
-def begin_products_read_snapshot(db: Session) -> None:
+def begin_consistent_read_snapshot(db: Session) -> None:
+    """首次 DB 查询前建立本次请求的只读一致快照（#1077 产品列表 / #1169 持仓按产品）。
+
+    只对 `_consistent_read_session` 标记过的会话（MySQL RR）生效；SQLite 或未标记
+    会话为 no-op。commit 结束会话可能已开启的隐式事务，`SET TRANSACTION READ ONLY`
+    作用于下一个事务，使本次请求的全部读取（含缓存版本读）共用同一 RR 快照。
+    """
     if not db.info.get(_CONSISTENT_READ_FLAG):
         return
     db.commit()
@@ -84,7 +114,7 @@ def begin_products_read_snapshot(db: Session) -> None:
 
 
 def get_db(request: Request):
-    if _is_income_sorted_products_request(request):
+    if _is_income_sorted_products_request(request) or _is_holdings_by_product_request(request):
         with _consistent_read_session() as db:
             yield db
         return

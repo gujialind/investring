@@ -5,7 +5,7 @@ from typing import List, Optional
 from datetime import date
 from decimal import Decimal
 from app.constants.return_periods import HoldingReturnPeriod
-from app.database import get_db
+from app.database import begin_consistent_read_snapshot, get_db
 from app.models.asset_classification import AssetClassification
 from app.models.platform import Platform
 from app.models.portfolio_position import PortfolioPosition
@@ -231,6 +231,9 @@ def get_holdings_by_product(
     与入参一致（#672）。
     口径（过滤/在途/降级/部分和置 None）见 holding_aggregation_service 模块 docstring。
     """
+    # #1169：首次 DB 查询前建立 RR 只读一致快照（MySQL；SQLite no-op），持仓行/
+    # 派生字段/累计收益/行情聚合与缓存版本读共用同一快照，不与交错写入混合。
+    begin_consistent_read_snapshot(db)
     result = aggregate_holdings_by_product(
         db, portfolio_code, snapshot_date, return_period=return_period
     )

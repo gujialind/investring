@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import TextClause
 
+from app.constants.return_periods import HOLDING_RETURN_KEYS
 from app.models import PriceRecord, Product
 from app.services import market_data_service
 from app.services.market_data_service import (
@@ -594,6 +595,257 @@ def test_product_count_compound_select_boundaries(test_db, monkeypatch):
         assert summaries == _legacy(test_db, population)
 
 
+# ---------------------------------------------------------------------------
+# #1169 持仓五档形状：fields=HOLDING_RETURN_KEYS + ytd clip + 日涨跌
+# ---------------------------------------------------------------------------
+
+
+def _legacy_holdings(db, products):
+    return get_product_market_summaries(
+        db, products, fields=HOLDING_RETURN_KEYS,
+        clip_ytd_to_first=True, include_daily_change=True,
+    )
+
+
+def _aggregated_holdings(db, products):
+    return get_product_market_summaries_aggregated(
+        db, products, fields=HOLDING_RETURN_KEYS,
+        clip_ytd_to_first=True, include_daily_change=True,
+    )
+
+
+def _assert_holdings_matches_legacy(db, product):
+    old = _legacy_holdings(db, [product])[(product.code, product.market)]
+    new = _aggregated_holdings(db, [product])[(product.code, product.market)]
+    assert new == old
+    return new
+
+
+def _prices_with_pct(db, product, rows):
+    """rows: (day, unit, accumulated|None, pct|None)。"""
+    db.add_all([
+        PriceRecord(
+            product_code=product.code,
+            market=product.market,
+            price_date=day,
+            unit_price=Decimal(str(unit)),
+            accumulated_nav=Decimal(str(acc)) if acc is not None else None,
+            pct_change=Decimal(str(pct)) if pct is not None else None,
+            source="test",
+        )
+        for day, unit, acc, pct in rows
+    ])
+    db.flush()
+
+
+@pytest.mark.parametrize("market", ["CN_OTC", "CN_EXCHANGE", "HK_MUTUAL"])
+@pytest.mark.parametrize("shape", ["all_accum", "all_null", "partial_null"])
+def test_holding_five_windows_clip_daily_change_match_legacy(test_db, market, shape):
+    product = _product(test_db, code="HOLD5", market=market)
+    base_rows = [
+        (date(2022, 11, 30), "9", "2", None),
+        (date(2022, 12, 1), "1.1", "2.5", None),
+        (date(2024, 12, 1), "2", "3", None),
+        (date(2025, 9, 1), "2.2", "4", 0.5),
+        (date(2025, 12, 1), "3", "6", None),
+        (date(2026, 1, 2), "3.3", "6.6", None),
+        (date(2026, 2, 1), "3.6", "7.2", None),
+        (date(2026, 3, 1), "4", "8", 1.2345),
+    ]
+    rows = []
+    for index, (day, unit, acc, pct) in enumerate(base_rows):
+        if shape == "all_null":
+            acc = None
+        elif shape == "partial_null" and index in (3, 6):
+            acc = None
+        rows.append((day, unit, acc, pct))
+    _prices_with_pct(test_db, product, rows)
+
+    summary = _assert_holdings_matches_legacy(test_db, product)
+    assert set(summary["interval_returns"]) == set(HOLDING_RETURN_KEYS)
+    assert summary["daily_change_percent"] == 1.2345
+    assert summary["latest_value"] == 4.0
+    assert summary["latest_value_date"] == date(2026, 3, 1)
+    if shape == "all_null":
+        assert summary["return_basis"] == (
+            "price" if market == "CN_EXCHANGE" else "unit"
+        )
+        # 单位口径：ytd = 4/3.3 − 1（本年首个有价日 2026-01-02 起算）
+        assert summary["interval_returns"]["ytd"] == 21.2121
+        assert summary["interval_returns"]["m1"] == 11.1111
+    elif shape == "all_accum":
+        assert summary["return_basis"] == "accumulated"
+        assert summary["interval_returns"] == {
+            "m1": 11.1111, "m3": 33.3333, "y1": 100.0,
+            "y3": 166.6667, "ytd": 21.2121,
+        }
+        assert summary["return_reasons"] == dict.fromkeys(HOLDING_RETURN_KEYS)
+    else:
+        # 部分 NULL（2025-09-01 / 2026-02-01 累计为空）：仍累计口径（6/8 ≥ 一半），
+        # 窗口基准落在非空子集上——m1 基准即最新日 → 历史不足；y1 基准退到 2025-12-01。
+        assert summary["return_basis"] == "accumulated"
+        assert summary["interval_returns"]["m1"] is None
+        assert summary["return_reasons"]["m1"] == "history_insufficient"
+        assert summary["interval_returns"]["y1"] == 33.3333
+        assert summary["interval_returns"]["ytd"] == 21.2121
+
+
+def test_holding_ytd_clips_for_new_product_within_year(test_db):
+    product = _product(test_db, code="HOLD_NEW")
+    _prices_with_pct(test_db, product, [
+        (date(2026, 1, 2), "2", "2", None),
+        (date(2026, 12, 1), "2.4", "2.4", 0.0),
+    ])
+    summary = _assert_holdings_matches_legacy(test_db, product)
+    # 本年新成立：ytd clip 到首条记录（#637 L2 S3 同口径），不得占位
+    assert summary["interval_returns"]["ytd"] == 20.0
+    assert summary["return_reasons"]["ytd"] is None
+    # 平盘 0.0 是真实日涨跌，不折成 None
+    assert summary["daily_change_percent"] == 0.0
+    # m1 窗口起点晚于首条记录且基准即最新日 → 历史不足（clip 只作用 ytd）
+    assert summary["interval_returns"]["m1"] is None
+    assert summary["return_reasons"]["m1"] == "history_insufficient"
+
+
+def test_holding_ytd_not_clipped_when_history_precedes_year(test_db):
+    product = _product(test_db, code="HOLD_OLD")
+    _prices_with_pct(test_db, product, [
+        (date(2022, 6, 1), "1", "2", None),
+        (date(2024, 6, 1), "1.5", "3", None),
+        (date(2026, 3, 1), "2", "4", None),
+    ])
+    summary = _assert_holdings_matches_legacy(test_db, product)
+    # 首条记录早于本年：ytd 基准取本年首条（=最新日）→ 历史不足，不得 clip 到 2022
+    assert summary["interval_returns"]["ytd"] is None
+    assert summary["return_reasons"]["ytd"] == "history_insufficient"
+    assert summary["interval_returns"]["y3"] == 33.3333
+
+
+def test_holding_daily_change_tracks_unit_latest_not_accum_latest(test_db):
+    product = _product(test_db, code="HOLD_DC")
+    _prices_with_pct(test_db, product, [
+        (date(2024, 12, 1), "1", "2", None),
+        (date(2025, 12, 1), "2", "4", None),
+        (date(2026, 1, 2), "3", None, 2.5),
+    ])
+    summary = _assert_holdings_matches_legacy(test_db, product)
+    # 最新单位行累计为 NULL：日涨跌取单位末行，收益截止日仍是累计末日
+    assert summary["daily_change_percent"] == 2.5
+    assert summary["latest_value_date"] == date(2026, 1, 2)
+    assert summary["return_as_of"] == date(2025, 12, 1)
+    assert summary["return_basis"] == "accumulated"
+
+    missing = _product(test_db, code="HOLD_DC_NONE")
+    _prices_with_pct(test_db, missing, [
+        (date(2024, 12, 1), "1", "2", None),
+        (date(2025, 12, 1), "2", "4", None),
+    ])
+    assert _assert_holdings_matches_legacy(test_db, missing)["daily_change_percent"] is None
+
+
+def test_holding_sparse_calls_reuse_nav_interval_return_with_ytd_clip(test_db, monkeypatch):
+    product = _product(test_db, code="HOLD_SPARSE")
+    _prices_with_pct(test_db, product, [
+        (date(2022, 1, 1), "1", "2", None),
+        (date(2024, 12, 2), "2", "4", None),
+        (date(2025, 9, 2), "2.2", "5", None),
+        (date(2025, 12, 1), "2.5", "6", None),
+        (date(2026, 2, 1), "3", "7", 0.1),
+    ])
+    expected = _legacy_holdings(test_db, [product])[(product.code, product.market)]
+    calls = []
+    original = market_data_service._nav_interval_return
+
+    def spy(records, start, *, column, clip_to_first=False):
+        calls.append({
+            "dates": [row.price_date for row in records],
+            "start": start,
+            "clip_to_first": clip_to_first,
+        })
+        return original(records, start, column=column, clip_to_first=clip_to_first)
+
+    monkeypatch.setattr(market_data_service, "_nav_interval_return", spy)
+    summary = _aggregated_holdings(test_db, [product])[(product.code, product.market)]
+    assert summary == expected
+    assert len(calls) == 5
+    for call in calls:
+        assert call["dates"] == sorted(set(call["dates"]))
+        assert len(call["dates"]) <= 7  # 首末 + 五窗取点，去重后有界
+    ytd_calls = [c for c in calls if c["start"] == date(2026, 1, 1)]
+    assert len(ytd_calls) == 1 and ytd_calls[0]["clip_to_first"] is True
+    assert all(c["clip_to_first"] is False for c in calls if c["start"] != date(2026, 1, 1))
+
+
+def test_holding_virtual_and_empty_shapes_include_daily_change_key(test_db):
+    db = Mock(spec=Session)
+    db.execute.side_effect = AssertionError("virtual products must not query prices")
+    virtual = [
+        Product(code="CASH", market="", product_type="CASH"),
+        Product(code="IN_TRANSIT_BUY", market="", product_type="IN_TRANSIT"),
+    ]
+    assert _aggregated_holdings(db, []) == {}
+    summaries = _aggregated_holdings(db, virtual)
+    for summary in summaries.values():
+        assert summary == {
+            "latest_value": None,
+            "latest_value_date": None,
+            "value_basis": None,
+            "interval_returns": dict.fromkeys(HOLDING_RETURN_KEYS),
+            "return_reasons": dict.fromkeys(HOLDING_RETURN_KEYS, "not_applicable"),
+            "return_basis": None,
+            "return_as_of": None,
+            "daily_change_percent": None,
+        }
+    db.execute.assert_not_called()
+
+    missing = _product(test_db, code="HOLD_EMPTY")
+    summary = _assert_holdings_matches_legacy(test_db, missing)
+    assert summary["return_reasons"] == dict.fromkeys(HOLDING_RETURN_KEYS, "missing")
+    assert summary["daily_change_percent"] is None
+
+
+def test_holding_query_and_row_bounds_for_portfolio_population(test_db, monkeypatch):
+    """PORT005 同形态（45 只 × 600 行，三覆盖率形态）：SELECT ≤3、行数 ≤10K、逐字段等价。"""
+    total_products = 45
+    history_len = 600
+    products = []
+    base_day = date(2024, 1, 1)
+    for index in range(total_products):
+        market = "CN_EXCHANGE" if index % 3 == 0 else "CN_OTC"
+        product = _product(test_db, code=f"HOLDP{index:03d}", market=market)
+        products.append(product)
+        rows = []
+        for day_index in range(history_len):
+            unit = Decimal("1") + Decimal(day_index) / Decimal("10000")
+            shape = index % 3
+            has_accum = (
+                True if shape == 0
+                else False if shape == 1
+                else 60 <= day_index < history_len - 60
+            )
+            rows.append({
+                "product_code": product.code,
+                "market": product.market,
+                "price_date": base_day + timedelta(days=day_index),
+                "unit_price": unit,
+                "accumulated_nav": unit if has_accum else None,
+                "pct_change": Decimal("0.0100"),
+                "source": "test",
+            })
+        test_db.bulk_insert_mappings(PriceRecord, rows)
+    test_db.flush()
+
+    recorder = _ExecuteRecorder()
+    recorder.install(monkeypatch, test_db)
+    for population in (products[:1], products[:10], products):
+        recorder.reset()
+        summaries = _aggregated_holdings(test_db, population)
+        assert len(summaries) == len(population)
+        assert 1 <= len(recorder.statements) <= 3
+        assert sum(recorder.returned_rows) <= 10 * len(population)
+        assert summaries == _legacy_holdings(test_db, population)
+
+
 @pytest.mark.dialect
 class TestAggregatedMysqlDialect:
     def _mysql_only(self, db):
@@ -759,7 +1011,7 @@ class TestAggregatedMysqlDialect:
             writer.commit()
             def fresh_read():
                 with database._consistent_read_session(read_engine) as db:
-                    database.begin_products_read_snapshot(db)
+                    database.begin_consistent_read_snapshot(db)
                     return _aggregated(db, [read_product])[(code, "CN_OTC")]
 
             before = fresh_read()
@@ -796,7 +1048,7 @@ class TestAggregatedMysqlDialect:
             event.listen(read_engine, "before_cursor_execute", record)
             try:
                 with database._consistent_read_session(read_engine) as db:
-                    database.begin_products_read_snapshot(db)
+                    database.begin_consistent_read_snapshot(db)
                     during = _aggregated(db, [read_product])[(code, "CN_OTC")]
             finally:
                 event.remove(read_engine, "after_cursor_execute", after_execute)
@@ -832,3 +1084,77 @@ class TestAggregatedMysqlDialect:
                 cleanup.close()
                 writer.close()
                 read_engine.dispose()
+
+    def test_holding_variant_keys_merge_and_return_request_key(self, test_db):
+        """#1169 持仓形状沿用 #1077 D5 同构行为：变体键不再 KeyError→500。"""
+        self._mysql_only(test_db)
+        product = _product(test_db, code="HOLDKEYCAFE", market="CN_OTC")
+        test_db.add_all([
+            PriceRecord(
+                product_code="holdkeycafe", market="cn_otc",
+                price_date=date(2024, 12, 1),
+                unit_price=Decimal("2"), accumulated_nav=Decimal("4"),
+                pct_change=Decimal("0.5"), source="test",
+            ),
+            PriceRecord(
+                product_code="HOLDKEYCAFE ", market="CN_OTC ",
+                price_date=date(2025, 12, 1),
+                unit_price=Decimal("3"), accumulated_nav=Decimal("6"),
+                pct_change=Decimal("1.0"), source="test",
+            ),
+            PriceRecord(
+                product_code="HOLDKEYCAFÉ", market="CN_OTC",
+                price_date=date(2026, 1, 2),
+                unit_price=Decimal("4"), accumulated_nav=Decimal("8"),
+                pct_change=Decimal("2.0"), source="test",
+            ),
+        ])
+        test_db.flush()
+
+        summaries = _aggregated_holdings(test_db, [product])
+        summary = summaries[(product.code, product.market)]
+        assert summary["latest_value"] == 4.0
+        assert summary["latest_value_date"] == date(2026, 1, 2)
+        assert summary["daily_change_percent"] == 2.0
+        assert summary["interval_returns"]["y1"] == 33.3333
+        # ytd 窗口内首条即最新日 → 历史不足（clip 不改变该判定）
+        assert summary["interval_returns"]["ytd"] is None
+        assert summary["return_reasons"]["ytd"] == "history_insufficient"
+        assert summary["return_basis"] == "accumulated"
+        with pytest.raises(KeyError):
+            _legacy_holdings(test_db, [product])
+
+    def test_holding_s3_arms_pad_pct_change_and_keep_column_parity(self, test_db):
+        self._mysql_only(test_db)
+        product = _product(test_db, code="HOLDPAD001", market="CN_OTC")
+        _prices_with_pct(test_db, product, [
+            (date(2024, 12, 1), "1", "2", None),
+            (date(2025, 12, 1), "2", "4", None),
+            (date(2026, 1, 2), "3", "6", 1.5),
+        ])
+        # 直接检查 SQL 形态：role 0/1 臂 NULL 占位、role 2 臂取真实列，列数一致。
+        s3_sql, _ = market_data_service._endpoint_branch_sql(
+            "mysql",
+            [(0, product.code, product.market)],
+            prefix="s3d_0",
+            role=0,
+            first=True,
+            filter_accumulated=False,
+            pad_pct_change=True,
+        )
+        assert "NULL AS pct_change" in s3_sql
+        assert "p2.pct_change" not in s3_sql
+        s3u_sql, _ = market_data_service._endpoint_branch_sql(
+            "mysql",
+            [(0, product.code, product.market)],
+            prefix="s3u",
+            role=2,
+            first=False,
+            filter_accumulated=False,
+            include_pct_change=True,
+        )
+        assert "p2.pct_change" in s3u_sql
+        # 真实执行：五档 + 日涨跌全量走通（UNION ALL 列数一致才不抛 1222）。
+        summary = _aggregated_holdings(test_db, [product])[(product.code, product.market)]
+        assert summary["daily_change_percent"] == 1.5
+        assert summary == _legacy_holdings(test_db, [product])[(product.code, product.market)]
