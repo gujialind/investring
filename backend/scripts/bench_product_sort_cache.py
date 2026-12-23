@@ -198,14 +198,23 @@ def seed(args) -> None:
             rng = random.Random(20261219 + i)
             nav = 1.0 + (i % 17) * 0.013
             pre_close = nav
-            for d in days:
+            edge = max(1, len(days) // 10)
+            for day_index, d in enumerate(days):
                 nav = max(0.2, nav * (1.0 + rng.uniform(-0.018, 0.018)))
+                # #1169 断言 3 的三覆盖率形态：全非空 / 全 NULL（回退单位口径）/
+                # 部分 NULL（首尾各 10% 为空，仍累计口径、走非空过滤臂）。
+                if args.accum_shape == "none":
+                    accum = None
+                elif args.accum_shape == "partial":
+                    accum = round(nav, 4) if edge <= day_index < len(days) - edge else None
+                else:
+                    accum = round(nav, 4)
                 batch.append({
                     "product_code": code,
                     "market": "CN_OTC",
                     "price_date": d,
                     "unit_price": round(nav, 4),
-                    "accumulated_nav": round(nav, 4),
+                    "accumulated_nav": accum,
                     "pre_close": round(pre_close, 4),
                     "pct_change": round((nav / pre_close - 1.0) * 100.0, 4),
                     "source": "bench",
@@ -252,7 +261,7 @@ def seed(args) -> None:
         bump_version(db)
         db.commit()
         elapsed = time.perf_counter() - started
-        print(f"seeded products={args.products} price_rows={total_rows} elapsed={elapsed:.1f}s")
+        print(f"seeded products={args.products} price_rows={total_rows} accum_shape={args.accum_shape} elapsed={elapsed:.1f}s")
         print("login=", {"code": ADMIN_CODE, "password": ADMIN_PASSWORD})
     finally:
         db.close()
@@ -409,6 +418,8 @@ def main() -> None:
     p_seed.add_argument("--days", type=int, default=2500)
     p_seed.add_argument("--with-portfolio", action="store_true",
                         help="另建 BENCH_PORT 组合持有全部基准产品（#1169 holdings 模式前置）")
+    p_seed.add_argument("--accum-shape", choices=["all", "none", "partial"], default="all",
+                        help="累计净值覆盖率形态（#1169 断言 3）：全非空/全 NULL/首尾各 10%% 空")
     p_seed.set_defaults(func=seed)
 
     p_service = sub.add_parser("service")
