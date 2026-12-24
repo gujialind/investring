@@ -6795,6 +6795,24 @@
             }
           },
           {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "执行状态筛选，逗号分隔多值（OR），与 task_code 叠加（AND）；合法值：pending / running / success / failed / partial_success / interrupted；空值或全空段不筛选，非法值或重复同名参数返回 422",
+              "title": "Status"
+            },
+            "description": "执行状态筛选，逗号分隔多值（OR），与 task_code 叠加（AND）；合法值：pending / running / success / failed / partial_success / interrupted；空值或全空段不筛选，非法值或重复同名参数返回 422"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
