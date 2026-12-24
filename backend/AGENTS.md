@@ -31,7 +31,7 @@
 
 <a id="backend-auto-confirm"></a>
 
-* **`snapshot_service.py`**：见 [snapshot 切片](agents/snapshot_service.md)；1213 重试见 [`db_retry.py`](app/utils/db_retry.py)；规则 [快照](../docs/reference/business-constraints.md#rule-snapshot)、[在途](../docs/reference/business-constraints.md#rule-cash-transit)（现金规则见下条）。
+* **`snapshot_service.py`**：见 [snapshot 切片](agents/snapshot_service.md)；1213 重试见 [`db_retry.py`](app/utils/db_retry.py)；规则 [快照](../docs/reference/business-constraints.md#rule-snapshot)、[在途](../docs/reference/business-constraints.md#rule-cash-transit)（现金规则见下方 `position_service.py` 条目）。
 
 * **[position_service.py](app/services/position_service.py)**（无切片，可用量口径唯一完整落点）：[现金](../docs/reference/business-constraints.md#rule-cash) · [可用量](../docs/reference/business-constraints.md#可用量口径) · [现金更新](../docs/reference/business-constraints.md#rule-cash-override) · [流水](../docs/reference/business-constraints.md#rule-cash-flow)。
   - `calculate_available_cash(as_of_date=...)`：空＝不封顶；基线仅 CASH、排除在途。
@@ -152,7 +152,7 @@ SQLite prepare 只建模型/调度表与种子，**不跑历史迁移、不 stam
 - 不可逆 **0006、0008**（DROP 列），只能靠备份。
 - **条件不可逆（跳过+WARNING）**：0014/0015 转 utf8mb4，含 4 字节字符的表跳过，空库往返可过；0014 已在生产执行、刻意不改。
 - **条件拒绝降级（零写入整体中止）**：0019（非空 `cash_pay_date` 或 FK 引用）、0022（非空 `share_confirm_date`）在任何 DDL/DELETE 前命中即 `RuntimeError`；已使用不可回退，未使用库（含 CI 空库）可逆；`test_migration_0019.py` 守门零写入。
-- **0025 凭证迁移**：凭证表有**任何行**（含撤销/过期）或审计已记凭证身份，即在 DDL 前整体拒绝；`log_cleanup` 90 天回收后放宽；认证回滚约束见回滚手册。
+- **0025 凭证迁移**：凭证表有**任何行**（含撤销/过期）或审计已记凭证身份，即在 DDL 前整体拒绝；`log_cleanup` 90 天回收后放宽；认证回滚约束见[回滚手册](../docs/runbooks/deploy-rollback.md#43-现有迁移可逆性速查downgrade-风险)。
 
 ## 6. 依赖
 
