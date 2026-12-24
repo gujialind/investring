@@ -8,7 +8,6 @@ import {
   amountNote,
   projectedBalance,
   normalizeMoneyText,
-  formatBalanceCurrency,
   formatBareSigned,
   cashFlowAmountText,
   dayQueryNotice,
@@ -264,21 +263,6 @@ describe("normalizeMoneyText", () => {
   });
   it("无小数点数字不误伤（日期用连字符、代码无小数）", () => {
     expect(normalizeMoneyText("F1 · 2026-08-01")).toBe("F1 · 2026-08-01");
-  });
-});
-
-describe("formatBalanceCurrency", () => {
-  it("符号在 ¥ 前，非负不补 +", () => {
-    expect(formatBalanceCurrency("1234.5")).toBe("¥1,234.50");
-    expect(formatBalanceCurrency(0)).toBe("¥0.00");
-    expect(formatBalanceCurrency("-1234.5")).toBe("-¥1,234.50");
-  });
-  it("空值/非法值 fallback --（§12 空值占位，#727 S4），真 0 不走 fallback", () => {
-    expect(formatBalanceCurrency(null)).toBe("--");
-    expect(formatBalanceCurrency(undefined)).toBe("--");
-    expect(formatBalanceCurrency("")).toBe("--");
-    expect(formatBalanceCurrency("abc")).toBe("--");
-    expect(formatBalanceCurrency("0")).toBe("¥0.00");
   });
 });
 

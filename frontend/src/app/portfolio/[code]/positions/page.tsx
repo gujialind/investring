@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatCurrency, formatSharesUnit, formatNav, formatProductCodeLabel, formatReturnRate, getReturnColorClass, toDateOnly } from "@/lib/utils";
+import { formatCurrency, formatSignedCurrency, formatSharesUnit, formatNav, formatProductCodeLabel, formatReturnRate, getReturnColorClass, toDateOnly } from "@/lib/utils";
 import { Plus, Loader2, Pencil } from "lucide-react";
 import { ApiException } from "@/lib/api";
 import { useUIStore } from "@/stores/uiStore";
@@ -319,20 +319,20 @@ export default function PositionsPage() {
             <div className="grid grid-cols-3 gap-4 mb-6">
               <Card>
                 <CardContent className="pt-6">
-                  <div className="text-2xl font-bold">{formatCurrency(totalMarketValue)}</div>
+                  <div className="text-2xl font-bold tabular-nums">{formatCurrency(totalMarketValue)}</div>
                   <p className="text-sm text-muted-foreground">总市值</p>
                 </CardContent>
               </Card>
               <Card>
                 <CardContent className="pt-6">
-                  <div className="text-2xl font-bold">{formatCurrency(totalCost)}</div>
+                  <div className="text-2xl font-bold tabular-nums">{formatCurrency(totalCost)}</div>
                   <p className="text-sm text-muted-foreground">总成本</p>
                 </CardContent>
               </Card>
               <Card>
                 <CardContent className="pt-6">
-                  <div className={`text-2xl font-bold ${getReturnColorClass(totalProfitLoss)}`}>
-                    {formatCurrency(totalProfitLoss)}
+                  <div className={`text-2xl font-bold tabular-nums ${getReturnColorClass(totalProfitLoss)}`}>
+                    {formatSignedCurrency(totalProfitLoss)}
                   </div>
                   <p className="text-sm text-muted-foreground">总收益</p>
                 </CardContent>
@@ -381,7 +381,7 @@ export default function PositionsPage() {
                     <TableCell className="number-cell">
                       {position.profit_loss !== undefined && position.profit_loss !== null ? (
                         <span className={getReturnColorClass(position.profit_loss)}>
-                          {formatCurrency(position.profit_loss)}
+                          {formatSignedCurrency(position.profit_loss)}
                         </span>
                       ) : (
                         "--"

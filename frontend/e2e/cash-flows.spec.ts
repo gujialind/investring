@@ -379,7 +379,7 @@ test.describe('现金流水页（#725，双端）', () => {
       await expect(page.getByTestId(`stat-${k}`)).toContainText(v);
     }
     // 存量档不补 +（#727 L2 N4）：`toContainText('¥30,000.00')` 是子串匹配，把
-    // formatBalanceCurrency 换成 formatSignedCurrency 渲染成 `+¥30,000.00` 也不会红，
+    // formatCurrency（存量直调、不补 +）换成 formatSignedCurrency 渲染成 `+¥30,000.00` 也不会红，
     // 故存量两卡补负向断言（流量两卡本就带 ±，不在此列）。
     await expect(page.getByTestId('stat-available')).not.toContainText('+¥');
     await expect(page.getByTestId('stat-in_transit')).not.toContainText('+¥');

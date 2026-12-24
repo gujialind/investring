@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Plus, Eye, Users, Loader2, Power, PowerOff, Trash2 } from "lucide-react";
-import { formatCurrency, formatReturnRate, getReturnColorClass, getStatusBadgeVariant } from "@/lib/utils";
+import { formatCurrency, formatReturnRate, formatSignedCurrency, getReturnColorClass, getStatusBadgeVariant } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
   usePortfolioList,
@@ -273,12 +273,12 @@ export default function PortfolioListContent({ basePath, variant = "desktop" }: 
                   <>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-muted-foreground">当前市值</span>
-                      <span className="font-medium">{formatCurrency(portfolio.total_value ?? 0)}</span>
+                      <span className="font-medium tabular-nums">{formatCurrency(portfolio.total_value ?? 0)}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-muted-foreground">累计收益</span>
-                      <span className={`font-medium ${getReturnColorClass(portfolio.total_profit ?? 0)}`}>
-                        {formatCurrency(portfolio.total_profit ?? 0)}
+                      <span className={`font-medium tabular-nums ${getReturnColorClass(portfolio.total_profit ?? 0)}`}>
+                        {formatSignedCurrency(portfolio.total_profit ?? 0)}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
@@ -291,7 +291,7 @@ export default function PortfolioListContent({ basePath, variant = "desktop" }: 
                   <>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-muted-foreground">总资产</span>
-                      <span className="font-medium">{formatCurrency(portfolio.total_value || 0)}</span>
+                      <span className="font-medium tabular-nums">{formatCurrency(portfolio.total_value || 0)}</span>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-muted-foreground">累计收益</span>

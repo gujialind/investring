@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { formatCurrency, getReturnColorClass } from "@/lib/utils";
+import { formatCurrency, formatSignedCurrency, getReturnColorClass } from "@/lib/utils";
 import { RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { usePositionList } from "@/hooks/usePosition";
@@ -86,21 +86,21 @@ export default function MobilePositionsPage() {
       {/* Summary Cards */}
       <div className="grid grid-cols-3 gap-2" data-testid="positions-summary">
         <Card>
-          <CardContent className="p-3 text-center">
-            <div className="text-sm font-bold">{formatCurrency(totalMarketValue)}</div>
+          <CardContent className="px-1.5 py-3 text-center">
+            <div className="text-sm font-bold tabular-nums whitespace-nowrap">{formatCurrency(totalMarketValue)}</div>
             <p className="text-xs text-muted-foreground mt-1">总市值</p>
           </CardContent>
         </Card>
         <Card>
-          <CardContent className="p-3 text-center">
-            <div className="text-sm font-bold">{formatCurrency(totalCost)}</div>
+          <CardContent className="px-1.5 py-3 text-center">
+            <div className="text-sm font-bold tabular-nums whitespace-nowrap">{formatCurrency(totalCost)}</div>
             <p className="text-xs text-muted-foreground mt-1">总成本</p>
           </CardContent>
         </Card>
         <Card>
-          <CardContent className="p-3 text-center">
-            <div className={`text-sm font-bold ${getReturnColorClass(totalProfitLoss)}`}>
-              {formatCurrency(totalProfitLoss)}
+          <CardContent className="px-1.5 py-3 text-center">
+            <div className={`text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(totalProfitLoss)}`}>
+              {formatSignedCurrency(totalProfitLoss)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">总收益</p>
           </CardContent>

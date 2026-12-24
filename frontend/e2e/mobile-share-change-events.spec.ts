@@ -258,7 +258,7 @@ test.describe('移动端份额变动事件页（#276）', () => {
       // forced_adjustment 的用户直填值在 pending 行照常显示（#460 评审修复：
       // 此前两列无条件「--」，把直填值也一并隐藏）
       await expect(row.getByText('7.77 份')).toBeVisible();
-      await expect(row.getByText('¥-12.34')).toBeVisible();
+      await expect(row.getByText('-¥12.34')).toBeVisible();
 
       // 自动计算型事件 pending 行两列恒 NULL → 显示「--」而非误导性的 0.00（#424 附带项守门）
       const divRow = page.locator('[data-testid^="share-event-"]')
@@ -273,7 +273,7 @@ test.describe('移动端份额变动事件页（#276）', () => {
       const dlg = dialogByTitle(page, '确认份额变动事件');
       await expect(dlg).toBeVisible();
       await expect(dlg.getByText('7.77 份')).toBeVisible({ timeout: 15_000 });
-      await expect(dlg.getByText('¥-12.34')).toBeVisible();
+      await expect(dlg.getByText('-¥12.34')).toBeVisible();
     } finally {
       await page.request.delete(`/api/share-change-events/${created.id}`, { headers });
       await page.request.delete(`/api/share-change-events/${divEvent.id}`, { headers });

@@ -57,10 +57,23 @@ describe("formatNumber", () => {
 });
 
 describe("formatCurrency / formatShares / formatNav / formatAmount4", () => {
-  it("金额带 ¥ 前缀，真 0 显示 ¥0.00", () => {
+  it("金额带 ¥ 前缀，真 0 显示 ¥0.00，负号在 ¥ 前、正数不补 +", () => {
     expect(formatCurrency(0)).toBe("¥0.00");
+    expect(formatCurrency("0")).toBe("¥0.00");
+    expect(formatCurrency(-0)).toBe("¥0.00");
     expect(formatCurrency(1234.5)).toBe("¥1,234.50");
+    expect(formatCurrency("1234.5")).toBe("¥1,234.50");
+    expect(formatCurrency(-1234.5)).toBe("-¥1,234.50");
+    expect(formatCurrency("-1234.5")).toBe("-¥1,234.50");
+    expect(formatCurrency(-12.345, 0)).toBe("-¥12");
+  });
+
+  it("金额无效值走 fallback（不受负号逻辑影响）", () => {
     expect(formatCurrency(null)).toBe("--");
+    expect(formatCurrency(undefined)).toBe("--");
+    expect(formatCurrency("")).toBe("--");
+    expect(formatCurrency("abc")).toBe("--");
+    expect(formatCurrency(null, 2, "N/A")).toBe("N/A");
   });
 
   it("份额固定 2 位不带符号", () => {
@@ -73,8 +86,9 @@ describe("formatCurrency / formatShares / formatNav / formatAmount4", () => {
     expect(formatNav(1)).toBe("1.0000");
   });
 
-  it("对账金额 4 位带 ¥", () => {
+  it("对账金额 4 位带 ¥、负号在 ¥ 前", () => {
     expect(formatAmount4(1234.5)).toBe("¥1,234.5000");
+    expect(formatAmount4(-1234.5)).toBe("-¥1,234.5000");
   });
 });
 
@@ -105,7 +119,9 @@ describe("formatCompactCurrency", () => {
     expect(formatCompactCurrency(99999999.99)).toBe("¥10000.00 万");
     expect(formatCompactCurrency(100000000)).toBe("¥1.00 亿");
     expect(formatCompactCurrency(123456789)).toBe("¥1.23 亿");
-    expect(formatCompactCurrency(-12345)).toBe("¥-1.23 万");
+    expect(formatCompactCurrency(-12345)).toBe("-¥1.23 万");
+    expect(formatCompactCurrency(-123456789)).toBe("-¥1.23 亿");
+    expect(formatCompactCurrency(-123.45)).toBe("-¥123.45");
   });
 
   it("无效值走 fallback", () => {
