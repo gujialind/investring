@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from typing import Optional
 from app.database import get_db
@@ -17,6 +17,37 @@ from app.services.exceptions import BusinessError
 from app.error_reporting import report_unexpected
 
 router = APIRouter()
+
+# 读侧白名单：须与 task_runner 写入侧 status 字面量及前端 TaskExecutionStatus 保持同步
+EXECUTION_STATUS_VALUES = (
+    "pending",
+    "running",
+    "success",
+    "failed",
+    "partial_success",
+    "interrupted",
+)
+
+
+def _parse_execution_statuses(raw_statuses: list[str]) -> list[str]:
+    """解析逗号分隔的 status：空值归一为不筛选；重复同名键或非法值抛 422 INVALID_PARAM。"""
+    if len(raw_statuses) > 1:
+        raise BusinessError(
+            "INVALID_PARAM",
+            "status 不支持重复传参，多值请使用逗号分隔的单个 status 参数",
+            http_status=422,
+        )
+    if not raw_statuses:
+        return []
+    parts = [part.strip() for part in raw_statuses[0].split(",") if part.strip()]
+    for part in parts:
+        if part not in EXECUTION_STATUS_VALUES:
+            raise BusinessError(
+                "INVALID_PARAM",
+                f"status 仅支持 {' / '.join(EXECUTION_STATUS_VALUES)}（收到 {raw_statuses[0]}）",
+                http_status=422,
+            )
+    return list(dict.fromkeys(parts))
 
 
 @router.get("", response_model=PaginatedTaskResponse)
@@ -39,7 +70,16 @@ def get_tasks(
 
 @router.get("/executions", response_model=PaginatedTaskLogResponse)
 def get_all_task_executions(
+    request: Request,
     task_code: Optional[str] = None,
+    status: Optional[str] = Query(
+        None,
+        description=(
+            "执行状态筛选，逗号分隔多值（OR），与 task_code 叠加（AND）；"
+            "合法值：pending / running / success / failed / partial_success / interrupted；"
+            "空值或全空段不筛选，非法值或重复同名参数返回 422"
+        ),
+    ),
     page: Optional[int] = 1,
     page_size: Optional[int] = 20,
     db: Session = Depends(get_db),
@@ -52,6 +92,10 @@ def get_all_task_executions(
     query = db.query(TaskExecutionLog)
     if task_code:
         query = query.filter(TaskExecutionLog.task_code == task_code)
+    # status 形参供 OpenAPI 声明；取值经 getlist 以识别并拒绝重复同名键
+    statuses = _parse_execution_statuses(request.query_params.getlist("status"))
+    if statuses:
+        query = query.filter(TaskExecutionLog.status.in_(statuses))
     query = query.order_by(TaskExecutionLog.created_at.desc(), TaskExecutionLog.id.desc())
 
     total = query.count()

@@ -33,7 +33,9 @@ def sample_task(test_db) -> ScheduledTask:
     return task
 
 
-def _add_log(test_db, code: str, status: str) -> TaskExecutionLog:
+def _add_log(
+    test_db, code: str, status: str, created_at: datetime | None = None
+) -> TaskExecutionLog:
     log = TaskExecutionLog(
         task_code=code,
         trigger_type="manual",
@@ -41,6 +43,8 @@ def _add_log(test_db, code: str, status: str) -> TaskExecutionLog:
         started_at=datetime.now(),
         finished_at=datetime.now(),
     )
+    if created_at is not None:
+        log.created_at = created_at
     test_db.add(log)
     test_db.commit()
     test_db.refresh(log)
@@ -80,6 +84,318 @@ class TestTaskLogs:
             f"/api/system/tasks/{sample_task.code}/logs", headers=viewer_headers
         )
         assert resp.status_code == 403
+
+
+class TestTaskExecutionListStatusFilter:
+    """GET /api/system/tasks/executions 的 status 读侧筛选（#1006 SPEC v1 范围 A，A1–A9）"""
+
+    CODE_A = "TEST_EXEC_ST_A"
+    CODE_B = "TEST_EXEC_ST_B"
+    ALL_STATUSES = [
+        "pending",
+        "running",
+        "success",
+        "failed",
+        "partial_success",
+        "interrupted",
+    ]
+
+    @pytest.fixture
+    def seeded_logs(self, test_db):
+        from datetime import timedelta
+
+        base = datetime(2026, 12, 20, 8, 0, 0)
+        rows = {
+            "a_failed_1": _add_log(test_db, self.CODE_A, "failed", base + timedelta(minutes=1)),
+            "a_failed_2": _add_log(test_db, self.CODE_A, "failed", base + timedelta(minutes=2)),
+            "a_success": _add_log(test_db, self.CODE_A, "success", base + timedelta(minutes=3)),
+            "b_failed": _add_log(test_db, self.CODE_B, "failed", base + timedelta(minutes=4)),
+            "b_partial": _add_log(
+                test_db, self.CODE_B, "partial_success", base + timedelta(minutes=5)
+            ),
+            "b_running": _add_log(test_db, self.CODE_B, "running", base + timedelta(minutes=6)),
+            "b_pending": _add_log(test_db, self.CODE_B, "pending", base + timedelta(minutes=7)),
+            "b_interrupted": _add_log(
+                test_db, self.CODE_B, "interrupted", base + timedelta(minutes=8)
+            ),
+        }
+        return rows
+
+    def test_single_status_filter_global(self, client, admin_headers, test_db, seeded_logs):
+        resp = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        expected_count = (
+            test_db.query(TaskExecutionLog).filter_by(status="failed").count()
+        )
+        assert data["total"] == expected_count == 3
+        assert len(data["items"]) == expected_count
+        assert all(item["status"] == "failed" for item in data["items"])
+        assert {item["id"] for item in data["items"]} == {
+            seeded_logs["a_failed_1"].id,
+            seeded_logs["a_failed_2"].id,
+            seeded_logs["b_failed"].id,
+        }
+
+    def test_single_status_filter_with_task_code(
+        self, client, admin_headers, seeded_logs
+    ):
+        resp = client.get(
+            "/api/system/tasks/executions",
+            params={"task_code": self.CODE_A, "status": "failed"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 2
+        assert {item["id"] for item in data["items"]} == {
+            seeded_logs["a_failed_1"].id,
+            seeded_logs["a_failed_2"].id,
+        }
+        assert all(
+            item["task_code"] == self.CODE_A and item["status"] == "failed"
+            for item in data["items"]
+        )
+
+    def test_multi_value_or_spaces_and_duplicates(self, client, admin_headers, seeded_logs):
+        union_resp = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed,partial_success"},
+            headers=admin_headers,
+        )
+        assert union_resp.status_code == 200
+        union_data = union_resp.json()
+        assert union_data["total"] == 4
+        assert {item["status"] for item in union_data["items"]} == {
+            "failed",
+            "partial_success",
+        }
+
+        spaced = client.get(
+            "/api/system/tasks/executions",
+            params={"status": " failed , success "},
+            headers=admin_headers,
+        ).json()
+        compact = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed,success"},
+            headers=admin_headers,
+        ).json()
+        assert spaced == compact
+        assert {item["status"] for item in compact["items"]} == {"failed", "success"}
+
+        repeated = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed,failed"},
+            headers=admin_headers,
+        ).json()
+        single = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed"},
+            headers=admin_headers,
+        ).json()
+        assert repeated == single
+
+    def test_status_and_task_code_combine_as_and(self, client, admin_headers, seeded_logs):
+        def fetch(**params):
+            resp = client.get(
+                "/api/system/tasks/executions",
+                params=params,
+                headers=admin_headers,
+            )
+            assert resp.status_code == 200
+            return resp.json()
+
+        by_task = fetch(task_code=self.CODE_A)
+        by_status = fetch(status="failed")
+        combined = fetch(task_code=self.CODE_A, status="failed")
+
+        task_ids = {item["id"] for item in by_task["items"]}
+        status_ids = {item["id"] for item in by_status["items"]}
+        combined_ids = {item["id"] for item in combined["items"]}
+
+        assert combined_ids == task_ids & status_ids
+        assert combined["total"] == len(combined_ids)
+        assert combined["total"] < by_task["total"]
+        assert combined["total"] < by_status["total"]
+
+    @pytest.mark.parametrize("empty_value", [None, "", "   ", ",,,"])
+    def test_empty_status_equals_omitted(
+        self, client, admin_headers, seeded_logs, empty_value
+    ):
+        url = "/api/system/tasks/executions"
+
+        baseline = client.get(url, headers=admin_headers)
+        baseline_task = client.get(
+            url, params={"task_code": self.CODE_A}, headers=admin_headers
+        )
+        assert baseline.status_code == 200
+
+        # 无 task_code 的四种空值形态与完全缺省逐字段一致
+        raw_params = {} if empty_value is None else {"status": empty_value}
+        params = {"task_code": self.CODE_A, **raw_params}
+        resp_plain = client.get(url, params=raw_params, headers=admin_headers)
+        assert resp_plain.status_code == 200
+        body_plain = resp_plain.json()
+        body_base = baseline.json()
+        for key in ("items", "total", "page", "page_size"):
+            assert body_plain[key] == body_base[key]
+        assert body_plain["page"] == 1
+        assert body_plain["page_size"] == 20
+
+        resp_task = client.get(url, params=params, headers=admin_headers)
+        assert resp_task.status_code == 200
+        assert resp_task.json() == baseline_task.json()
+        assert resp_task.json()["total"] == 3
+
+    @pytest.mark.parametrize("bad_value", ["bogus", "FAILED", "failed,bogus"])
+    def test_invalid_status_returns_422(self, client, admin_headers, bad_value):
+        resp = client.get(
+            "/api/system/tasks/executions",
+            params={"status": bad_value},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert detail["error"] == "INVALID_PARAM"
+        for value in self.ALL_STATUSES:
+            assert value in detail["message"]
+        assert bad_value in detail["message"]
+
+    def test_duplicate_status_keys_return_422(self, client, admin_headers):
+        for query in (
+            "?status=failed&status=success",
+            "?status=&status=failed",
+        ):
+            resp = client.get(
+                f"/api/system/tasks/executions{query}", headers=admin_headers
+            )
+            assert resp.status_code == 422
+            detail = resp.json()["detail"]
+            assert detail["error"] == "INVALID_PARAM"
+            assert "逗号" in detail["message"]
+            assert "单个" in detail["message"]
+
+    def test_total_and_pagination_use_filtered_query(self, client, admin_headers, test_db):
+        from datetime import timedelta
+
+        base = datetime(2026, 12, 21, 9, 0, 0)
+        failed_logs = [
+            # i // 3 让部分行共享同一 created_at，覆盖 id DESC 兜底排序
+            _add_log(
+                test_db,
+                self.CODE_A,
+                "failed",
+                base + timedelta(seconds=(i // 3)),
+            )
+            for i in range(23)
+        ]
+        for i in range(5):
+            _add_log(
+                test_db,
+                self.CODE_A,
+                "success",
+                base + timedelta(seconds=100 + i),
+            )
+
+        expected_ids = [
+            row.id
+            for row in test_db.query(TaskExecutionLog)
+            .filter_by(status="failed")
+            .order_by(TaskExecutionLog.created_at.desc(), TaskExecutionLog.id.desc())
+            .all()
+        ]
+        assert len(expected_ids) == 23
+
+        pages = []
+        for page in (1, 2, 3, 4, 5):
+            resp = client.get(
+                "/api/system/tasks/executions",
+                params={"status": "failed", "page_size": 5, "page": page},
+                headers=admin_headers,
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["total"] == 23
+            assert data["page"] == page
+            assert data["page_size"] == 5
+            assert len(data["items"]) == (3 if page == 5 else 5)
+            pages.extend(item["id"] for item in data["items"])
+
+        assert len(pages) == len(set(pages)) == 23
+        assert pages == expected_ids
+        assert {item_id for item_id in pages} == {log.id for log in failed_logs}
+
+        default_page = client.get(
+            "/api/system/tasks/executions",
+            params={"status": "failed"},
+            headers=admin_headers,
+        ).json()
+        assert default_page["total"] == 23
+        assert default_page["page"] == 1
+        assert default_page["page_size"] == 20
+        assert len(default_page["items"]) == 20
+
+    def test_all_six_whitelist_statuses_accepted(
+        self, client, admin_headers, test_db
+    ):
+        from app.routers.tasks import EXECUTION_STATUS_VALUES
+
+        assert tuple(self.ALL_STATUSES) == EXECUTION_STATUS_VALUES
+        for idx, status in enumerate(self.ALL_STATUSES):
+            _add_log(
+                test_db,
+                self.CODE_A,
+                status,
+                datetime(2026, 12, 22, 10, idx, 0),
+            )
+
+        for status in self.ALL_STATUSES:
+            resp = client.get(
+                "/api/system/tasks/executions",
+                params={"status": status},
+                headers=admin_headers,
+            )
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["total"] >= 1
+            assert all(item["status"] == status for item in data["items"])
+
+    def test_permissions_viewer_and_unauthenticated(
+        self, client, admin_headers, viewer_headers
+    ):
+        url = "/api/system/tasks/executions"
+        resp_viewer = client.get(
+            url, params={"status": "failed"}, headers=viewer_headers
+        )
+        assert resp_viewer.status_code == 403
+
+        resp_anon = client.get(url, params={"status": "failed"})
+        assert resp_anon.status_code == 401
+
+        # 非法 status 也不会绕过鉴权把 422 暴露给未授权调用方
+        resp_viewer_bad = client.get(
+            url, params={"status": "bogus"}, headers=viewer_headers
+        )
+        assert resp_viewer_bad.status_code == 403
+
+    def test_no_status_response_shape_unchanged(
+        self, client, admin_headers, seeded_logs
+    ):
+        from app.schemas.task import TaskExecutionLogResponse
+
+        resp = client.get("/api/system/tasks/executions", headers=admin_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert set(data) == {"items", "total", "page", "page_size"}
+        expected_item_keys = set(TaskExecutionLogResponse.model_fields)
+        assert data["items"]
+        for item in data["items"]:
+            assert set(item) == expected_item_keys
 
 
 class TestTaskDescribe:

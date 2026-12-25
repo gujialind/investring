@@ -127,6 +127,14 @@ NOT NULL 列，缺哨兵则后台路径（调度器、线程池）整条写不�
 两条路径不会漂移。读侧 `GET /api/system/tasks/executions`、
 `GET /api/system/tasks/executions/{id}`、CLI `ir task logs <code>`。
 
+`GET /api/system/tasks/executions`（admin 权限，协议见 backend/app/routers/tasks.py）
+支持可选 `status` 查询参数：单个标量、逗号分隔多值（OR），与 `task_code` 叠加取交集（AND）；
+合法值仅 6 个小写字面量 `pending` / `running` / `success` / `failed` / `partial_success` / `interrupted`
+（大小写敏感，不做大小写归一；合法值集中无 `skipped`，分红明细中的 `skipped` 不写入本表 `status`）。每段 `strip()` 并忽略空段，
+参数缺省、空串、纯空白或全逗号段（如 `status=,,,`）归一为「未筛选」，不报错也不加过滤条件；分段值重复不影响结果。
+任一非空分段非法（含大小写不符）或 query 出现重复同名 `status` 键，均返回 422 `INVALID_PARAM`，多值须合并为单个逗号分隔参数。
+不传 `status` 时结果集、`created_at DESC, id DESC` 排序、`total` 与默认分页（`page=1`、`page_size=20`）保持不变。
+
 **手动触发是异步提交**（#714）：`task_runner.submit_task(code)` 自持会话建一条
 `pending` 记录并投线程池后立即返回 `{execution_id, ...}` 受理回执，执行体接管该行
 （`run_task(..., execution_id=...)`）才改 `running`。旧形态在请求内同步跑完任务，
@@ -328,6 +336,10 @@ docker compose logs --since 1h backend | jq -R 'fromjson? // empty' | jq 'select
 # 任务执行历史（REST）
 curl -s -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8000/api/system/tasks/executions?task_code=nav_sync" | jq
+
+# 按状态筛选任务执行历史（逗号分隔多值 OR，与 task_code 取 AND）
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/system/tasks/executions?task_code=nav_sync&status=failed,partial_success" | jq
 ```
 
 **应用侧不写日志文件**：`logs/` 与 `*.log` 已在 `.gitignore` 中忽略，仓库内不该出现日志残留；
