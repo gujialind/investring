@@ -184,10 +184,12 @@ test.describe("平台详情页", () => {
         products: Array<{
           product_code: string;
           cumulative_profit: number | null;
+          daily_profit: number | null;
           platforms: Array<{
             platform_code: string | null;
             holding_profit: number | null;
             cumulative_profit: number | null;
+            daily_profit: number | null;
           }>;
         }>;
       };
@@ -198,6 +200,15 @@ test.describe("平台详情页", () => {
       expect(slice, "种子须包含 HBZQ 平台切片").toBeDefined();
       slice!.holding_profit = -1234.5;
       slice!.cumulative_profit = 2222.2;
+      const cash = json.products.find((product) => product.product_code === "CASH");
+      expect(cash, "种子须包含 CASH 产品聚合").toBeDefined();
+      cash!.cumulative_profit = 333.3;
+      cash!.daily_profit = 33.3;
+      const cashSlice = cash!.platforms.find((platform) => platform.platform_code === "HBZQ");
+      expect(cashSlice, "种子须包含 CASH 的 HBZQ 平台切片").toBeDefined();
+      cashSlice!.holding_profit = -99.9;
+      cashSlice!.cumulative_profit = 123.45;
+      cashSlice!.daily_profit = -12.34;
       const headers = { ...resp.headers() };
       delete headers["content-length"];
       delete headers["content-encoding"];
@@ -212,7 +223,16 @@ test.describe("平台详情页", () => {
     await expect(card.getByTestId("total-profit-value")).toHaveText("+2,222.20");
     await expect(card.getByTestId("total-profit-value")).not.toHaveText("+1,111.10");
     await expect(card.getByTestId("total-profit-value")).not.toHaveText("-1,234.50");
-    await expectDetailReadingLayout(page, [card, page.getByTestId('platform-cash-card')]);
+    // #1181：平台现金行展示本平台切片累计收益与最新收益（非跨平台聚合、非 holding_profit）
+    const cashCard = holdings.getByTestId("platform-cash-card");
+    await expect(cashCard.getByTestId("total-profit-value")).toHaveText("+123.45");
+    await expect(cashCard.getByTestId("total-profit-value")).not.toHaveText("+333.30");
+    await expect(cashCard.getByTestId("total-profit-value")).not.toHaveText("-99.90");
+    await expect(cashCard.getByTestId("total-profit-value")).toHaveClass(/text-gain/);
+    await expect(cashCard.getByTestId("daily-profit-value")).toHaveText("-12.34");
+    await expect(cashCard.getByTestId("daily-profit-value")).not.toHaveText("+33.30");
+    await expect(cashCard.getByTestId("daily-profit-value")).toHaveClass(/text-loss/);
+    await expectDetailReadingLayout(page, [card, cashCard]);
     const tip = page.getByTestId('info-tip-content');
     await openPopover(page, card.getByRole('button', { name: '查看累计收益说明' }), tip);
     await expect(tip).toHaveText('累计收益含已卖出实现盈亏');

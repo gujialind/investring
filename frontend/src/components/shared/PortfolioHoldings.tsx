@@ -479,15 +479,17 @@ function DesktopProductTable({
                       </TableCell>
                       <TableCell
                         data-testid="total-profit-value"
-                        className={cn("number-cell", !isCash && getReturnColorClass(product.cumulative_profit))}
+                        className={cn("number-cell", getReturnColorClass(product.cumulative_profit))}
                       >
-                        {isCash ? null : formatHoldingProfit(product.cumulative_profit)}
+                        {formatHoldingProfit(product.cumulative_profit)}
                       </TableCell>
                       <TableCell
                         data-testid="daily-profit-value"
-                        className={cn("number-cell", !isCash && getReturnColorClass(product.daily_profit))}
+                        className={cn("number-cell", getReturnColorClass(product.daily_profit))}
                       >
-                        {!isCash && (
+                        {isCash ? (
+                          formatHoldingProfit(product.daily_profit)
+                        ) : (
                           <span className="inline-flex items-baseline justify-end gap-1.5 whitespace-nowrap">
                             <span>{formatHoldingProfit(product.daily_profit)}</span>
                             <span

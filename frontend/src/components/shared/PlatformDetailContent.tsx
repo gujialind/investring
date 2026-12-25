@@ -17,6 +17,7 @@ import RowActionButton from "./RowActionButton";
 import { tradeDirectionColors } from "@/lib/colors";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { CASH_PRODUCT_CODE } from "@/lib/allocation";
+import { formatHoldingProfit, holdingSnapshotMmdd } from "@/lib/holdings";
 import {
   groupTradeRows,
   cashRowLabel,
@@ -166,6 +167,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
   }
 
   const snapshotDate = productData?.snapshot_date ?? platformData?.snapshot_date;
+  const snapshotMmdd = holdingSnapshotMmdd(snapshotDate);
   const tradesLink = `${basePath}/${portfolioCode}/trades?platform=${encodeURIComponent(platformCode)}`;
   // #646：操作行「事件」落事件录入页（原 href 是不带参数的裸 tradesLink，与「查看全部」
   // 完全相同，跳到没有事件录入的调仓列表）
@@ -299,6 +301,32 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
                   <div className="mt-2 text-xs text-muted-foreground">最新快照现金</div>
                   <div className="mt-0.5 text-lg font-bold number-cell text-foreground">
                     {formatCurrency(cashProduct._slice.cash_amount ?? cashProduct._slice.market_value)}
+                  </div>
+                  <div className="mt-2.5 flex border-t border-border pt-2.5">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs text-muted-foreground">累计收益</div>
+                      <div
+                        data-testid="total-profit-value"
+                        className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
+                          cashProduct._slice.cumulative_profit
+                        )}`}
+                      >
+                        {formatHoldingProfit(cashProduct._slice.cumulative_profit)}
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs text-muted-foreground">
+                        最新收益{snapshotMmdd ? `(${snapshotMmdd})` : ""}
+                      </div>
+                      <div
+                        data-testid="daily-profit-value"
+                        className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
+                          cashProduct._slice.daily_profit
+                        )}`}
+                      >
+                        {formatHoldingProfit(cashProduct._slice.daily_profit)}
+                      </div>
+                    </div>
                   </div>
                 </div>
               </Link>

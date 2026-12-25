@@ -268,9 +268,19 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     await expect(cashRow).toBeVisible();
     await expect(cashRow.getByText('可用现金', { exact: true })).toBeVisible();
     await expect(cashRow).not.toContainText('华宝证券');
-    if (!isMobile) {
-      await expect(cashRow.getByTestId('total-profit-value')).toBeEmpty();
-      await expect(cashRow.getByTestId('daily-profit-value')).toBeEmpty();
+    // #1181：现金行双端展示累计收益与最新收益，零值以中性灰 0.00 呈现，不展示日涨跌与区间收益
+    const cashTotal = cashRow.getByTestId('total-profit-value');
+    const cashDaily = cashRow.getByTestId('daily-profit-value');
+    await expect(cashTotal).toHaveText('0.00');
+    await expect(cashTotal).toHaveClass(/text-muted-foreground/);
+    await expect(cashDaily).toHaveText('0.00');
+    await expect(cashDaily).toHaveClass(/text-muted-foreground/);
+    if (isMobile) {
+      await expect(cashRow).toContainText('累计收益');
+      await expect(cashRow).toContainText(/最新收益\(\d{2}\/\d{2}\)/);
+    } else {
+      await expect(cashRow.getByTestId('holding-daily-change')).toHaveCount(0);
+      await expect(cashRow.getByTestId('holding-interval-return')).toHaveCount(0);
     }
   });
 
@@ -596,6 +606,9 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
       const inTransitCells = inTransit.locator('td');
       await expect(productCells).toHaveCount(6);
       await expect(inTransitCells).toHaveCount(6);
+      for (const emptyCol of [3, 4, 5]) {
+        await expect(inTransitCells.nth(emptyCol)).toBeEmpty();
+      }
       await expect.poll(async () => {
         const [productBoxes, inTransitBoxes] = await Promise.all([
           columnBoxes(productCells),
@@ -630,6 +643,108 @@ test.describe('#595 持仓明细双视图（按产品 / 按平台）', () => {
     const all = [...productPercents, ...inTransitPercents];
     const sum = all.reduce((s, v) => s + v, 0);
     expect(Math.abs(sum - 100.0)).toBeLessThanOrEqual(0.05);
+  });
+
+  test('手动更新现金利息：组合与平台明细双端一致展示非零现金收益（#1181）', async ({
+    page,
+  }, testInfo) => {
+    const code = isolatedPortfolioCode('E1181C', testInfo);
+    await gotoPortfolioDetail(page, E2E_ACTIVE);
+    const headers = await authHeaders(page);
+
+    const today = toISODate(new Date());
+    const year = Number(today.slice(0, 4));
+    const calendars = await Promise.all(
+      [year - 1, year, year + 1].map(async (y) => {
+        const resp = await page.request.get(`/api/trading-calendar?year=${y}`, { headers });
+        await expect(resp).toBeOK();
+        return (await resp.json()) as { calendar_date: string; is_open: boolean }[];
+      }),
+    );
+    const uptoToday = calendars
+      .flat()
+      .filter((d) => d.is_open)
+      .map((d) => d.calendar_date)
+      .sort()
+      .filter((d) => d <= today);
+    expect(uptoToday.length, '种子日历须覆盖今天之前的至少三个交易日').toBeGreaterThanOrEqual(3);
+    const [apply, day1, day2] = uptoToday.slice(-3);
+
+    const post = async <T = unknown>(path: string, data?: unknown): Promise<T> => {
+      const resp = await page.request.post(path, { headers, data });
+      await expect(resp, `${path} 返回 ${resp.status()} ${await resp.text()}`).toBeOK();
+      return resp.json();
+    };
+
+    await post('/api/portfolios', { code, name: `现金利息 ${code}` });
+    for (const [platform, amount] of [
+      ['HBZQ', 10000],
+      ['MYCF', 5000],
+    ] as const) {
+      const sub = await post<{ id: number }>('/api/subscriptions', {
+        portfolio_code: code,
+        investor_code: 'ADMIN',
+        platform_code: platform,
+        sub_type: 'subscribe',
+        amount,
+        apply_date: apply,
+      });
+      await post(`/api/subscriptions/${sub.id}/confirm`);
+    }
+    await post('/api/snapshots/generate', { portfolio_code: code, target_date: day1 });
+    await post(`/api/positions/portfolio/${code}/cash-position`, {
+      platform_code: 'HBZQ',
+      cash_amount: 10025.5,
+      update_date: day2,
+    });
+    await post(`/api/positions/portfolio/${code}/cash-position`, {
+      platform_code: 'MYCF',
+      cash_amount: 5010.0,
+      update_date: day2,
+    });
+    await post('/api/snapshots/generate', { portfolio_code: code, target_date: day2 });
+
+    const apiResp = await page.request.get(`/api/positions/portfolio/${code}/holdings/by-product`, {
+      headers,
+    });
+    await expect(apiResp).toBeOK();
+    const apiBody = (await apiResp.json()) as HoldingsByProductResponse;
+    const apiCash = apiBody.products.find((p) => p.product_code === 'CASH');
+    expect(apiCash?.cumulative_profit).toBe(35.5);
+    expect(apiCash?.daily_profit).toBe(35.5);
+
+    const isMobile = testInfo.project.name === 'mobile';
+    const rowTestId = isMobile ? 'holding-product-card' : 'holding-product-row';
+
+    await page.goto(`/portfolio/${code}`);
+    await page.getByRole('heading', { level: 1 }).first().waitFor({ state: 'visible', timeout: 15_000 });
+    const cashRow = page.getByTestId(rowTestId).filter({ hasText: '可用现金' });
+    await expect(cashRow).toBeVisible({ timeout: 10_000 });
+    await expect(cashRow.getByTestId('total-profit-value')).toHaveText('+35.50');
+    await expect(cashRow.getByTestId('total-profit-value')).toHaveClass(/text-gain/);
+    await expect(cashRow.getByTestId('daily-profit-value')).toHaveText('+35.50');
+    await expect(cashRow.getByTestId('daily-profit-value')).toHaveClass(/text-gain/);
+    if (isMobile) {
+      await expect(cashRow.getByRole('button', { name: '查看累计收益说明' })).toHaveCount(0);
+    } else {
+      await expect(cashRow.getByTestId('holding-daily-change')).toHaveCount(0);
+      await expect(cashRow.getByTestId('holding-interval-return')).toHaveCount(0);
+    }
+
+    for (const [platform, expected] of [
+      ['HBZQ', '+25.50'],
+      ['MYCF', '+10.00'],
+    ] as const) {
+      await page.goto(`/portfolio/${code}/platforms/${platform}`);
+      const cashCard = page
+        .getByTestId('platform-holdings-section')
+        .getByTestId('platform-cash-card');
+      await expect(cashCard).toBeVisible({ timeout: 10_000 });
+      await expect(cashCard.getByTestId('total-profit-value')).toHaveText(expected);
+      await expect(cashCard.getByTestId('total-profit-value')).toHaveClass(/text-gain/);
+      await expect(cashCard.getByTestId('daily-profit-value')).toHaveText(expected);
+      await expect(cashCard.getByTestId('daily-profit-value')).toHaveClass(/text-gain/);
+    }
   });
 
   test('切换按平台视图：URL 写入 ?view=platform，桌面账表与移动平台卡字段齐全', async ({ page }, testInfo) => {
