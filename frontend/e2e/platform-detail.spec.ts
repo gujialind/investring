@@ -232,6 +232,27 @@ test.describe("平台详情页", () => {
     await expect(cashCard.getByTestId("daily-profit-value")).toHaveText("-12.34");
     await expect(cashCard.getByTestId("daily-profit-value")).not.toHaveText("+33.30");
     await expect(cashCard.getByTestId("daily-profit-value")).toHaveClass(/text-loss/);
+    const balanceRow = cashCard.getByTestId("platform-cash-balance-row");
+    const balanceLabel = balanceRow.getByText("最新快照现金", { exact: true });
+    const balanceValue = balanceRow.getByTestId("platform-cash-balance-value");
+    await expect(balanceValue).toHaveText("¥40,000.00");
+    const viewport = page.viewportSize()!;
+    for (const width of [320, viewport.width]) {
+      await page.setViewportSize({ width, height: viewport.height });
+      const labelBox = await balanceLabel.boundingBox();
+      const valueBox = await balanceValue.boundingBox();
+      expect(labelBox).not.toBeNull();
+      expect(valueBox).not.toBeNull();
+      expect(Math.min(labelBox!.y + labelBox!.height, valueBox!.y + valueBox!.height)
+        - Math.max(labelBox!.y, valueBox!.y), `${width}px：现金标签与金额同排`).toBeGreaterThan(0);
+      expect(valueBox!.x).toBeGreaterThanOrEqual(labelBox!.x + labelBox!.width);
+      for (const label of ["累计收益", /^最新收益/]) {
+        const cashLabel = cashCard.getByText(label, { exact: true });
+        const productLabel = card.getByText(label, { exact: true });
+        await expect(cashLabel).toHaveCSS("height", "44px");
+        await expect(productLabel.locator("..")).toHaveCSS("height", "44px");
+      }
+    }
     await expectDetailReadingLayout(page, [card, cashCard]);
     const tip = page.getByTestId('info-tip-content');
     await openPopover(page, card.getByRole('button', { name: '查看累计收益说明' }), tip);

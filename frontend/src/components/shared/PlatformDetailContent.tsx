@@ -298,13 +298,21 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
                       {productPercents[platformProducts.length]?.toFixed(1) ?? "0.0"}%
                     </span>
                   </div>
-                  <div className="mt-2 text-xs text-muted-foreground">最新快照现金</div>
-                  <div className="mt-0.5 text-lg font-bold number-cell text-foreground">
-                    {formatCurrency(cashProduct._slice.cash_amount ?? cashProduct._slice.market_value)}
+                  <div
+                    data-testid="platform-cash-balance-row"
+                    className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
+                  >
+                    <span className="text-xs text-muted-foreground whitespace-nowrap">最新快照现金</span>
+                    <span
+                      data-testid="platform-cash-balance-value"
+                      className="ml-auto text-lg font-bold number-cell text-foreground"
+                    >
+                      {formatCurrency(cashProduct._slice.cash_amount ?? cashProduct._slice.market_value)}
+                    </span>
                   </div>
                   <div className="mt-2.5 flex border-t border-border pt-2.5">
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs text-muted-foreground">累计收益</div>
+                      <div className="flex h-11 items-center text-xs text-muted-foreground">累计收益</div>
                       <div
                         data-testid="total-profit-value"
                         className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
@@ -315,7 +323,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
                       </div>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs text-muted-foreground">
+                      <div className="flex h-11 items-center text-xs text-muted-foreground">
                         最新收益{snapshotMmdd ? `(${snapshotMmdd})` : ""}
                       </div>
                       <div
