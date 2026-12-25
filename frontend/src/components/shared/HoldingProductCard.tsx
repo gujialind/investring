@@ -28,7 +28,7 @@ import InfoTip from "./InfoTip";
  * → `ProductDetailContent::overview`（跨平台聚合份额），平台详情页卡（PlatformDetailContent）
  * → `PlatformProductDetailContent::overview`（本平台切片份额），整卡可点即达；row3 收益值
  * `whitespace-nowrap` 不截断（#636 金融数值不可 ellipsis）。
- * 现金为聚合卡（无 row3，双端副标只显「可用现金」，平台构成在产品详情页）。
+ * 现金为聚合行（双端副标只显「可用现金」，平台构成在产品详情页；row3 照常展示累计收益与最新收益，#1181）。
  * 点击跳转产品详情页由 `href` 承载；链接为独立覆盖层，说明按钮不嵌套进链接。
  * `surface="row"` 使用页面底色；`variant="mobile"` 保留组合移动行行为，
  * 行内不挂累计收益 ⓘ（口径说明单点挂区块标题），字段与链接不变。
@@ -122,44 +122,42 @@ export default function HoldingProductCard({
             占比 {percent.toFixed(1)}%
           </span>
         </div>
-        {!isCash && (
-          <div className="mt-2.5 flex border-t border-border pt-2.5">
-            <div className="flex-1 min-w-0">
-              {/* 覆盖链接下方的内容不接收指针；桌面卡 InfoTip 触点显式恢复命中与层级。
-                  移动行不挂行内 ⓘ（#1141 起单点挂「持仓明细」区块标题），标签行回落自然行高。 */}
-              <div className={cn("flex items-center gap-1 text-xs text-muted-foreground", !isMobileRow && "h-11")}>
-                <span>累计收益</span>
-                {!isMobileRow && (
-                  <InfoTip
-                    {...CUMULATIVE_PROFIT_INFO_TIP}
-                    triggerClassName="pointer-events-auto relative z-10"
-                  />
-                )}
-              </div>
-              <div
-                data-testid="total-profit-value"
-                className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
-                  product.cumulative_profit
-                )}`}
-              >
-                {formatHoldingProfit(product.cumulative_profit)}
-              </div>
+        <div className="mt-2.5 flex border-t border-border pt-2.5">
+          <div className="flex-1 min-w-0">
+            {/* 覆盖链接下方的内容不接收指针；桌面卡 InfoTip 触点显式恢复命中与层级。
+                移动行不挂行内 ⓘ（#1141 起单点挂「持仓明细」区块标题），标签行回落自然行高。 */}
+            <div className={cn("flex items-center gap-1 text-xs text-muted-foreground", !isMobileRow && "h-11")}>
+              <span>累计收益</span>
+              {!isMobileRow && (
+                <InfoTip
+                  {...CUMULATIVE_PROFIT_INFO_TIP}
+                  triggerClassName="pointer-events-auto relative z-10"
+                />
+              )}
             </div>
-            <div className="flex-1 min-w-0">
-              <div className={cn("flex items-center text-xs text-muted-foreground", !isMobileRow && "h-11")}>
-                <span>最新收益{mmdd ? `(${mmdd})` : ""}</span>
-              </div>
-              <div
-                data-testid="daily-profit-value"
-                className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
-                  product.daily_profit
-                )}`}
-              >
-                {formatHoldingProfit(product.daily_profit)}
-              </div>
+            <div
+              data-testid="total-profit-value"
+              className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
+                product.cumulative_profit
+              )}`}
+            >
+              {formatHoldingProfit(product.cumulative_profit)}
             </div>
           </div>
-        )}
+          <div className="flex-1 min-w-0">
+            <div className={cn("flex items-center text-xs text-muted-foreground", !isMobileRow && "h-11")}>
+              <span>最新收益{mmdd ? `(${mmdd})` : ""}</span>
+            </div>
+            <div
+              data-testid="daily-profit-value"
+              className={`mt-0.5 text-sm font-bold tabular-nums whitespace-nowrap ${getReturnColorClass(
+                product.daily_profit
+              )}`}
+            >
+              {formatHoldingProfit(product.daily_profit)}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
