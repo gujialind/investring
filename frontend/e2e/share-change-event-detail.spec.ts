@@ -245,7 +245,7 @@ test.describe('份额变动事件详情弹窗（#754，双端）', () => {
     await gotoEvents(page, s);
     const dlg = await openDetail(page, page.getByTestId(`share-event-${event.id}`));
     await expect(dlg.getByTestId('detail-shares-change')).toHaveText('10.00 份');
-    await expect(dlg.getByTestId('detail-cash-change')).toHaveText('¥-25.00');
+    await expect(dlg.getByTestId('detail-cash-change')).toHaveText('-¥25.00');
     await expect(dlg.getByTestId('detail-shares-before')).toHaveText('--');
     await expect(dlg.getByTestId('detail-shares-after')).toHaveText('--');
     await expect(dlg.getByTestId('detail-confirmed-at')).toHaveText('--');

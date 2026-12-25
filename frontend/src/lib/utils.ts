@@ -93,7 +93,8 @@ export function formatNumber(
 }
 
 /**
- * 格式化金额（人民币，带 ¥ 符号）
+ * 格式化金额（人民币，带 ¥ 符号；负号在 ¥ 前如 -¥1,234.50，正数不补 +）。
+ * 需正数补 + 的流量/收益展示用 formatSignedCurrency。
  */
 export function formatCurrency(
   num: number | string | undefined | null,
@@ -103,7 +104,8 @@ export function formatCurrency(
   if (num === undefined || num === null || num === "" || Number.isNaN(Number(num))) {
     return fallback;
   }
-  return `¥${formatNumber(num, decimals, fallback)}`;
+  const n = typeof num === "string" ? parseFloat(num) : num;
+  return `${n < 0 ? "-" : ""}¥${formatNumber(Math.abs(n), decimals, fallback)}`;
 }
 
 /**
@@ -164,7 +166,7 @@ export function getNumberCellClass(): string {
   return "text-right font-mono tabular-nums";
 }
 
-/** 格式化紧凑金额（万/亿分档，未达万时沿用全额格式）。 */
+/** 格式化紧凑金额（万/亿分档，未达万时沿用全额格式；负号在 ¥ 前如 -¥1.23 万）。 */
 export function formatCompactCurrency(
   num: number | string | undefined | null,
   fallback: string = "--"
@@ -173,11 +175,13 @@ export function formatCompactCurrency(
     return fallback;
   }
   const n = typeof num === "string" ? parseFloat(num) : num;
-  if (Math.abs(n) >= 100000000) {
-    return `¥${(n / 100000000).toFixed(2)} 亿`;
+  const sign = n < 0 ? "-" : "";
+  const abs = Math.abs(n);
+  if (abs >= 100000000) {
+    return `${sign}¥${(abs / 100000000).toFixed(2)} 亿`;
   }
-  if (Math.abs(n) >= 10000) {
-    return `¥${(n / 10000).toFixed(2)} 万`;
+  if (abs >= 10000) {
+    return `${sign}¥${(abs / 10000).toFixed(2)} 万`;
   }
   return formatCurrency(n, 2, fallback);
 }

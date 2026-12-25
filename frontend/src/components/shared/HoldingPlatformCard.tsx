@@ -47,7 +47,7 @@ export default function HoldingPlatformCard({
         {/* 左对齐明细与产品卡 row3 同口径用 tabular-nums：number-cell 的 mono 字形更宽，
             窄卡（移动 1 列）下会把「+¥3,000.00」截成 +¥3,00…，收益值不可截断 */}
         <span
-          className={`text-sm tabular-nums truncate ${getReturnColorClass(
+          className={`text-sm tabular-nums whitespace-nowrap ${getReturnColorClass(
             platform.holding_profit
           )}`}
         >

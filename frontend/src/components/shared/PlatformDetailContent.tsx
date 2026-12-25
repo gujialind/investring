@@ -308,7 +308,7 @@ export default function PlatformDetailContent({ basePath, variant }: PlatformDet
               testid 供 E2E 按元素断言（#654 L2 S2：整段 toContainText 将来可能变松） */}
           {inTransitValue > 0 && (
             <p data-testid="platform-in-transit-note" className="mt-2 text-xs text-muted-foreground">
-              *持仓市值含在途资金 ¥{formatCurrency(inTransitValue).replace("¥", "")}，上方持仓不含在途
+              *持仓市值含在途资金 {formatCurrency(inTransitValue)}，上方持仓不含在途
             </p>
           )}
         </>

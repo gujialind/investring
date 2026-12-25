@@ -61,7 +61,7 @@ import CashMarketValueUpdateDialog from "@/components/shared/dialogs/CashMarketV
 import CashOverrideDetailDialog from "@/components/shared/dialogs/CashOverrideDetailDialog";
 import TradeDetailDialog from "@/components/shared/dialogs/TradeDetailDialog";
 
-import { cn, formatNumber, formatSignedCurrency, getNumberCellClass, toDateOnly } from "@/lib/utils";
+import { cn, formatCurrency, formatNumber, formatSignedCurrency, getNumberCellClass, toDateOnly } from "@/lib/utils";
 import { getErrorMessage, type CashFlowListParams } from "@/lib/api";
 import { filterDateRangeError } from "@/lib/draftFilter";
 import type { CashFlowPairRef, CashFlowRow, CashFlowStatusFilter, CashFlowType } from "@/types/cash-flow";
@@ -77,7 +77,6 @@ import {
   CASH_FLOW_STATUS_OPTIONS,
   CASH_FLOW_TYPE_OPTIONS,
   dayQueryNotice,
-  formatBalanceCurrency,
   formatBareSigned,
   normalizeMoneyText,
   projectedBalance,
@@ -305,14 +304,14 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         {
           key: "available",
           label: "可用现金",
-          value: formatBalanceCurrency(overview.available),
+          value: formatCurrency(overview.available),
           note: isMobile ? `${stockScope} · 截至 ${today}` : `${stockScope} · 截至今日（仅随平台筛选变）`,
           warn: false,
         },
         {
           key: "in_transit",
           label: "在途资金",
-          value: formatBalanceCurrency(overview.in_transit),
+          value: formatCurrency(overview.in_transit),
           note: isMobile ? "不计可用现金" : "按到账平台归属 · 不计可用现金",
           warn: true,
         },
@@ -455,7 +454,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
           <span className="text-muted-foreground">
             {prev === null || prev === undefined ? "期初（区间下界前）" : "前一交易日日终"}
           </span>
-          <span className="number-cell">{formatBalanceCurrency(prev)}</span>
+          <span className="number-cell">{formatCurrency(prev)}</span>
         </div>
         {effects.length === 0 && !hasOverride ? (
           <div className="flex items-center justify-between py-0.5 text-muted-foreground">
@@ -482,7 +481,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
         )}
         <div className="mt-1 flex items-center justify-between border-t pt-1 font-medium">
           <span>当日可用现金</span>
-          <span className="number-cell">{formatBalanceCurrency(end)}</span>
+          <span className="number-cell">{formatCurrency(end)}</span>
         </div>
       </div>
     );
@@ -813,7 +812,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                       </div>
                       <div className="mt-1 text-xs text-muted-foreground">
                         当日可用现金 · {pname(row.platform_code)}{" "}
-                        {formatBalanceCurrency(row.platform_end_of_day_balance)}
+                        {formatCurrency(row.platform_end_of_day_balance)}
                         {note ? ` ｜ ${note}` : ""}
                         {row.status.note ? ` ｜ ${row.status.note}` : ""}
                       </div>
@@ -900,7 +899,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                             rowSpan={spans[i]}
                             data-testid="balance-cell"
                           >
-                            {formatBalanceCurrency(row.platform_end_of_day_balance)}
+                            {formatCurrency(row.platform_end_of_day_balance)}
                           </TableCell>
                         )}
                         <TableCell className="align-top">
@@ -1102,7 +1101,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                     </div>
                     <div className="flex items-center justify-between py-0.5">
                       <span className="text-muted-foreground">当前余额（不含本笔）</span>
-                      <span className="number-cell">{formatBalanceCurrency(detailRow.platform_end_of_day_balance)}</span>
+                      <span className="number-cell">{formatCurrency(detailRow.platform_end_of_day_balance)}</span>
                     </div>
                     <div className="flex items-center justify-between py-0.5">
                       <span className="text-muted-foreground">本笔到账</span>
@@ -1110,7 +1109,7 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                     </div>
                     <div className="mt-1 flex items-center justify-between border-t border-warning/30 pt-1 font-medium">
                       <span>合计</span>
-                      <span className="number-cell">{formatBalanceCurrency(proj)}</span>
+                      <span className="number-cell">{formatCurrency(proj)}</span>
                     </div>
                     <p className="mt-2 text-xs text-muted-foreground">
                       由「当前余额 + 本笔金额」推得，<b>不是</b>后端 calculate_available_cash 的结果；实际到账日与金额以平台为准。
@@ -1365,8 +1364,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                             <div className="text-xs text-muted-foreground">当前筛选</div>
                           )}
                         </TableCell>
-                        <TableCell className="number-cell">{formatBalanceCurrency(r.available)}</TableCell>
-                        <TableCell className="number-cell">{formatBalanceCurrency(r.in_transit)}</TableCell>
+                        <TableCell className="number-cell">{formatCurrency(r.available)}</TableCell>
+                        <TableCell className="number-cell">{formatCurrency(r.in_transit)}</TableCell>
                         <TableCell className="number-cell">{formatSignedCurrency(r.inflow)}</TableCell>
                         <TableCell className="number-cell">{formatSignedCurrency(r.outflow)}</TableCell>
                         <TableCell className="text-right">
@@ -1401,8 +1400,8 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
                     ))}
                     <TableRow className="font-medium">
                       <TableCell className="whitespace-nowrap">合计 · 组合口径</TableCell>
-                      <TableCell className="number-cell">{formatBalanceCurrency(breakdown.total.available)}</TableCell>
-                      <TableCell className="number-cell">{formatBalanceCurrency(breakdown.total.in_transit)}</TableCell>
+                      <TableCell className="number-cell">{formatCurrency(breakdown.total.available)}</TableCell>
+                      <TableCell className="number-cell">{formatCurrency(breakdown.total.in_transit)}</TableCell>
                       <TableCell className="number-cell">{formatSignedCurrency(breakdown.total.inflow)}</TableCell>
                       <TableCell className="number-cell">{formatSignedCurrency(breakdown.total.outflow)}</TableCell>
                       <TableCell />
@@ -1493,8 +1492,8 @@ function BreakdownCard({
         {hit && <span className="text-xs text-muted-foreground">当前筛选</span>}
       </div>
       <div className="mt-2 divide-y text-sm">
-        <KvLine k="可用现金" v={formatBalanceCurrency(available)} />
-        <KvLine k="在途资金" v={formatBalanceCurrency(inTransit)} />
+        <KvLine k="可用现金" v={formatCurrency(available)} />
+        <KvLine k="在途资金" v={formatCurrency(inTransit)} />
         <KvLine k={CASH_FLOW_INFLOW_LABEL} v={formatSignedCurrency(inflow)} />
         <KvLine k={CASH_FLOW_OUTFLOW_LABEL} v={formatSignedCurrency(outflow)} />
       </div>
