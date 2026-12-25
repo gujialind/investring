@@ -8,6 +8,7 @@ import {
   type DayButtonProps,
   type DropdownProps,
 } from "react-day-picker"
+import { addYears, endOfYear } from "date-fns"
 import { zhCN } from "date-fns/locale"
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
 
@@ -136,15 +137,20 @@ function Calendar({
   showOutsideDays = true,
   locale = zhCN,
   captionLayout = "dropdown",
+  endMonth,
   ...props
 }: CalendarProps) {
   const defaultClassNames = getDefaultClassNames()
+  // dropdown 默认封顶当年年底（#1178），放开至次年年底；仅控制导航，不改变逐日禁用规则。
+  // 显式 endMonth 优先，未传时与 DayPicker 的 today 锚点保持一致。
+  const navigationEndMonth = endMonth ?? endOfYear(addYears(props.today ?? new Date(), 1))
 
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
       locale={locale}
       captionLayout={captionLayout}
+      endMonth={navigationEndMonth}
       formatters={formatters}
       className={cn("bg-background p-3 text-sm", className)}
       components={{

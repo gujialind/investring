@@ -43,6 +43,15 @@ async function openCalendar(page: Page, trigger: Locator): Promise<void> {
   await openPopover(page, trigger, page.locator('button.rdp-day_button').first());
 }
 
+/** #1178：先核对次年年份选项，再定位当年 12 月；单月/双月均操作首个月份。 */
+async function showDecember(page: Page, year: number): Promise<void> {
+  await page.getByRole('combobox', { name: 'Choose the Year' }).first().click();
+  await expect(page.getByRole('option', { name: String(year + 1), exact: true })).toBeVisible();
+  await page.getByRole('option', { name: String(year), exact: true }).click();
+  await page.getByRole('combobox', { name: 'Choose the Month' }).first().click();
+  await page.getByRole('option', { name: '十二月', exact: true }).click();
+}
+
 /**
  * #976：更新可用现金弹窗的 DatePicker 只允许选交易日（showTradingDays），
  * 固定「当月 18 号」在周末/节假日会置灰。改为在当月视图里取第一个未禁用日
@@ -76,7 +85,10 @@ async function pickDay(page: Page, dlg: Locator, daySelector: string, trigger?: 
 
 test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
   // ---- 用例 1：追平至日期 → 选日写入、「开始追平」启用（issue 原断言 1）----
-  test('追平快照弹窗：选日写入且「开始追平」启用', async ({ page }) => {
+  test('追平快照弹窗：选日写入且「开始追平」启用', async ({ page }, testInfo) => {
+    // #1178：固定浏览器日期在年中，全年运行都必须覆盖当年 12 月 → 次年 1 月。
+    const year = new Date().getFullYear();
+    await page.clock.setFixedTime(new Date(year, 5, 15, 12));
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'snapshots');
     await page.getByRole('button', { name: '追平至日期' }).click();
     const dlg = dialogByTitle(page, '追平快照');
@@ -86,6 +98,19 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
     await expect(dlg).toBeVisible();
     await expect(trig).toHaveText(/20\d{2}-\d{2}-18/);
     await expect(dlg.getByRole('button', { name: '开始追平' })).toBeEnabled();
+
+    await openCalendar(page, trig);
+    await showDecember(page, year);
+    const next = page.locator('button.rdp-button_next');
+    await expect(next).not.toHaveAttribute('aria-disabled', 'true');
+    await next.click();
+    await expect(page.getByRole('combobox', { name: 'Choose the Year' })).toHaveText(String(year + 1));
+    await page.screenshot({ path: testInfo.outputPath('cross-year-single.png') });
+    const target = `${year + 1}-01-05`;
+    await page.locator(`button.rdp-day_button[data-day="${target}"]`).click();
+    await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
+    await expect(trig).toHaveText(target);
+    await expect(dlg).toBeVisible();
   });
 
   // ---- 用例 2：单日生成 → 选日写入、「预检验证」启用（issue 原断言 2）----
@@ -291,6 +316,8 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
   // ---- 用例 10：弹窗外回归——筛选栏 DateRangePicker 交互不变（issue 原断言 8，
   //      context 为空时保持 body Portal 默认行为）----
   test('弹窗外 DateRangePicker（交易页筛选栏）区间选择不回归', async ({ page }, testInfo) => {
+    const year = new Date().getFullYear();
+    await page.clock.setFixedTime(new Date(year, 5, 15, 12));
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     // 移动端筛选栏默认折叠（TradesContent L752：「筛选」按钮展开）
     if (testInfo.project.name === 'mobile') {
@@ -310,6 +337,22 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
     await expect(
       page.getByRole('button').filter({ hasText: /20\d{2}-\d{2}-17 ~ 20\d{2}-\d{2}-18/ }).first()
     ).toBeVisible();
+
+    // #1178：保留原区间回归断言，再覆盖清空后跨年选取；不改用例集合/标题。
+    await page.getByRole('button', { name: '清除日期区间' }).click();
+    await openCalendar(page, page.getByRole('button', { name: '交易日期', exact: true }));
+    await showDecember(page, year);
+    const from = `${year}-12-31`;
+    const to = `${year + 1}-01-05`;
+    await page.locator(`button.rdp-day_button[data-day="${from}"]`).first().click();
+    const next = page.locator('button.rdp-button_next');
+    await expect(next).not.toHaveAttribute('aria-disabled', 'true');
+    await page.screenshot({ path: testInfo.outputPath('cross-year-range.png') });
+    await next.click();
+    await page.locator(`button.rdp-day_button[data-day="${to}"]`).first().click();
+    await page.getByRole('button', { name: '确定' }).click();
+    await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: `${from} ~ ${to}`, exact: true })).toBeVisible();
   });
 
   // ---- 用例 11：点击已选日期——弹层必关且不回传清空（#542 回归）----
