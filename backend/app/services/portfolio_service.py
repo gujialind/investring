@@ -155,10 +155,12 @@ def list_portfolios(
     - ledger（台账型）：total_value/total_profit 走 compute_ledger_totals_batch（与详情同源，批量
       固定 3 查询、非逐组合 N+1）；draft→None，active/closed 无记录→0（SPEC §5）；无净值曲线/份额，
       cumulative_return=None、investor_count=0。
+    - 列表顺序（#1182）：固定 created_at DESC, code DESC，新建组合在最新区间且跨页不重不漏。
     """
     query = db.query(Portfolio)
     if status:
         query = query.filter(Portfolio.status == status)
+    query = query.order_by(Portfolio.created_at.desc(), Portfolio.code.desc())
     total = query.count()
     portfolios = query.offset((page - 1) * page_size).limit(page_size).all()
 
