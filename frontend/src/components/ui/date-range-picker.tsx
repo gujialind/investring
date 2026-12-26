@@ -98,6 +98,10 @@ export function DateRangePicker({
   // 自定义视图内部草稿：打开时以当前提交值为起点，未确认关闭即丢弃
   const [draft, setDraft] = React.useState<DateRange | undefined>(value)
 
+  const backRef = React.useRef<HTMLButtonElement>(null)
+  const presetsRef = React.useRef<HTMLDivElement>(null)
+  const focusOnViewChange = React.useRef(false)
+
   // 选中态直接由已提交值派生（预设点击即提交，自定义草稿不改变高亮，确定后才联动）
   const matchedKey = matchQuickOption(value)
   const isCustomClosed = !!(value?.from && value?.to && !matchedKey)
@@ -125,14 +129,28 @@ export function DateRangePicker({
 
   const handleEnterCustom = () => {
     setDraft(value)
+    focusOnViewChange.current = true
     setView("custom")
   }
 
   const handleBack = () => {
     // 返回快捷选项：复位草稿为已提交值，不提交
     setDraft(value)
+    focusOnViewChange.current = true
     setView("presets")
   }
+
+  // 视图切换会卸载聚焦中的按钮；非模态 Popover 不回收焦点，须显式移到新视图，否则落 body
+  React.useEffect(() => {
+    if (!focusOnViewChange.current) return
+    focusOnViewChange.current = false
+    if (view === "custom") {
+      backRef.current?.focus()
+    } else {
+      const selected = presetsRef.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]')
+      ;(selected ?? presetsRef.current?.querySelector<HTMLButtonElement>("button"))?.focus()
+    }
+  }, [view])
 
   const handleConfirm = () => {
     if (!draft?.from) return
@@ -182,7 +200,7 @@ export function DateRangePicker({
 
   const presetRowClass = cn(
     "flex w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-muted",
-    numberOfMonths === 1 ? "min-h-10" : "h-8"
+    numberOfMonths === 1 ? "min-h-10" : "min-h-8"
   )
 
   return (
@@ -233,11 +251,10 @@ export function DateRangePicker({
         collisionPadding={16}
         // #161 高度兜底：用 Radix Popper 可用高度变量按实际剩余空间限高，sticky footer 才落在视口内
         className="w-auto max-w-[calc(100vw-2rem)] max-h-[min(var(--radix-popper-available-height,calc(100dvh_-_2rem)),44rem)] overflow-y-auto p-0"
-        onCloseAutoFocus={(e) => e.preventDefault()}
       >
         {view === "presets" ? (
           // 菜单宽至少与触发器等宽（移动 Sheet 全宽对齐，桌面 200px 下限），不撑破视口
-          <div className="min-w-[max(200px,var(--radix-popper-anchor-width))]">
+          <div ref={presetsRef} className="min-w-[max(200px,var(--radix-popper-anchor-width))]">
             {hasValue ? (
               <div
                 data-testid="date-range-summary"
@@ -298,6 +315,7 @@ export function DateRangePicker({
             {/* 顶栏吸顶：内部滚动时「返回快捷选项」仍可达 */}
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b bg-popover px-3 py-2">
               <button
+                ref={backRef}
                 type="button"
                 onClick={handleBack}
                 className="flex items-center gap-1 text-sm text-primary transition-colors hover:underline"
