@@ -24,6 +24,7 @@
 # ============================================================================
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,12 @@ RAW_UPLOAD_STEP = "Upload raw JSON"
 MAIN_RUN_STEP = "Run Playwright tests (main)"
 FLAKY_STEP = "Summarize flaky tests"
 E2E_OUTCOME_ENV = "E2E_OUTCOME"
+#: trace 取值的单点（#1190 Phase 0）：capture 步必须引用 `inputs.trace`，而默认值必须
+#: 保持 #958 的取证口径——config 缺省 `on-first-retry` 在 `--retries=0` 下永不产 trace。
+#: 取值写死在步骤里、或默认值被改成别的档，都不会让任何用例变红，只会静默丢失败证据。
+TRACE_INPUT = "trace"
+TRACE_EXPR = "${{ inputs.trace }}"
+TRACE_DEFAULT = "retain-on-failure"
 #: 诊断品上传步：缺文件**不该**染红 job（#414），故它们带 continue-on-error 且不带
 #: `if-no-files-found: error`。登记在案，新增诊断品步骤时加一行。
 DIAGNOSTIC_UPLOAD_STEPS = ("Upload Playwright report", "Upload failure evidence")
@@ -230,12 +237,56 @@ def naming_problems(prefix: str, compare_lines: list[str], stack_lines: list[str
     ]
 
 
+def input_block(text: str, name: str) -> list[str]:
+    """切出 `on.workflow_call.inputs.<name>` 的原文行（inputs 条目缩进 6 空格）。"""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line == "  workflow_call:"), None)
+    if start is None:
+        return []
+    end = next(
+        (j for j in range(start + 1, len(lines)) if re.match(r"^  [\w-]+:\s*$", lines[j])),
+        len(lines),
+    )
+    for i in range(start, end):
+        if lines[i] != f"      {name}:":
+            continue
+        block = []
+        for inner in lines[i + 1:]:
+            if inner.strip() and len(inner) - len(inner.lstrip()) <= 6:
+                break
+            block.append(inner)
+        return block
+    return []
+
+
+def trace_input_problems(stack_text: str) -> list[str]:
+    """`trace` 取值的单点声明（#1190）→ 问题清单（空 = 合规）。
+
+    默认值换成别的档不会让任何用例变红：`on-first-retry` 在 `--retries=0` 下不产 trace，
+    等于把 #958 补上的失败证据再静默摘掉一次。
+    """
+    block = [line.strip() for line in input_block(stack_text, TRACE_INPUT)]
+    if not block:
+        return [
+            f"workflow_call.inputs 里没有 `{TRACE_INPUT}` 入参——"
+            "capture 的 trace 取值没有单点，A/B 采样与后续调整只能改步骤逻辑"
+        ]
+    if f"default: {TRACE_DEFAULT}" not in block:
+        return [
+            f"`{TRACE_INPUT}` 入参的 default 不是 `{TRACE_DEFAULT}`——"
+            "config 缺省 on-first-retry 在 --retries=0 下永不产 trace，"
+            "换默认值就等于静默丢掉 #958 的失败证据"
+        ]
+    return []
+
+
 def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> list[str]:
     """capture 分支与 baseline 换目录步里「改了就静默失真」的结构约束。
 
-    `--trace retain-on-failure`（#958）与 `--workers=2` 同属采集口径：配置缺省
-    `on-first-retry` 在 `--retries=0` 下永不产出 trace，删掉显式开关不会让任何用例变红，
-    只会让下一次 mobile 抖动红退回到「没有 trace 可查」——正是 #958 立项时的证据缺口。
+    `--trace` 取值（#958/#1190）与 `--workers=2` 同属采集口径：trace 的取值必须由
+    `inputs.trace` 单点提供、默认值保持 `retain-on-failure`——配置缺省 `on-first-retry`
+    在 `--retries=0` 下永不产出 trace，删掉显式开关或写死取值都不会让任何用例变红，
+    只会让下一次 mobile 抖动红退回到「没有 trace 可查」（#958 立项时的证据缺口）。
     """
     problems = []
     run_text = step_run_block(stack_text, step=CAPTURE_RUN_STEP, source=source)
@@ -247,12 +298,12 @@ def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> li
                 + ("（retry 会把 flaky 洗成 passed，形态对比失真）" if "retries" in token
                    else "（并发数一变，两侧时序分布不同，假 diff）")
             )
-    if "--trace retain-on-failure" not in joined:
+    if f"--trace {TRACE_EXPR}" not in joined:
         problems.append(
-            "capture 运行步丢了 `--trace retain-on-failure`——"
-            "配置缺省 on-first-retry 在 --retries=0 下不产 trace，"
-            "mobile 抖动红只能靠截图猜帧间隔（#958 证据缺口）"
+            f"capture 运行步没走 `--trace {TRACE_EXPR}`——取值必须由 inputs.trace 单点提供"
+            f"（默认 {TRACE_DEFAULT}，#958）；写死或删掉都会让取证口径再度静默失效"
         )
+    problems.extend(trace_input_problems(stack_text))
     swap = code_lines(step_run_block(stack_text, step=SWAP_STEP, source=source))
     if f"if: inputs.mode == 'capture' && inputs.side == '{SIDES[0]}'" not in code_lines(
         step_body(stack_text, step=SWAP_STEP, source=source)
@@ -400,9 +451,19 @@ def compliant_needs() -> tuple[list[str], list[str]]:
 
 
 def compliant_capture_stack() -> str:
-    """capture 分支的合规骨架（step 头缩进与真身一致：6 空格）。"""
+    """capture 分支的合规骨架（step 头缩进与真身一致：6 空格）。
+
+    带上 `workflow_call.inputs.trace` 的前导，因为 `capture_problems` 同时判「步骤引用
+    inputs.trace」与「默认值保持 retain-on-failure」两件事（#1190）。
+    """
     return "\n".join(
         [
+            "  workflow_call:",
+            "    inputs:",
+            f"      {TRACE_INPUT}:",
+            "        required: false",
+            "        type: string",
+            f"        default: {TRACE_DEFAULT}",
             f"      - name: {SWAP_STEP}",
             f"        if: inputs.mode == 'capture' && inputs.side == '{SIDES[0]}'",
             "        env:",
@@ -419,7 +480,7 @@ def compliant_capture_stack() -> str:
             "        run: |",
             "          rc=0",
             "          npx playwright test --retries=${{ inputs.retries }} --workers=2"
-            " --trace retain-on-failure --reporter=list,json || rc=$?",
+            f" --trace {TRACE_EXPR} --reporter=list,json || rc=$?",
             f"      - name: {RAW_UPLOAD_STEP}",
             "        uses: actions/upload-artifact@v7",
             "        with:",
@@ -704,7 +765,25 @@ class TestGuardIsDiscriminating:
 
     def test_capture_trace_lost_is_caught(self):
         """#958：删掉 trace 开关不会让任何用例变红，只会让下次抖动红没有证据可查。"""
-        mutated = compliant_capture_stack().replace(" --trace retain-on-failure", "")
+        mutated = compliant_capture_stack().replace(f" --trace {TRACE_EXPR}", "")
+        assert mutated != compliant_capture_stack()
+        problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+        assert any("trace" in p for p in problems), problems
+
+    def test_capture_trace_hardcoded_is_caught(self):
+        """#1190：写死取值会绕开 inputs.trace 单点——默认值再被改也看不出差异，A/B 无从下手。"""
+        mutated = compliant_capture_stack().replace(
+            f"--trace {TRACE_EXPR}", f"--trace {TRACE_DEFAULT}"
+        )
+        assert mutated != compliant_capture_stack()
+        problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+        assert any("trace" in p for p in problems), problems
+
+    def test_capture_trace_default_weakened_is_caught(self):
+        """#958：默认值换成别的档等于静默丢失败证据（on-first-retry + retries=0 无 trace）。"""
+        mutated = compliant_capture_stack().replace(
+            f"default: {TRACE_DEFAULT}", "default: off"
+        )
         assert mutated != compliant_capture_stack()
         problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
         assert any("trace" in p for p in problems), problems
