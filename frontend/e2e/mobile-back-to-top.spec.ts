@@ -374,7 +374,10 @@ test.describe('移动组合详情页内操作区与回到顶部（#937）', () =
     await page.getByTestId('page-header').getByRole('link', { name: '返回组合列表' }).click();
     await expect(page).toHaveURL(/\/m\/portfolio$/);
     await expect(page.getByTestId('back-to-top')).toHaveCount(0);
-    await page.locator(`a[href="/m/portfolio/${E2E_ACTIVE}"]`).click();
+    // #1188：列表固定 page_size=100 且按 created_at DESC 排序，最早创建的 E2E_ACTIVE 可能不在首屏，
+    // 故不在组合列表上按链接定位（E2E 指南 §1.2）。用历史回退在同一个文档内回到详情页，
+    // 保留「反复进出不累积监听」的净增比对与上面列表页「无回顶残留」的语义（回到顶部组件按路由重挂）。
+    await page.goBack();
     await expect(page.getByTestId('page-header')).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/m/portfolio/${E2E_ACTIVE}$`));
     await makeLongPage(page);
