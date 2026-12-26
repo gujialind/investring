@@ -71,7 +71,7 @@ on:
           取值单点在本声明处（caller 不传），A/B 采样只翻这个默认值（#1190 Phase 0）。
         required: false
         type: string
-        default: off
+        default: retain-on-failure
 
 # 与 ci.yml 顶层同口径；caller 的 env 不传播，故在此重复声明
 env:
