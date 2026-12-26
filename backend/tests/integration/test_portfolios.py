@@ -3,7 +3,7 @@
 # ============================================================================
 
 import pytest
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from tests.factories import (
     create_portfolio,
@@ -151,6 +151,162 @@ class TestPortfolioStatus:
         assert resp.status_code == 200
         port = test_db.query(Portfolio).filter(Portfolio.code == "P_REACT").first()
         assert port.status == "active"
+
+
+class TestPortfolioListOrdering:
+    """GET /api/portfolios 确定性分页顺序：created_at DESC, code DESC（#1182）"""
+
+    @staticmethod
+    def _expected_codes(db, status=None):
+        query = db.query(Portfolio)
+        if status:
+            query = query.filter(Portfolio.status == status)
+        rows = query.all()
+        rows.sort(key=lambda p: (p.created_at, p.code), reverse=True)
+        return [p.code for p in rows]
+
+    @staticmethod
+    def _fetch_all_pages(client, headers, page_size, status=None, expected_total=None):
+        items = []
+        page = 1
+        while True:
+            params = {"page": page, "page_size": page_size}
+            if status is not None:
+                params["status"] = status
+            resp = client.get("/api/portfolios", params=params, headers=headers)
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            assert set(data.keys()) == {"items", "total", "page", "page_size"}
+            assert data["page"] == page
+            assert data["page_size"] == page_size
+            if expected_total is not None:
+                assert data["total"] == expected_total
+            if not data["items"]:
+                break
+            items.extend(data["items"])
+            if len(items) >= data["total"]:
+                break
+            page += 1
+        return items
+
+    def test_multi_page_order_and_completeness(self, client, admin_headers, test_db):
+        """超过单页大小且含部分同秒时间戳：逐页顺序与 created_at DESC, code DESC 一致、不重不漏"""
+        base = datetime(2025, 3, 1, 12, 0, 0)
+        # 时间戳非单调插入，部分相邻记录共享 created_at，且 code 顺序与时间顺序刻意不一致
+        offsets = [0, 3, 1, 3, 2, 0, 5, 4, 5, 2, 1, 0, 6, 4, 6, 1, 0, 7, 3, 7, 2, 5, 0]
+        statuses = ["draft", "active", "closed"]
+        for i, sec in enumerate(offsets):
+            p = create_portfolio(
+                test_db, code=f"SORT_MP_{i:02d}", status=statuses[i % 3]
+            )
+            p.created_at = base + timedelta(seconds=sec)
+        test_db.commit()
+
+        expected = self._expected_codes(test_db)
+        expected_total = test_db.query(Portfolio).count()
+        items = self._fetch_all_pages(
+            client, admin_headers, page_size=6, expected_total=expected_total
+        )
+        codes = [i["code"] for i in items]
+        assert codes == expected
+        assert len(codes) == len(set(codes))
+        assert set(codes) == set(expected)
+
+    def test_same_created_at_code_desc_across_page_boundaries(
+        self, client, admin_headers, test_db
+    ):
+        """全部同秒 created_at 且跨多个分页边界：严格按 code DESC 排序"""
+        same_ts = datetime(2025, 4, 2, 9, 30, 0)
+        # 逆序插入使隐式行序/插入序与 code DESC 相反（去掉 code 兜底时必失败）
+        for i in reversed(range(23)):
+            p = create_portfolio(test_db, code=f"SORT_TS_{i:02d}")
+            p.created_at = same_ts
+        test_db.commit()
+
+        # 23 条同秒记录以 page_size=5 跨 5 页，组内多次跨页
+        items = self._fetch_all_pages(client, admin_headers, page_size=5)
+        codes = [i["code"] for i in items]
+        group_codes = [c for c in codes if c.startswith("SORT_TS_")]
+        assert group_codes == sorted(
+            (f"SORT_TS_{i:02d}" for i in range(23)), reverse=True
+        )
+        assert len(codes) == len(set(codes))
+        assert codes == self._expected_codes(test_db)
+
+    @pytest.mark.parametrize("status", [None, "draft", "active", "closed"])
+    def test_status_filter_order_and_total_stable(
+        self, client, admin_headers, test_db, status
+    ):
+        """无过滤与 draft/active/closed 过滤下：不串状态、total 口径一致、跨页顺序稳定"""
+        base = datetime(2025, 5, 1, 8, 0, 0)
+        for i in range(18):
+            # 每 3 条一组共享同一秒时间戳，code 步进置换使插入序与同秒 code 序不一致
+            p = create_portfolio(
+                test_db,
+                code=f"SORT_ST_{(i * 7) % 18:02d}",
+                status=("draft", "active", "closed")[i % 3],
+            )
+            p.created_at = base + timedelta(minutes=i // 3)
+        test_db.commit()
+
+        query = test_db.query(Portfolio)
+        if status:
+            query = query.filter(Portfolio.status == status)
+        expected_total = query.count()
+
+        items = self._fetch_all_pages(
+            client, admin_headers, page_size=4, status=status,
+            expected_total=expected_total,
+        )
+        codes = [i["code"] for i in items]
+        assert codes == self._expected_codes(test_db, status=status)
+        assert len(codes) == expected_total
+        assert len(set(codes)) == expected_total
+        if status:
+            assert all(item["status"] == status for item in items)
+
+    def test_new_portfolio_first_on_page_one_after_over_100_existing(
+        self, client, admin_headers, test_db
+    ):
+        """库内已有 >100 个较早组合时，新建草稿/已关闭组合出现在第 1 页，最新草稿居首位"""
+        base = datetime(2025, 1, 1, 0, 0, 0)
+        for i in range(105):
+            p = create_portfolio(test_db, code=f"SORT_OLD_{i:03d}", status="draft")
+            p.created_at = base + timedelta(minutes=i)
+        test_db.commit()
+
+        # 经真实 POST 创建新草稿（created_at 取库默认当前时间，晚于预置批次）
+        resp = client.post(
+            "/api/portfolios",
+            json={"code": "SORT_NEW_DRAFT", "name": "超百条后新建草稿"},
+            headers=admin_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+        page1 = client.get(
+            "/api/portfolios", params={"page": 1, "page_size": 100},
+            headers=admin_headers,
+        ).json()
+        assert page1["total"] >= 106
+        assert page1["items"][0]["code"] == "SORT_NEW_DRAFT"
+
+        # 已关闭组合同样按最新 created_at 进入第 1 页（显式晚于预置批次的时间戳）
+        closed = create_portfolio(test_db, code="SORT_NEW_CLOSED", status="closed")
+        closed.created_at = base + timedelta(days=1000)
+        test_db.commit()
+        page1_closed = client.get(
+            "/api/portfolios",
+            params={"page": 1, "page_size": 100, "status": "closed"},
+            headers=admin_headers,
+        ).json()
+        assert page1_closed["items"][0]["code"] == "SORT_NEW_CLOSED"
+        page1_all = client.get(
+            "/api/portfolios", params={"page": 1, "page_size": 100},
+            headers=admin_headers,
+        ).json()
+        page1_codes = {item["code"] for item in page1_all["items"]}
+        assert "SORT_NEW_DRAFT" in page1_codes
+        assert "SORT_NEW_CLOSED" in page1_codes
 
 
 class TestPortfolioListAggregates:
