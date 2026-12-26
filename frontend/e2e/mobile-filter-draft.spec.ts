@@ -41,12 +41,12 @@ async function chooseStatus(page: Page, sheet: Locator, option: string): Promise
   await expect(trigger).toContainText(option);
 }
 
-async function chooseQuickRange(page: Page, sheet: Locator, label: string): Promise<void> {
-  const trigger = sheet.getByRole('button', { name: /~/ }).first();
+async function chooseQuickRange(page: Page, trigger: Locator, label: string): Promise<void> {
   const quick = page.getByRole('button', { name: label, exact: true });
   await openPopover(page, trigger, quick);
+  // #1179：预设点击即写外层 Sheet 草稿并关闭日期浮层，不再点「确定」
   await quick.click();
-  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(trigger).toContainText(label);
   await settlePopovers(page);
 }
 
@@ -91,7 +91,7 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
 
       if (item.sub === 'trades') {
         ({ trigger, sheet } = await openSheet(page));
-        await chooseQuickRange(page, sheet, '近3年');
+        await chooseQuickRange(page, sheet.getByRole('button', { name: /交易日期/ }).first(), '近3年');
         const ranged = page.waitForResponse((response) => {
           const url = new URL(response.url());
           return url.pathname === item.path && url.searchParams.get('status') === 'confirmed' &&
@@ -136,16 +136,17 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
       if (isListRequest(request, path)) requests.push(request.url());
     });
     let { sheet } = await openSheet(page);
-    const originalLabel = await sheet.getByRole('button', { name: /~/ }).first().textContent();
-    await chooseQuickRange(page, sheet, '近7天');
+    const snapshotDate = () => sheet.getByRole('button', { name: /快照日期/ }).first();
+    const originalLabel = await snapshotDate().textContent();
+    await chooseQuickRange(page, snapshotDate(), '近7天');
     await page.clock.fastForward(400);
     expect(requests).toHaveLength(0);
     await sheet.getByRole('button', { name: '取消', exact: true }).click();
     await expect(sheet).toBeHidden();
 
     ({ sheet } = await openSheet(page));
-    await expect(sheet.getByRole('button', { name: /~/ }).first()).toHaveText(originalLabel ?? '');
-    await chooseQuickRange(page, sheet, '近7天');
+    await expect(snapshotDate()).toHaveText(originalLabel ?? '');
+    await chooseQuickRange(page, snapshotDate(), '近7天');
     const applied = page.waitForResponse((response) => {
       const url = new URL(response.url());
       return url.pathname === path && url.searchParams.has('start_date') && url.searchParams.has('end_date') && response.status() === 200;
@@ -200,8 +201,11 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
     const { sheet } = await openSheet(page);
     await sheet.getByRole('button', { name: '清除日期区间', exact: true }).click();
     const dateTrigger = sheet.getByRole('button', { name: '交易日期', exact: true });
-    const firstDay = page.locator('button.rdp-day_button').first();
-    await openPopover(page, dateTrigger, firstDay);
+    // #1179：打开先预设菜单，点「自定义」才展开日历（倒置日期归一语义不变）
+    const customBtn = page.getByRole('button', { name: '自定义', exact: true });
+    await openPopover(page, dateTrigger, customBtn);
+    await customBtn.click();
+    await page.locator('button.rdp-day_button').first().waitFor();
     const now = new Date();
     const later = toISODate(new Date(now.getFullYear(), now.getMonth(), 20));
     const earlier = toISODate(new Date(now.getFullYear(), now.getMonth(), 10));
@@ -209,7 +213,7 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
     await page.locator(`button.rdp-day_button[data-day="${earlier}"]`).click();
     await page.getByRole('button', { name: '确定', exact: true }).click();
     await settlePopovers(page);
-    await expect(sheet.getByRole('button', { name: `${earlier} ~ ${later}`, exact: true })).toBeVisible();
+    await expect(sheet.locator('button').filter({ hasText: `${earlier} ~ ${later}` })).toBeVisible();
     await expect(sheet.getByRole('alert')).toHaveCount(0);
     await expect(sheet.getByRole('button', { name: '应用筛选', exact: true })).toBeEnabled();
     await page.clock.fastForward(400);
@@ -246,8 +250,19 @@ test.describe('移动筛选草稿（#944 D2/A9）', () => {
     await expect(trigger).toHaveText('筛选');
 
     const reopened = await openSheet(page);
-    await expect(reopened.sheet.getByRole('button', { name: /~/ }).first())
-      .toHaveText(`${toISODate(expectedFrom)} ~ ${toISODate(nextDay)}`);
+    const dateTrigger = reopened.sheet.getByRole('button', { name: /交易日期/ }).first();
+    // #1179：默认近1年触发器显示预设名，完整日期经 title 与菜单顶部摘要核对
+    await expect(dateTrigger).toHaveAttribute(
+      'title',
+      `交易日期：${toISODate(expectedFrom)} ~ ${toISODate(nextDay)}`,
+    );
+    const summary = page.getByTestId('date-range-summary');
+    await openPopover(page, dateTrigger, summary);
+    await expect(summary).toHaveText(`${toISODate(expectedFrom)} ~ ${toISODate(nextDay)}`);
+    // Esc 1 关日期浮层（不误关外层 Sheet），Esc 2 才关 Sheet
+    await page.keyboard.press('Escape');
+    await settlePopovers(page);
+    await expect(reopened.sheet).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(reopened.sheet).toBeHidden();
   });

@@ -410,21 +410,21 @@ export default function SubscriptionsContent({ basePath, variant = "desktop", in
     mobile: boolean,
     onReset?: () => void
   ) => {
-    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
+    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-auto min-w-[180px] max-w-[320px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
     return (
       <>
         <DateRangePicker
           value={values.applyRange}
           onChange={(r) => update({ applyRange: r })}
-          placeholder="申购日期"
+          label="申购日期"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />
         <DateRangePicker
           value={values.confirmRange}
           onChange={(r) => update({ confirmRange: r })}
-          placeholder="确认日期"
+          label="确认日期"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />

@@ -132,8 +132,11 @@ test.describe('DateRangePicker 矮视口回归（防 #161 复发）', () => {
     // 数据无关：任意组合的 trades 子页筛选栏都有 DateRangePicker，用 E2E_PORT 直达
     await gotoPortfolioSubpage(page, E2E_PORT, 'trades');
 
-    // DateRangePicker 触发器：默认区间「近1年」，按钮文案为 yyyy-MM-dd ~ yyyy-MM-dd
-    await page.getByRole('button').filter({ hasText: '~' }).first().click();
+    // #1179：默认「近1年」触发器为「交易日期 | 近1年」（不再含 ~），按维度定位 → 自定义 → 确定可达
+    const trigger = page.getByRole('button').filter({ hasText: '交易日期' }).first();
+    const custom = page.getByRole('button', { name: '自定义', exact: true });
+    await openPopover(page, trigger, custom);
+    await custom.click();
 
     const confirmBtn = page.getByRole('button', { name: '确定' });
     await expect(confirmBtn).toBeVisible();
@@ -143,6 +146,8 @@ test.describe('DateRangePicker 矮视口回归（防 #161 复发）', () => {
       expect(box.y).toBeGreaterThanOrEqual(0);
       expect(box.y + box.height).toBeLessThanOrEqual(600);
     }
+    await page.keyboard.press('Escape');
+    await settlePopovers(page);
   });
 });
 

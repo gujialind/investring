@@ -556,7 +556,7 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
                 <DateRangePicker
                   value={draftFilters.snapshotRange}
                   onChange={(range) => setDraft({ snapshotRange: range })}
-                  placeholder="快照日期"
+                  label="快照日期"
                   numberOfMonths={1}
                   className="h-10 w-full"
                 />
@@ -567,9 +567,9 @@ export default function SnapshotsContent({ basePath, variant = "desktop" }: Snap
               <DateRangePicker
                 value={snapshotRange}
                 onChange={(range) => setApplied({ snapshotRange: range })}
-                placeholder="快照日期"
+                label="快照日期"
                 numberOfMonths={2}
-                className="h-9 w-[240px]"
+                className="h-9 w-auto min-w-[180px] max-w-[320px]"
               />
               {hasNonDefaultRange && (
                 <Button variant="ghost" size="sm" className="h-9" onClick={resetApplied}>
