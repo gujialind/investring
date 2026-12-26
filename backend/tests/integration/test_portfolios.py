@@ -217,8 +217,9 @@ class TestPortfolioListOrdering:
     ):
         """全部同秒 created_at 且跨多个分页边界：严格按 code DESC 排序"""
         same_ts = datetime(2025, 4, 2, 9, 30, 0)
-        # 逆序插入使隐式行序/插入序与 code DESC 相反（去掉 code 兜底时必失败）
-        for i in reversed(range(23)):
+        # 升序插入使 SQLite rowid 扫描序与 InnoDB 主键扫描序均为 code ASC，
+        # 与期望 code DESC 相反：无论去掉整条 order_by 还是只去掉 code 兜底都会失败
+        for i in range(23):
             p = create_portfolio(test_db, code=f"SORT_TS_{i:02d}")
             p.created_at = same_ts
         test_db.commit()
