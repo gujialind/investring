@@ -50,3 +50,5 @@ python3 scripts/e2e_normalize.py --input <candidate>/playwright.json \
 python3 scripts/e2e_morph_compare.py --base <baseline>/rows.tsv \
   --candidate <candidate>/rows.tsv
 ```
+
+<!-- #1190 A/B 采样临时标记（一次性分支，不合入）：仅用于触发 e2e_morph 以采集 trace 对照 -->
