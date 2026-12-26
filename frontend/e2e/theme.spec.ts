@@ -361,13 +361,20 @@ test('浮层暗色：确认弹窗与日期区间浮层表面走暗 popover，日
 
   await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
   await openFilterPanelIfMobile(page, testInfo);
-  // 交易日期默认已有值（近1年）→ trigger title 为区间串；确认日期无值 → title=placeholder 稳定
+  // 交易日期默认已有值（近1年）→ trigger title 带完整区间；确认日期无值 → title=维度名稳定
   await page.locator('button[title="确认日期"]').click();
   const popper = page.locator('[data-radix-popper-content-wrapper]');
   await popper.waitFor();
   const surface = popper.locator('div').first();
   await expect(surface).toHaveCSS('background-color', DARK_CARD);
+  // #1179：打开先预设菜单，先断言预设表面与选项文字可读，再点「自定义」断言日历
+  const preset = popper.getByRole('button', { name: '近7天', exact: true });
+  await expect(preset).toBeVisible();
+  const presetColor = await preset.evaluate((el) => getComputedStyle(el).color);
+  expect([DARK_FG, 'rgb(138, 148, 171)']).toContain(presetColor);
+  await popper.getByRole('button', { name: '自定义', exact: true }).click();
   const day = popper.locator('button[data-day]').first();
+  await day.waitFor();
   // 首格可能为月外灰字（muted-foreground）；月内为 foreground。两者对暗 popover 均 ≥4.5:1 可读；
   // 断言落在可读暗色 token 集合内，排除硬编码浅灰残留。
   const dayColor = await day.evaluate((el) => getComputedStyle(el).color);

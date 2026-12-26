@@ -544,14 +544,14 @@ export default function CashFlowsContent({ basePath, variant = "desktop" }: Cash
     mobile: boolean,
     onReset?: () => void,
   ) => {
-    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
+    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-auto min-w-[180px] max-w-[320px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[160px]";
     return (
       <>
         <DateRangePicker
           value={values.range}
           onChange={(r) => update({ range: r })}
-          placeholder="现金日期"
+          label="现金日期"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />

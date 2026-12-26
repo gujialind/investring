@@ -43,6 +43,16 @@ async function openCalendar(page: Page, trigger: Locator): Promise<void> {
   await openPopover(page, trigger, page.locator('button.rdp-day_button').first());
 }
 
+/** #1179：筛选栏 DateRangePicker 打开先预设菜单（无日历），点「自定义」才展开日历。
+ *  以「自定义」按钮为开浮层锚点（数据无关），先断言无日历，点击后等首个日期格出现。 */
+async function openRangeCustom(page: Page, trigger: Locator): Promise<void> {
+  const custom = page.getByRole('button', { name: '自定义', exact: true });
+  await openPopover(page, trigger, custom);
+  await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
+  await custom.click();
+  await page.locator('button.rdp-day_button').first().waitFor();
+}
+
 /** #1178：先核对次年年份选项，再定位当年 12 月；单月/双月均操作首个月份。 */
 async function showDecember(page: Page, year: number): Promise<void> {
   await page.getByRole('combobox', { name: 'Choose the Year' }).first().click();
@@ -327,12 +337,14 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
     // 完整区间再点击只移动端点，故先清空再开弹层选新区间（空草稿首击
     // 得单日区间、再击得完整区间，见 date-range-picker.tsx handleSelect 注释）
     await page.getByRole('button', { name: '清除日期区间' }).click();
-    await openCalendar(page, page.getByRole('button', { name: '交易日期', exact: true }));
+    const trigger = page.getByRole('button', { name: '交易日期', exact: true });
+    // #1179：打开先预设菜单（无日历），点「自定义」才展开日历
+    await openRangeCustom(page, trigger);
     // 桌面双月视图同日期按钮有两个（当月+下月），取当月首个；浮层内点击一律带上界（#524）
     await page.locator(DAY_17).first().click({ timeout: 10_000 });
     await page.locator(DAY_18).first().click({ timeout: 10_000 });
     await page.getByRole('button', { name: '确定' }).click();
-    // 弹层关闭、新区间写入 trigger 即不回归
+    // 弹层关闭、新区间写入 trigger 即不回归（#1179 触发器为「维度 | 值」，按区间串定位）
     await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
     await expect(
       page.getByRole('button').filter({ hasText: /20\d{2}-\d{2}-17 ~ 20\d{2}-\d{2}-18/ }).first()
@@ -340,7 +352,7 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
 
     // #1178：保留原区间回归断言，再覆盖清空后跨年选取；不改用例集合/标题。
     await page.getByRole('button', { name: '清除日期区间' }).click();
-    await openCalendar(page, page.getByRole('button', { name: '交易日期', exact: true }));
+    await openRangeCustom(page, trigger);
     await showDecember(page, year);
     const from = `${year}-12-31`;
     const to = `${year + 1}-01-05`;
@@ -352,7 +364,9 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
     await page.locator(`button.rdp-day_button[data-day="${to}"]`).first().click();
     await page.getByRole('button', { name: '确定' }).click();
     await expect(page.locator('button.rdp-day_button')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: `${from} ~ ${to}`, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button').filter({ hasText: `${from} ~ ${to}` }).first()
+    ).toBeVisible();
   });
 
   // ---- 用例 11：点击已选日期——弹层必关且不回传清空（#542 回归）----
@@ -467,9 +481,15 @@ test.describe('sheet 内 DatePicker（#904 P1c，visual-spec §13 硬前置）',
     const sheet = page.getByRole('dialog', { name: '筛选' });
     await expect(sheet).toBeVisible();
     const trigger = sheet.locator('button').filter({ hasText: /交易日期|\d{4}-\d{2}-\d{2}/ }).first();
-    await openPopover(page, trigger, page.locator('button.rdp-day_button').first());
-    // 机制断言：日历浮层须 Portal 注入 sheet Content（#191 方案 C 同款）；
-    // 若挂 body 则 sheet.locator 0 命中且点击被 pointer-events:none 拦截
+    // #1179：先预设菜单 Portal 注入 sheet（无日历），再点「自定义」验证日历 Portal 注入 sheet
+    const custom = page.getByRole('button', { name: '自定义', exact: true });
+    await openPopover(page, trigger, custom);
+    await expect(sheet.locator('button.rdp-day_button')).toHaveCount(0);
+    // 机制断言：预设菜单须 Portal 注入 sheet Content（#191 方案 C 同款）；
+    // 若挂 body 则 sheet.getByRole 0 命中且点击被 pointer-events:none 拦截
+    await expect(sheet.getByRole('button', { name: '自定义', exact: true })).toBeVisible();
+    await custom.click();
+    // 自定义日历同样须注入 sheet
     await expect(sheet.locator('button.rdp-day_button').first()).toBeVisible();
     await page.locator(DAY_17).click({ timeout: 10_000 });
     await page.locator(DAY_18).click({ timeout: 10_000 });

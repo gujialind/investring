@@ -601,7 +601,7 @@ export default function TradesContent({
     mobile: boolean,
     onReset?: () => void
   ) => {
-    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
+    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-auto min-w-[180px] max-w-[320px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
     const productSelectWidth = mobile ? "h-10 w-full" : "h-9 w-[220px]";
     return (
@@ -609,14 +609,14 @@ export default function TradesContent({
         <DateRangePicker
           value={values.tradeRange}
           onChange={(r) => update({ tradeRange: r })}
-          placeholder="交易日期"
+          label="交易日期"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />
         <DateRangePicker
           value={values.confirmRange}
           onChange={(r) => update({ confirmRange: r })}
-          placeholder="确认日期"
+          label="确认日期"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />

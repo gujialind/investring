@@ -466,7 +466,7 @@ export default function ShareChangeEventsContent({
     mobile: boolean,
     onReset?: () => void
   ) => {
-    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-[240px]";
+    const rangeWidth = mobile ? "h-10 w-full" : "h-9 w-auto min-w-[180px] max-w-[320px]";
     const selectWidth = mobile ? "h-10 w-full" : "h-9 w-[150px]";
     const productSelectWidth = mobile ? "h-10 w-full" : "h-9 w-[220px]";
     return (
@@ -474,7 +474,7 @@ export default function ShareChangeEventsContent({
         <DateRangePicker
           value={values.exRange}
           onChange={(r) => update({ exRange: r })}
-          placeholder="全部时间"
+          label="除息日"
           numberOfMonths={mobile ? 1 : 2}
           className={rangeWidth}
         />
