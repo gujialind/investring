@@ -16,7 +16,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   E2E_ACTIVE,
   authHeaders,
+  createPortfolioViaApi,
   gotoPortfolioSubpage,
+  injectCashViaSubscription,
   isolatedPortfolioCode,
   latestTradingDayOnOrBefore,
   openFilterPanelIfMobile,
@@ -135,28 +137,10 @@ test('T2 桌面：第 2 页点预设即时提交查询并回第 1 页', async ({
   await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
   const headers = await authHeaders(page);
   const code = isolatedPortfolioCode('E2E1179', testInfo);
-  await apiPost(page, '/api/portfolios', { code, name: `E2E 预设分页 ${code}` }, headers, '创建隔离组合');
+  await createPortfolioViaApi(page, headers, code, `E2E 预设分页 ${code}`);
   const anchor = await latestTradingDayOnOrBefore(page, headers, toISODate(new Date()));
-  // 申请日 = anchor 的前一工作日 ⇒ 确认日 = anchor，CASH 腿 trade_date = 申请日 ≤ anchor
-  const apply = new Date(`${anchor}T00:00:00`);
-  do {
-    apply.setDate(apply.getDate() - 1);
-  } while (apply.getDay() === 0 || apply.getDay() === 6);
-  const sub = await apiPost(
-    page,
-    '/api/subscriptions',
-    {
-      portfolio_code: code,
-      investor_code: 'ADMIN',
-      platform_code: 'HBZQ',
-      sub_type: 'subscribe',
-      amount: 40000,
-      apply_date: toISODate(apply),
-    },
-    headers,
-    '注入现金：创建申购',
-  );
-  await apiPost(page, `/api/subscriptions/${sub.id}/confirm`, undefined, headers, '注入现金：确认申购');
+  // helper 内部倒推前一工作日为申请日 ⇒ 确认日 = anchor，CASH 腿 trade_date ≤ anchor
+  await injectCashViaSubscription(page, headers, code, 'HBZQ', anchor, 40000);
   for (let i = 0; i < 11; i++) {
     await apiPost(
       page,
@@ -185,11 +169,20 @@ test('T2 桌面：第 2 页点预设即时提交查询并回第 1 页', async ({
   };
   const initial = page.waitForResponse((r) => isList(r, '1') && r.status() === 200);
   await gotoPortfolioSubpage(page, code as PortfolioCode, 'trades');
-  await initial;
+  const firstPage = await initial;
+
+  // 两页前提显式断言：腿模型或缺省页大小一变，这里给明确失败而非页码 2 定位器超时
+  const body = (await firstPage.json()) as { total: number; total_pages: number };
+  expect(body.total, '造数应铺 23 行（1 申赎 CASH 腿 + 11 转移 × 2 腿）').toBe(23);
+  expect(body.total_pages, '缺省 page_size=20 ⇒ 恰 2 页').toBe(2);
+  const page2Button = page
+    .getByRole('navigation', { name: 'pagination' })
+    .getByRole('button', { name: '2', exact: true });
+  await expect(page2Button).toBeVisible();
 
   // 先翻到第 2 页：预设点击后 page=1 才是真守卫（消费端 setPage(1) 被移除即红）
   const page2 = page.waitForResponse((r) => isList(r, '2') && r.status() === 200);
-  await page.getByRole('navigation', { name: 'pagination' }).getByRole('button', { name: '2', exact: true }).click();
+  await page2Button.click();
   await page2;
 
   const trigger = dateTrigger(page, '交易日期');
@@ -468,7 +461,7 @@ test('T8 份额事件：除息日默认空态，预设与自定义均不勾选',
   await expect(popper(page).getByRole('button', { name: '自定义', exact: true })).not.toHaveAttribute('aria-current', 'true');
 });
 
-test('T8 现金流水：改闭合区间后重置，恢复开放上界且不带 to_date 请求', async ({ page }, testInfo) => {
+test('T8 现金流水：改闭合区间后重置恢复开放上界，此后不再发出带 to_date 的请求', async ({ page }, testInfo) => {
   const mobile = testInfo.project.name === 'mobile';
   const path = `/api/portfolios/${E2E_ACTIVE}/cash-flows`;
   const initial = page.waitForResponse(
@@ -508,8 +501,9 @@ test('T8 现金流水：改闭合区间后重置，恢复开放上界且不带 t
   const closedCount = requests.length;
 
   // 重置回默认开放上界：桌面点筛选栏「重置」，移动重开 Sheet 点页脚「重置」再应用。
-  // 默认区间命中 react-query staleTime(30s) 内的新鲜缓存，可能不发请求，故不等响应；
-  // 守卫＝重置后不再发出带 to_date 的请求＋触发器恢复开放上界（与 mobile-filter-draft 同口径）。
+  // 主守卫＝触发器恢复开放上界。默认区间命中 react-query staleTime(30s) 内的新鲜缓存，
+  // 常态不发请求，下方请求循环零次执行属正常；它是副守卫——重置后一旦发出请求必不带
+  // to_date（与 mobile-filter-draft 同口径）。不刻意制造请求，避免把用例钉在 staleTime 常量上。
   if (mobile) {
     const reopened = await openFilterSheet(page);
     await reopened.getByRole('button', { name: '重置', exact: true }).click();
