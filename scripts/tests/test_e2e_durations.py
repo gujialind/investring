@@ -105,6 +105,35 @@ def test_projects_filter_and_setup_excluded_by_default(tmp_path, capsys):
     assert "setup" not in out, "默认表不含 setup（登录一次的一次性成本，不是用例耗时）"
 
 
+def test_projects_duplicates_are_deduped(tmp_path, capsys):
+    """#1192 评审 S1：重复项不能打出重复行、也不能让合计与占比互相矛盾。"""
+    data = report(
+        [
+            spec_node("A", [entry("chromium", "expected", [("passed", 1000)])]),
+            spec_node("B", [entry("mobile", "expected", [("passed", 3000)])]),
+        ],
+        stats(expected=2, duration=2000),
+    )
+    payload = json.loads(
+        run(tmp_path, data, capsys, ["--format", "json", "--projects",
+                                     "chromium, chromium,chromium,mobile,chromium"])
+    )
+    assert list(payload["projects"]) == ["chromium", "mobile"], "去重且保序"
+    assert payload["total"]["duration"] == 4000, "合计不能按重复项重复累加"
+    assert payload["parallelism"] == pytest.approx(2.0)
+
+
+def test_empty_projects_list_fails(tmp_path):
+    """#1192 评审 S1：空过滤器必须非 0 退出，不能打一张全 0 的空表。"""
+    data = report([spec_node("A", [entry("chromium", "expected", [("passed", 1000)])])],
+                  stats(expected=1))
+    raw = tmp_path / "raw.json"
+    raw.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        e2e_durations.main(["--input", str(raw), "--projects", " , "])
+    assert "--projects" in str(exc.value)
+
+
 def test_unknown_project_filter_fails(tmp_path, capsys):
     data = report([spec_node("A", [entry("chromium", "expected", [("passed", 1000)])])],
                   stats(expected=1))

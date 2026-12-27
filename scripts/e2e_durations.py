@@ -24,8 +24,8 @@
 # - skipped 用例只计数，不进时长与分位数（它们的 duration 恒为 0，混进去会稀释 p50）。
 # - p50/p90 用 nearest-rank，样本为本次运行的逐用例时长（不含被跳过的）。
 #
-# 退出码：形态守卫不一致、输入缺失/坏 JSON、请求的 project 无记录 → 非 0（取证工具
-# 宁响亮失败，也不输出一张会误导调参的空表）。
+# 退出码：形态守卫不一致、输入缺失/坏 JSON、请求的 project 无记录、`--projects` 为空
+# 列表 → 非 0（取证工具宁响亮失败，也不输出一张会误导调参的空表）。
 
 import argparse
 import json
@@ -208,7 +208,8 @@ def main(argv=None):
     p.add_argument(
         "--projects",
         default=None,
-        help="逗号分隔的 project 白名单（默认收录产物里出现的全部 project）",
+        help="逗号分隔的 project 白名单（默认收录产物里出现的全部 project；"
+        "自动去空白/丢空项/去重保序，空列表报错）",
     )
     p.add_argument(
         "--format",
@@ -235,15 +236,27 @@ def main(argv=None):
     for name in present:
         if name not in order:
             order.append(name)
-    if args.projects:
+    if args.projects is not None:
+        # 归一化（#1192 评审 S1）：去空白、丢空项、去重保序；空列表直接报错——
+        # 否则 `--projects ","` 会打出一张全 0 的合计表并 exit 0，与「不输出误导调参的
+        # 空表」的承诺相反；重复项会让 markdown 打重复行、占比/合计互相矛盾。
         requested = [x.strip() for x in args.projects.split(",") if x.strip()]
-        missing = [x for x in requested if x not in order]
+        if not requested:
+            sys.exit(
+                "❌ --projects 为空：要么不传（收录产物里全部 project），"
+                "要么给至少一个 project 名（如 chromium,mobile）"
+            )
+        deduped = []
+        for name in requested:
+            if name not in deduped:
+                deduped.append(name)
+        missing = [x for x in deduped if x not in order]
         if missing:
             sys.exit(
                 f"❌ 产物里没有 project {missing}（实际有 {order}）——"
                 "--projects 写错或本次运行用了 --project 过滤"
             )
-        order = [x for x in requested if x in order]
+        order = [x for x in deduped if x in order]
     else:
         order = [x for x in order if x != "setup"] or order
 

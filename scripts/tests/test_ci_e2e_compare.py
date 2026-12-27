@@ -788,6 +788,21 @@ class TestGuardIsDiscriminating:
         problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
         assert any("trace" in p for p in problems), problems
 
+    def test_capture_trace_declaration_missing_is_caught(self):
+        """#1190：整段删掉 `workflow_call.inputs.trace` 等于 capture 没有取值来源，
+        步骤里的 `${{ inputs.trace }}` 会在运行期展开成空值——不红就会静默退化成
+        「trace 参数是空串」，正是 #958 要防的那类无声失效。"""
+        mutated = compliant_capture_stack().replace(
+            f"      {TRACE_INPUT}:\n"
+            "        required: false\n"
+            "        type: string\n"
+            f"        default: {TRACE_DEFAULT}\n",
+            "",
+        )
+        assert mutated != compliant_capture_stack()
+        problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+        assert any("inputs" in p for p in problems), problems
+
     def test_baseline_sha_regression_is_caught(self):
         """#827：对照基线改回 base.sha 必须被点名，否则落后分支的假回归会复活。"""
         mutated = compliant_capture_stack().replace(
