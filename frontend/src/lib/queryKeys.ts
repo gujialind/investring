@@ -153,6 +153,8 @@ export const queryKeys = {
     root: ["tasks"] as const,
     executions: (params?: unknown) => ["tasks", "executions", params] as const,
     execution: (id: number | null) => ["tasks", "execution", id] as const,
+    /** 首页任务状态卡（#998）：与执行历史分键，两套 staleTime/轮询口径互不覆盖 */
+    latestExecution: (taskCode: string) => ["tasks", "latest-execution", taskCode] as const,
   },
   logs: {
     root: ["logs"] as const,

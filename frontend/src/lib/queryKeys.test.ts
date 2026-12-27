@@ -200,6 +200,7 @@ describe("queryKeys 全域工厂", () => {
           queryKeys.tasks.executions(),
           queryKeys.tasks.executions({ page: 1 }),
           queryKeys.tasks.execution(7),
+          queryKeys.tasks.latestExecution("nav_sync"),
         ],
       },
       {

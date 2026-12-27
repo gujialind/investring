@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Suspense, useEffect } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useRoleCheck } from "@/hooks/useAuth";
 import LogsContent from "@/components/shared/LogsContent";
 import PageHeader from "@/components/shared/PageHeader";
@@ -26,11 +26,10 @@ const SECTIONS: Record<string, { title: string }> = {
   logs: { title: "日志管理" },
 };
 
-export default function MobileSettingsSectionPage() {
-  const params = useParams<{ section: string }>();
+function MobileSettingsSection({ section }: { section: string }) {
   const router = useRouter();
   const { isAdmin } = useRoleCheck();
-  const section = params.section;
+  const searchParams = useSearchParams();
   const meta = SECTIONS[section];
   const forbidden = !meta || !isAdmin;
 
@@ -39,6 +38,10 @@ export default function MobileSettingsSectionPage() {
   }, [forbidden, router]);
 
   if (forbidden) return null;
+
+  // ?view=executions&task=<code>（#998 A6）：首页任务状态卡「查看日志」直达执行历史并按任务过滤
+  const viewParam = searchParams.get("view");
+  const taskParam = searchParams.get("task");
 
   return (
     <div className="space-y-4">
@@ -51,7 +54,23 @@ export default function MobileSettingsSectionPage() {
       {section === "datasource" && <DataSourceCard />}
       {section === "system" && <SystemInfoCard />}
       {section === "calendar" && <CalendarSyncCard />}
-      {section === "logs" && <LogsContent variant="mobile" />}
+      {section === "logs" && (
+        <LogsContent
+          variant="mobile"
+          initialTab={viewParam === "executions" ? "executions" : undefined}
+          initialTaskCode={taskParam ?? undefined}
+        />
+      )}
     </div>
+  );
+}
+
+export default function MobileSettingsSectionPage() {
+  const params = useParams<{ section: string }>();
+  // useSearchParams 需 Suspense 边界
+  return (
+    <Suspense fallback={null}>
+      <MobileSettingsSection section={params.section} />
+    </Suspense>
   );
 }

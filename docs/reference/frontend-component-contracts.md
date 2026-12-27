@@ -1,7 +1,7 @@
 # 前端共享组件契约
 
 > **持有范围**：本文件持有前端共享组件的实现契约——入参、判序、缓存键、失败/加载形态、已知边界与对应 E2E。视觉与交互口径仍以 [visual-spec](../design/visual-spec.md) 为准，业务规则归 [业务规则](business-constraints.md)，E2E 细则归 [E2E 指南](../../frontend/e2e/AGENTS.md)；本文件只写「改这些组件必须遵守什么」。
-> **路由**：改 `components/shared/` 下的失败态、快照停更提示、确认类弹窗（含分红预选、录入防重确认）或 Dialog 限高/滚动时，先读本文件对应节；新增同类组件沿用同一契约。
+> **路由**：改 `components/shared/` 下的失败态、快照停更提示、任务状态卡、确认类弹窗（含分红预选、录入防重确认）或 Dialog 限高/滚动时，先读本文件对应节；新增同类组件沿用同一契约。
 
 ## 1. 确认类弹窗：统一走对应 `/preview` 端点
 
@@ -17,7 +17,7 @@
 
 ## 4. 快照停更提示：`SnapshotCatchupAlert`
 
-**快照停更提示 = `components/shared/SnapshotCatchupAlert.tsx`**（#906，双端详情页共享）：消费 `useSnapshotStatus` 的 `catchup_pending_dates`（最新快照日之后至业务昨日应生成而未生成的 SSE 交易日，后端 trailing 缺口口径），非空渲染 destructive Alert（`data-testid="snapshot-catchup-alert"`）、空不渲染；台账型/closed/draft 无基线后端恒空（closed 属刻意停更，自动快照只推进 active）。**它是数据态提示而非查询失败态**——不走 `QueryErrorState`（请求成功、只是快照停更），文案中性不预设故障（手动快照组合也可能有 trailing gap），精确失败原因留 follow-up。落点：双端详情页 draft 引导 Alert 之后、内容区之前（`!isLedger` 才挂载，台账型不请求）。E2E `e2e/snapshot-catchup-alert.spec.ts`（停更/追平/台账/draft 四态双端）；目检 `--scenario snapshot-catchup-alert`（API 造隔离组合停更态）。
+**快照停更提示 = `components/shared/SnapshotCatchupAlert.tsx`**（#906，双端详情页共享）：消费 `useSnapshotStatus` 的 `catchup_pending_dates`（最新快照日之后至业务昨日应生成而未生成的 SSE 交易日，后端 trailing 缺口口径），非空渲染 Alert（`data-testid="snapshot-catchup-alert"`，带 `data-auto-snapshot-enabled` 分流标记）、空不渲染；台账型/closed/draft 无基线后端恒空（closed 属刻意停更，自动快照只推进 active）。**它是数据态提示而非查询失败态**——不走 `QueryErrorState`（请求成功、只是快照停更）。**按 `status.auto_snapshot_enabled` 分流（#998 A5）**：`false`（手动维护，停更是预期状态）→ 中性 `Alert` default variant，只陈述「自动快照已关闭 + 缺口数」并给「手动生成 / 在组合设置中开启自动快照」两个出口，**不得**落 destructive、也不得写「可能因取价失败/产品行缺失被挡」；`true` → 保留 destructive 与「请查任务执行日志或尝试重算」。精确失败原因留 follow-up。落点：双端详情页 draft 引导 Alert 之后、内容区之前（`!isLedger` 才挂载，台账型不请求）。E2E `e2e/snapshot-catchup-alert.spec.ts`（自动快照关闭/开启两分支 + 追平/台账/draft，双端）；目检 `--scenario snapshot-catchup-alert`（API 造的隔离组合默认关闭自动快照，故截到的是中性分支；destructive 分支形态自 #906 未变）。
 
 ## 5. 录入防重确认层（#994 / #995 / #996）
 
@@ -26,3 +26,7 @@
 ## 6. Dialog 限高与滚动（#640 / #910）
 
 **给 Dialog 限高只改内层容器，`DialogContent` 自身不得带 `overflow-*`**（#640 U-1）：`ui/dialog.tsx` 的 #191 方案 C 把 Dialog 内 Popover 的 Portal 容器**设为 DialogContent 节点本身**（`DialogPortalContainerContext`），滚动容器是它的**子节点** `div.relative.grid max-h-[min(calc(100dvh_-_2rem),44rem)] overflow-y-auto`（`relative` 让 Radix Select 的隐藏原生 `<select>` 等绝对定位表单控件以本容器为定位祖先而被内层裁剪，不撑大外层 `scrollHeight`，#1156）——那句「滚动容器与弹层平级，故不被 overflow 裁剪」只对**内层**成立。把 `max-h-[90vh] overflow-y-auto` 加到 DialogContent 自己身上，弹层就落进裁剪盒：月历底行被裁到 Dialog 盒底以下、那点落在遮罩上，**连人带表单一起把弹窗关掉**（不是「点了没反应」）。**裁剪区的可达性分端，不要写成全称**（#640 第四轮实测）：WebKit 下容器不产生溢出高度（`scrollHeight == clientHeight`），被裁的格子既点不到也滚不到；Chromium 下弹层自身把 `scrollHeight` 顶过 `clientHeight`，滚轮与 `scrollIntoViewIfNeeded` 都能救回——故**同一缺陷双端表现不一致，承重端是 mobile/WebKit**，反证跑「桌面绿、移动红」既不等于没坏、也不等于两端都坏。高度上限内层已备好，无需在 Content 上再加一遍。**现状（#910）**：曾偏离本条的三处消费方（`ProductFormDialog`、`AssetClassificationsContent`、`ProductFilterDialog` 的 DialogContent 外层 `max-h-[90vh] overflow-y-auto`）已收敛移除，整体滚动归内层；`ProductFilterDialog` 结果列表的 `h-[40vh] overflow-y-auto` 是刻意保留的局部滚动区（`data-testid="product-filter-results"`），不属违规。共享几何断言见 `e2e/helpers.ts` 的 `expectDialogSingleScroll`。此收敛只覆盖这三处，**不是全仓任意写法外层 overflow 的穷尽清零**。
+
+## 7. 首页任务状态卡：`TaskStatusCard`（#998）
+
+**首页任务状态卡 = `components/shared/TaskStatusCard.tsx`**（#998，双端共享，admin-only），由 `DashboardSummary` 在顶部渲染 `<TaskStatusCard variant={variant} />`。**admin gate 必须在默认导出**（`useRoleCheck().isAdmin` 为假直接 `return null`），取数 hooks 全在内部 `TaskStatusCardBody`——`GET /api/portfolios` 是 `get_current_user`、后端不拦 viewer，「viewer 不渲染也不发请求」只能靠这层 gate；别把 gate 挪进 body，也别让 body 在 viewer 下挂载。取数与缓存口径：两个任务各 `GET /api/system/tasks/executions?task_code=<code>&page_size=1`（`useLatestTaskExecution`，键 `queryKeys.tasks.latestExecution`，**独立成键**——与执行历史 `useTaskExecutions` 的 10s staleTime 分开；本卡 `staleTime: 0` + `refetchInterval: 30s` + `refetchOnWindowFocus: true`，全局默认 staleTime 30s / 焦点不重取会让卡片长期停在旧状态）；自动快照范围走 `usePortfolioList({ status: "active", page_size: 100 })` 并只统计 `kind==='nav'`（`lib/taskStatus.ts::countAutoSnapshotScope`）。首版不翻页、不按状态筛、不动后端；**组合数 >100 时范围统计不全**（待确认，未做分页）。展示口径：状态徽章一律经 `getStatusBadgeVariant` + `lib/taskStatus.ts::EXECUTION_STATUS_LABELS`（单点，卡片与执行历史共用，不各写一份）；失败摘要经 `lib/taskStatus.ts::summarizeExecutionError`（首行、首个 ` | ` 段、截断 120 字符、完整原文放 `title` 与展开态），**不消费 `error_stack`**；`records_*` / 时间 / 耗时缺失走 format 函数的 `--` 占位，不在 JSX 手写；自动快照全部关闭时 scope 落中性提示，且只有 `snapshot_generate` 真 `failed` 才附注「可能来自手动/定时空跑」。深链：桌面 `/settings?tab=logs&view=executions&task=<code>`、移动 `/m/settings/logs?view=executions&task=<code>`，由 `LogsContent` 的 `initialTab` / `initialTaskCode` 承接（未知任务码回落「全部任务」），`src/proxy.ts` 已保留 query。E2E `e2e/task-status-card.spec.ts`（admin 四态/摘要/范围/深链/单次请求 + viewer 零请求，双端）。

@@ -14,7 +14,9 @@
  *             investor-reset-password = 投资人管理页重置密码 Dialog（#893，只开不提交，
  *             填短密码截校验 Alert 态）；
  *             snapshot-catchup-alert = 快照停更提示态（#906，API 造隔离组合把最新快照
- *             停在 4 个交易日前，详情页截 trailing 缺口 Alert；非浮层，close 为 no-op）；
+ *             停在 4 个交易日前，详情页截 trailing 缺口 Alert；非浮层，close 为 no-op；
+ *             #998 分流后隔离组合默认关闭自动快照，故截到的是中性分支，destructive
+ *             分支形态自 #906 未变）；
  *             portfolio-breadcrumb-long-name = 组合子页长名称面包屑（#943 S1，仅改写
  *             当前页面的组合查询响应，不写库、不生成/重算快照）；
  *             info-tip = 说明浮层取证（#943 S2，未传 --path 时默认组合详情，也可指定
@@ -22,7 +24,9 @@
  *             portfolio-back-to-top = 移动组合详情页内操作区与三屏回顶（#937，
  *             先截页首，再仅移动端在正文后注入长页空白并滚到阈值截回顶态）；
  *             mobile-filter-draft = 移动流水筛选草稿 sheet 打开态（#944 Phase 8.2）；
- *             cash-flow-status = 现金流水普通已生效/未生效状态（#965，API 造隔离组合）
+ *             cash-flow-status = 现金流水普通已生效/未生效状态（#965，API 造隔离组合）；
+ *             task-status-card = 首页任务状态卡（#998，读侧 route mock 造成功/失败长摘要
+ *             与混合自动快照范围；统一截 /dashboard）
  *   --out     输出目录，默认创建独立临时目录
  *   --base    前端地址，默认 http://localhost:3000（调用方须先启动服务）
  * 每个 --path 每张图出两张：整页 fullPage 与 table 元素裁剪（-table.png 后缀）；
@@ -66,7 +70,7 @@ const DEFAULT_PATHS = [
   portfolioPath(E2E_ACTIVE, 'subscriptions'),
   portfolioPath(E2E_ACTIVE, 'share-change-events'),
 ];
-const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio'];
+const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio', 'task-status-card'];
 // 停更态目检夹具组合 code（scenario 造数与默认路径单点持有，防漂移，L2 r2）
 const CATCHUP_FIXTURE_CODE = 'VIS906STALE';
 const INFO_TIP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
@@ -153,6 +157,10 @@ if (opts.scenario === 'snapshot-catchup-alert') {
     console.warn(`⚠ scenario snapshot-catchup-alert 忽略 --path，统一截 /portfolio/${CATCHUP_FIXTURE_CODE}`);
   }
   opts.paths = [`/portfolio/${CATCHUP_FIXTURE_CODE}`];
+}
+if (opts.scenario === 'task-status-card') {
+  if (pathsExplicit) console.warn('⚠ scenario task-status-card 忽略 --path，统一截 /dashboard');
+  opts.paths = ['/dashboard'];
 }
 if (opts.scenario === 'ledger-portfolio') {
   if (pathsExplicit) console.warn(`scenario ledger-portfolio 忽略 --path，统一截 ${portfolioPath(LEDGER_FIXTURE_CODE)}`);
@@ -450,6 +458,53 @@ async function runScenario(page, scenario, device) {
     await page.goto(`/portfolio/${code}`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('heading', { level: 1 }).first().waitFor({ state: 'visible', timeout: 15_000 });
     await page.getByTestId('snapshot-catchup-alert').waitFor({ state: 'visible', timeout: 15_000 });
+    return { close: async () => {} }; // 页面态而非浮层，无需收口
+  }
+  if (scenario === 'task-status-card') {
+    // #998：任务执行记录只能由真实任务跑出来，读侧用 route mock 造「成功 + 失败长摘要」
+    // 与混合自动快照范围，供双端/双主题目检卡片排版（徽章配色、截断、换行、展开入口）。
+    const longError = '净值源返回空值'.repeat(20);
+    const executions = {
+      nav_sync: {
+        id: 1, task_code: 'nav_sync', trigger_type: 'scheduled', status: 'success',
+        started_at: '2026-12-27T07:00:00', finished_at: '2026-12-27T07:02:00',
+        duration_ms: 12345, records_total: 128, records_success: 128, records_failed: 0,
+        created_at: '2026-12-27T07:00:00',
+      },
+      snapshot_generate: {
+        id: 2, task_code: 'snapshot_generate', trigger_type: 'scheduled', status: 'failed',
+        started_at: '2026-12-27T07:30:00', finished_at: '2026-12-27T07:31:00',
+        duration_ms: 61200, records_total: 12, records_success: 9, records_failed: 3,
+        error_message: `${longError} | 第二段不展示\n第三行不展示`,
+        error_stack: 'Traceback (most recent call last): 不该上屏',
+        created_at: '2026-12-27T07:30:00',
+      },
+    };
+    await page.route(
+      (url) => url.pathname === '/api/system/tasks/executions' && url.searchParams.get('page_size') === '1',
+      (route) => {
+        const item = executions[new URL(route.request().url()).searchParams.get('task_code')];
+        return route.fulfill({
+          json: { items: item ? [item] : [], total: item ? 1 : 0, page: 1, page_size: 1, total_pages: 1 },
+        });
+      },
+    );
+    await page.route(
+      (url) => url.pathname === '/api/portfolios' && url.searchParams.get('status') === 'active',
+      (route) => route.fulfill({
+        json: {
+          items: [
+            { code: 'VIS998A', name: '目检组合 A', status: 'active', kind: 'nav', auto_snapshot_enabled: true },
+            { code: 'VIS998B', name: '目检组合 B', status: 'active', kind: 'nav', auto_snapshot_enabled: false },
+          ],
+          total: 2, page: 1, page_size: 100, total_pages: 1,
+        },
+      }),
+    );
+    // 主循环已先按 --path 导航过 /dashboard（此时还没装 mock），装好后重进一次
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('task-status-card').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByTestId('task-status-error').first().waitFor({ state: 'visible', timeout: 15_000 });
     return { close: async () => {} }; // 页面态而非浮层，无需收口
   }
   if (scenario === 'investor-reset-password') {
