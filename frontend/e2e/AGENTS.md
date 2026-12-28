@@ -26,7 +26,7 @@
 ### 1.3 压测与 mobile webkit 抖动
 
 - **整 spec × `--repeat-each 10` 会撞 900s 进程硬等待**：`scripts/local_stack.py` 对 playwright 子进程是裸 `wait(timeout=900)`，超时即杀；重复压测用 Playwright 原生 `--shard=<N>/4` 拆段，每段由 runner 起全新栈与库（透传入口 `scripts/verify.py run e2e -- <playwright 参数>`；隔离码码长与越界 fail-loud 边界见 `helpers.ts::isolatedCode` 的 JSDoc）。
-- **mobile webkit 停在 `waiting for ... stable` 先查 trace，不要先怀疑浮层**：低核数 `--workers=2` 下帧间隔可达秒级，耗尽点击前的 stable 检查；排查先看失败 artifact `trace.zip` 的 screencast 帧间隔（capture 固定 `--trace retain-on-failure`；本地缺省 `on-first-retry` 在 `--retries 0` 下不产 trace）。处置只有 `frontend/playwright.config.ts` mobile project 的预算单点放宽；禁止用 retries、删断言或固定 sleep 掩盖。采集参数 `--workers=2`/`--trace retain-on-failure` 被 `scripts/tests/test_ci_e2e_compare.py` 钉住，改 `.github/workflows/e2e-stack.yml` 必须同步该测试；mobile 降并发尚未落地（`playwright.config.ts` 注释反向指向本节）。
+- **mobile webkit 停在 `waiting for ... stable` 先查 trace，不要先怀疑浮层**：低核数 `--workers=2` 下帧间隔可达秒级，耗尽点击前的 stable 检查；排查先看失败 artifact `trace.zip` 的 screencast 帧间隔（capture 的 `--trace` 取值经 `e2e-stack.yml` 的 `trace` 入参单点给出、默认 `retain-on-failure`；本地缺省 `on-first-retry` 在 `--retries 0` 下不产 trace）。处置只有 `frontend/playwright.config.ts` mobile project 的预算单点放宽；禁止用 retries、删断言或固定 sleep 掩盖。采集参数 `--workers=2` 与 trace 取值来源（`inputs.trace` + 默认值 `retain-on-failure`）被 `scripts/tests/test_ci_e2e_compare.py` 钉住，改 `.github/workflows/e2e-stack.yml` 必须同步该测试；mobile 降并发尚未落地（`playwright.config.ts` 注释反向指向本节）。
 
 ## 2. 运行前置检查
 
@@ -35,7 +35,7 @@
 
 ## 3. 归一化对比（纯测试重构验证）
 
-纯测试重构（helper 收敛、skip 复核等）须证明 pass/skip 形态未变。判定本体是 `scripts/e2e_morph_compare.py`，归一化是 `scripts/e2e_normalize.py`；触发路径集合、TSV 六列与 status 双枚举、CI 六处耦合、MySQL 最小权限账号、flaky 汇总两档判红分别以 `.github/workflows/ci.yml` 的 changes job、`.github/workflows/e2e-stack.yml`（caller 硬约束见该文件头注释）、`scripts/e2e_normalize.py` 头注释、`scripts/tests/test_ci_e2e_compare.py`、`scripts/tests/test_ci_mysql_account.py` 为准（均有测试或 CI 守门，本节不复制）。以下只留代码读不到的操作语义：
+纯测试重构（helper 收敛、skip 复核等）须证明 pass/skip 形态未变。判定本体是 `scripts/e2e_morph_compare.py`，归一化是 `scripts/e2e_normalize.py`，按 project 的耗时汇总（执行数/总时长/p50/p90 与「用例总时长 ÷ 墙钟」的有效并行度）是 `scripts/e2e_durations.py`（单测 `scripts/tests/test_e2e_durations.py`；**仅人工对下载的 artifact 执行，不接 CI**，#1190）；触发路径集合、TSV 六列与 status 双枚举、CI 六处耦合、MySQL 最小权限账号、flaky 汇总两档判红分别以 `.github/workflows/ci.yml` 的 changes job、`.github/workflows/e2e-stack.yml`（caller 硬约束见该文件头注释）、`scripts/e2e_normalize.py` 头注释、`scripts/tests/test_ci_e2e_compare.py`、`scripts/tests/test_ci_mysql_account.py` 为准（均有测试或 CI 守门，本节不复制）。以下只留代码读不到的操作语义：
 
 - **预期形态变化走标签豁免**：增删用例、改 skip 文案或 skip 状态属于形态差异，compare 硬 fail；给 PR 加 `e2e-morph-expected` 标签后，labeled 事件触发重跑并把 compare 转为 warning 放行；标签用完即摘，长期挂载会被 `.github/workflows/label-hygiene.yml` 巡检点名。
 - **跨 0 点的假形态 diff**：两侧 capture 跨午夜起跑时，`backend/tests/seed_base.py` 中 `date.today()` 锚定的动态种子日期窗口落到不同日期，可能产出整行差异；重跑同一 run 即愈，不要据此修改归一化规则。

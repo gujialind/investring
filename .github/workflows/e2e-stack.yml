@@ -31,7 +31,7 @@
 #
 # 上面这些不变量、以及 artifact 前缀在本文件与 ci.yml 之间的多处耦合，现由
 # scripts/tests/test_ci_e2e_compare.py 守门（#490）：capture 运行步的 --workers=2
-# 与 --trace retain-on-failure（#958 证据缺口）、
+# 与 --trace 的取值来源（`trace` 入参单点 + 默认 retain-on-failure，#958 证据缺口；#1190）、
 # swap 步的 mode+side 双条件、分叉点检出与 $FORK_SHA 引号（空值不引号 = baseline 静默等同
 # candidate → 恒空 diff 且全绿）、`if-no-files-found: error` 只许挂在 raw JSON 上。
 # 改这些位置会同步红，不必等一次形态 PR。仍然手动确认的只有 capture 的 runtime 面
@@ -64,6 +64,14 @@ on:
         description: "后端启动日志落盘名（进失败证据 artifact）"
         required: true
         type: string
+      trace:
+        description: >-
+          Playwright --trace 取值（默认 retain-on-failure）。#958：config 缺省
+          on-first-retry 在 --retries=0 下永不产出 trace，故 capture 侧必须显式给值；
+          取值单点在本声明处（caller 不传），A/B 采样只翻这个默认值（#1190 Phase 0）。
+        required: false
+        type: string
+        default: retain-on-failure
 
 # 与 ci.yml 顶层同口径；caller 的 env 不传播，故在此重复声明
 env:
@@ -311,6 +319,16 @@ jobs:
         timeout-minutes: 25
         run: npx playwright install --with-deps webkit
 
+      # 打点（#1190 Phase 0）：只落日志，供「runner 到底几核」的实测核对——
+      # playwright.config.ts 现按「ubuntu-latest 2 核」把 workers 钉在 2，而 public 仓库的
+      # 标准 runner 实为 4 vCPU（旁证：本 job 的 next build 打印 `using 3 workers`）。
+      # 不改行为、不写 Step Summary；数值只作 Phase 2 并发调整的判据。
+      - name: Runner CPU (evidence)
+        run: |
+          echo "nproc=$(nproc)"
+          lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket):' \
+            || echo "lscpu 无匹配行：诊断信息缺失，按 nproc 口径判断"
+
       # main 模式：PLAYWRIGHT_JSON_OUTPUT_FILE 触发 playwright.config.ts 追加 json
       # reporter（#466 flaky 汇总的输入；不改 CLI reporter，避免覆盖 html 的配置）。
       # step id 是给下面 Summarize 用的：它的两档口径以「E2E 这次成没成功」为判据。
@@ -327,10 +345,12 @@ jobs:
       # frontend/e2e/AGENTS.md §3）；rc 非 0 不直接失败——用例状态已进 JSON，
       # 由 compare job 的形态 diff 判定。
       #
-      # --trace retain-on-failure（#958）：playwright.config.ts 缺省是 on-first-retry，
-      # 在 --retries=0 下**永不产出 trace**，mobile 抖动红只能靠截图猜帧间隔；显式加本参数
-      # 后失败样本带 trace.zip 落 test-results/，由下方 "Upload failure evidence" 上传
-      # （该步 if-no-files-found: warn，采集失败时不叠加红）。只在失败时保留，产物体积可控。
+      # --trace 取值由 `trace` 入参单点持有（默认 retain-on-failure，#958）：playwright.config.ts
+      # 缺省是 on-first-retry，在 --retries=0 下**永不产出 trace**，mobile 抖动红只能靠截图
+      # 猜帧间隔；显式给值后失败样本带 trace.zip 落 test-results/，由下方 "Upload failure
+      # evidence" 上传（该步 if-no-files-found: warn，采集失败时不叠加红）。只在失败时保留，
+      # 产物体积可控。#1190 Phase 0 起取值走 inputs.trace（默认值仍在 workflow_call 声明处）：
+      # 这样「trace 是否加价」的 A/B 只翻默认值，不必改步骤逻辑。
       - name: Run Playwright tests (capture)
         if: inputs.mode == 'capture'
         working-directory: frontend
@@ -339,7 +359,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-raw-${{ inputs.side }}.json
         run: |
           rc=0
-          npx playwright test --retries=${{ inputs.retries }} --workers=2 --trace retain-on-failure --reporter=list,json || rc=$?
+          npx playwright test --retries=${{ inputs.retries }} --workers=2 --trace ${{ inputs.trace }} --reporter=list,json || rc=$?
           echo "playwright rc=$rc（非 0 = 有用例未通过，状态已进 JSON）"
 
       # flaky 显性化（#466）：retries 保留（偶发抖动不阻断 PR），但重试转绿的用例
