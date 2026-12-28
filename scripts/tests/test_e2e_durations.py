@@ -106,7 +106,12 @@ def test_projects_filter_and_setup_excluded_by_default(tmp_path, capsys):
 
 
 def test_projects_duplicates_are_deduped(tmp_path, capsys):
-    """#1192 评审 S1：重复项不能打出重复行、也不能让合计与占比互相矛盾。"""
+    """#1192 评审 S1：重复项不能打出重复行，且行序按用户给的顺序。
+
+    只断言 JSON 是假测：`projects` 取自字典、`emit_json` 又 `sort_keys=True`，
+    把去重整段换回 `deduped = requested` 后 JSON 侧完全看不出差别（复审 head dbd81a8c
+    的结论）。真正的区分点是 markdown 的行数与行序。
+    """
     data = report(
         [
             spec_node("A", [entry("chromium", "expected", [("passed", 1000)])]),
@@ -114,13 +119,16 @@ def test_projects_duplicates_are_deduped(tmp_path, capsys):
         ],
         stats(expected=2, duration=2000),
     )
-    payload = json.loads(
-        run(tmp_path, data, capsys, ["--format", "json", "--projects",
-                                     "chromium, chromium,chromium,mobile,chromium"])
-    )
-    assert list(payload["projects"]) == ["chromium", "mobile"], "去重且保序"
-    assert payload["total"]["duration"] == 4000, "合计不能按重复项重复累加"
-    assert payload["parallelism"] == pytest.approx(2.0)
+    out = run(tmp_path, data, capsys,
+              ["--projects", "chromium, chromium,chromium,mobile,chromium"])
+    rows = [
+        line.split("|")[1].strip()
+        for line in out.splitlines()
+        if line.startswith("| ")
+        and not line.startswith(("| project", "| ---", "| **合计**"))
+    ]
+    assert out.count("| chromium |") == 1, "去重失效时会打出重复行、占比与合计互相矛盾"
+    assert rows == ["chromium", "mobile"], "去重必须保序（JSON 的 dict + sort_keys 掩盖了这半）"
 
 
 def test_empty_projects_list_fails(tmp_path):
