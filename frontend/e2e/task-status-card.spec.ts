@@ -15,6 +15,7 @@ import type { TaskExecution } from '../src/types/log';
 
 const LONG_ERROR = '净值源返回空值'.repeat(20); // 140 字符 > 120，触发截断
 const ERROR_MESSAGE = `${LONG_ERROR} | 第二段被丢弃\n第三行被丢弃`;
+const FAIL_MESSAGE = '任务执行记录读取失败';
 
 function execution(overrides: Partial<TaskExecution> & { task_code: string }): TaskExecution {
   return {
@@ -37,7 +38,9 @@ type ScopeRow = { kind: string; auto_snapshot_enabled: boolean };
 async function mockCardExecutions(
   page: Page,
   byTask: Record<string, TaskExecution | null>,
+  options: { failTasks?: string[] } = {},
 ): Promise<void> {
+  const failTasks = new Set(options.failTasks ?? []);
   for (const [taskCode, item] of Object.entries(byTask)) {
     await page.route(
       (url) =>
@@ -45,15 +48,20 @@ async function mockCardExecutions(
         url.searchParams.get('task_code') === taskCode &&
         url.searchParams.get('page_size') === '1',
       (route) =>
-        route.fulfill({
-          json: {
-            items: item ? [item] : [],
-            total: item ? 1 : 0,
-            page: 1,
-            page_size: 1,
-            total_pages: 1,
-          },
-        }),
+        failTasks.has(taskCode)
+          ? route.fulfill({
+              status: 500,
+              json: { detail: { error: 'INTERNAL', message: FAIL_MESSAGE } },
+            })
+          : route.fulfill({
+              json: {
+                items: item ? [item] : [],
+                total: item ? 1 : 0,
+                page: 1,
+                page_size: 1,
+                total_pages: 1,
+              },
+            }),
     );
   }
 }
@@ -204,6 +212,43 @@ test.describe('首页任务状态卡（#998）', () => {
     await expect(snapshotRow).toContainText('耗时 --');
     await expect(snapshotRow).toContainText('处理 -- 条');
     await expect(page.getByTestId('task-status-scope')).toHaveText('自动快照：1 个开启 / 0 个关闭');
+    expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
+  });
+
+  test('读侧失败态：单个查询失败 → 整卡 QueryErrorState，不伪装成「暂无记录」', async ({ page }) => {
+    const errors = collectPageErrors(page);
+    await mockCardExecutions(
+      page,
+      {
+        nav_sync: execution({ task_code: 'nav_sync' }),
+        snapshot_generate: execution({ task_code: 'snapshot_generate' }),
+      },
+      { failTasks: ['nav_sync'] },
+    );
+    await mockActivePortfolios(page, [{ kind: 'nav', auto_snapshot_enabled: true }]);
+
+    await page.goto('/dashboard');
+    const card = page.getByTestId('task-status-card');
+    await expect(card).toBeVisible();
+
+    // 判序守卫（组件契约 §3 ①）：失败臂必须先于空态臂——把 error 分支改成
+    // 「items[0] 为空 → 暂无记录」时，本用例的「加载失败」与「无任务行」两条断言变红。
+    await expect(card.getByText(`加载失败：${FAIL_MESSAGE}`)).toBeVisible({ timeout: 10_000 });
+    await expect(card.getByRole('button', { name: '重试' })).toBeVisible();
+    await expect(page.getByTestId('task-status-row')).toHaveCount(0);
+    await expect(card).not.toContainText('暂无记录');
+    await expect(page.getByTestId('task-status-scope')).toHaveCount(0);
+
+    // 重试入口真的重发失败的那个查询（onRetry 覆盖三个查询，不只成功的那两个）
+    const refetched = page.waitForRequest(
+      (req) =>
+        req.method() === 'GET' &&
+        new URL(req.url()).pathname === '/api/system/tasks/executions' &&
+        new URL(req.url()).searchParams.get('task_code') === 'nav_sync',
+      { timeout: 10_000 },
+    );
+    await card.getByRole('button', { name: '重试' }).click();
+    await refetched;
     expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
   });
 
