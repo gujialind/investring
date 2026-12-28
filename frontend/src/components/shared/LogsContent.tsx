@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Loader2, Trash2 } from "lucide-react";
 import { formatDateTime, getStatusBadgeVariant } from "@/lib/utils";
+import { EXECUTION_STATUS_LABELS } from "@/lib/taskStatus";
 import PaginationBar from "@/components/shared/PaginationBar";
 import QueryErrorState from "@/components/shared/QueryErrorState";
 import EmptyState from "@/components/shared/EmptyState";
@@ -31,18 +32,11 @@ import { useTaskExecutions, useRunTask, useWatchedTaskExecution } from "@/hooks/
 
 interface LogsContentProps {
   variant?: "desktop" | "mobile";
+  /** 深链初始分区（#998 A6）：首页任务状态卡「查看日志」直达执行历史，缺省仍落登录日志 */
+  initialTab?: "login" | "audit" | "error" | "executions";
+  /** 深链初始任务过滤（#998 A6）；非已知任务码按「全部任务」处理 */
+  initialTaskCode?: string;
 }
-
-// 执行记录状态文案（迁移自已下线的 TasksContent，#715）：#714 起手动触发为异步，
-// 故含 pending / interrupted 两态。徽章配色仍由 getStatusBadgeVariant 单点决定。
-const EXECUTION_STATUS_LABELS: Record<string, string> = {
-  pending: "排队中",
-  running: "执行中",
-  success: "成功",
-  failed: "失败",
-  partial_success: "部分成功",
-  interrupted: "已中断",
-};
 
 // 触发方式徽章（#406 / #715）：手动/自动/重试/联动是「来源」标识，无状态语义，故按
 // docs/design/visual-spec.md §1.3 末段用 neutral / outline，不占用状态色。retry/cascade
@@ -397,10 +391,16 @@ function ErrorLogsPanel({ variant }: { variant: "desktop" | "mobile" }) {
   );
 }
 
-function ExecutionsPanel({ variant }: { variant: "desktop" | "mobile" }) {
+function ExecutionsPanel({
+  variant,
+  initialTaskCode,
+}: {
+  variant: "desktop" | "mobile";
+  initialTaskCode?: string;
+}) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
-  const [taskCode, setTaskCode] = useState<string>(ALL_TASKS);
+  const [taskCode, setTaskCode] = useState<string>(initialTaskCode ?? ALL_TASKS);
   const { data, isLoading, isFetching, isError, error, refetch } = useTaskExecutions({
     task_code: taskCode === ALL_TASKS ? undefined : taskCode,
     page,
@@ -553,9 +553,18 @@ function ExecutionsPanel({ variant }: { variant: "desktop" | "mobile" }) {
  * 双端共用，variant 改面板外壳（移动去套卡 section）、分页条形态与表头背景。任务页下线后，执行历史与 log_cleanup
  * 手动触发的唯一 UI 入口迁到此处；任务启停退到 ir-cli。
  */
-export default function LogsContent({ variant = "desktop" }: LogsContentProps) {
+export default function LogsContent({
+  variant = "desktop",
+  initialTab,
+  initialTaskCode,
+}: LogsContentProps) {
+  // 深链的 task 是 URL 输入，只认已知任务码，避免 Select 落到不存在的选项
+  const validTaskCode = TASK_CODE_OPTIONS.some((opt) => opt.value === initialTaskCode)
+    ? initialTaskCode
+    : undefined;
+
   return (
-    <Tabs defaultValue="login" className="space-y-4">
+    <Tabs defaultValue={initialTab ?? "login"} className="space-y-4">
       <TabsList>
         <TabsTrigger value="login">登录日志</TabsTrigger>
         <TabsTrigger value="audit">审计日志</TabsTrigger>
@@ -572,7 +581,7 @@ export default function LogsContent({ variant = "desktop" }: LogsContentProps) {
         <ErrorLogsPanel variant={variant} />
       </TabsContent>
       <TabsContent value="executions">
-        <ExecutionsPanel variant={variant} />
+        <ExecutionsPanel variant={variant} initialTaskCode={validTaskCode} />
       </TabsContent>
     </Tabs>
   );

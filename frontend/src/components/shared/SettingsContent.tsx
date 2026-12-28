@@ -22,12 +22,15 @@ import {
  *
  * ?tab= 深链（#878 L2 Blocker 2）：移动设置子页在桌面 UA 经 proxy 映射到 /settings?tab=，
  * 这里据此选中对应分区（calendar/logs，其余落通用）。useSearchParams 需 Suspense 边界。
+ * ?view=executions&task=<code>（#998 A6）：首页任务状态卡「查看日志」直达执行历史并按任务过滤。
  */
 function SettingsTabs() {
   const { isAdmin } = useRoleCheck();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
   const defaultTab = tabParam === "calendar" || tabParam === "logs" ? tabParam : "general";
+  const viewParam = searchParams.get("view");
+  const taskParam = searchParams.get("task");
 
   return (
     <div className="space-y-6">
@@ -54,7 +57,11 @@ function SettingsTabs() {
 
         {isAdmin && (
           <TabsContent value="logs" className="space-y-4">
-            <LogsContent variant="desktop" />
+            <LogsContent
+              variant="desktop"
+              initialTab={viewParam === "executions" ? "executions" : undefined}
+              initialTaskCode={taskParam ?? undefined}
+            />
           </TabsContent>
         )}
       </Tabs>

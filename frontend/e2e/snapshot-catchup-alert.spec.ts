@@ -14,6 +14,8 @@
  *   最近开市日；不使用运行器本地日期，避免 CI 的 UTC/上海错日窗口。
  * - 台账型/draft 用例断言恒不渲染（SPEC §4 断言 3 与无基线口径）。
  * - E2E_ACTIVE 禁 catch-up/generate-next（#354 红线），本 spec 不触碰种子组合形态。
+ * - 分流（#998 A5）：API 自建组合 auto_snapshot_enabled 默认 false，故停更用例落中性分支；
+ *   destructive 分支另建组合并 PUT 打开自动快照后断言。
  */
 import { test, expect, type Page } from '@playwright/test';
 import {
@@ -57,7 +59,7 @@ async function statusOf(page: Page, headers: Headers, code: string) {
 }
 
 test.describe('快照停更可见提示（#906）', () => {
-  test('停更组合：详情页 Alert 可见，含最新快照日与缺口数', async ({ page }, testInfo) => {
+  test('停更组合（自动快照关闭）：中性 Alert，陈述停更并给手动出口', async ({ page }, testInfo) => {
     const errors = collectPageErrors(page);
     const headers = await openAppAndAuth(page);
     const code = isolatedPortfolioCode('E2E906', testInfo, 'S');
@@ -73,9 +75,41 @@ test.describe('快照停更可见提示（#906）', () => {
     await page.getByRole('heading', { level: 1 }).first().waitFor({ state: 'visible', timeout: 15_000 });
     const alert = page.getByTestId('snapshot-catchup-alert');
     await expect(alert).toBeVisible({ timeout: 15_000 });
+    await expect(alert).toHaveAttribute('data-auto-snapshot-enabled', 'false');
+    await expect(alert).toContainText('自动快照已关闭');
+    await expect(alert).toContainText(latest);
+    await expect(alert).toContainText(`${pending.length} 个交易日未生成`);
+    await expect(alert).toContainText('可手动生成快照，或在组合设置中开启自动快照');
+    // 手动维护不是故障：不得落 destructive 文案（#998 A5）
+    await expect(alert).not.toContainText('快照停更');
+    expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
+  });
+
+  test('停更组合（自动快照开启）：保留 destructive 与查日志引导', async ({ page }, testInfo) => {
+    const errors = collectPageErrors(page);
+    const headers = await openAppAndAuth(page);
+    const code = isolatedPortfolioCode('E2E906', testInfo, 'A');
+    const { latest } = await setupStalePortfolio(page, headers, code);
+    const enable = await page.request.put(`/api/portfolios/${code}`, {
+      headers,
+      data: { auto_snapshot_enabled: true },
+    });
+    expect(enable.ok(), `打开自动快照失败 ${enable.status()} ${await enable.text()}`).toBeTruthy();
+
+    const status = await statusOf(page, headers, code);
+    const pending = status.catchup_pending_dates ?? [];
+    expect(pending.length, '停更组合 trailing 缺口应非空').toBeGreaterThan(0);
+
+    await page.goto(`/portfolio/${code}`);
+    await page.getByRole('heading', { level: 1 }).first().waitFor({ state: 'visible', timeout: 15_000 });
+    const alert = page.getByTestId('snapshot-catchup-alert');
+    await expect(alert).toBeVisible({ timeout: 15_000 });
+    await expect(alert).toHaveAttribute('data-auto-snapshot-enabled', 'true');
+    await expect(alert).toHaveClass(/text-destructive/);
     await expect(alert).toContainText('快照停更');
     await expect(alert).toContainText(latest);
     await expect(alert).toContainText(`${pending.length} 个交易日未生成`);
+    await expect(alert).toContainText('请查任务执行日志或尝试重算');
     expect(errors, `页面抛出未捕获异常: ${errors.join(' | ')}`).toHaveLength(0);
   });
 

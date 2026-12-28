@@ -20,6 +20,23 @@ export function useTaskExecutions(params?: {
   });
 }
 
+/**
+ * 首页任务状态卡取某任务最近一次执行（#998）：page_size=1，不翻页、不按状态筛。
+ *
+ * 口径按 #998 评审回填：staleTime 0 + 30s 轮询 + 窗口焦点重取。全局默认（staleTime 30s /
+ * refetchOnWindowFocus false）会让卡片长期停在旧状态，而执行历史的 10s staleTime 又是另一套
+ * 口径——故独立成键，不复用 useTaskExecutions。
+ */
+export function useLatestTaskExecution(taskCode: string) {
+  return useQuery({
+    queryKey: queryKeys.tasks.latestExecution(taskCode),
+    queryFn: () => taskApi.executionHistory({ task_code: taskCode, page: 1, page_size: 1 }),
+    staleTime: 0,
+    refetchInterval: 30 * 1000,
+    refetchOnWindowFocus: true,
+  });
+}
+
 // 手动执行任务 Hook
 export function useRunTask() {
   const queryClient = useQueryClient();

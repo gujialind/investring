@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import EmptyState from "@/components/shared/EmptyState";
 import InfoTip from "@/components/shared/InfoTip";
 import QueryErrorState from "@/components/shared/QueryErrorState";
+import TaskStatusCard from "@/components/shared/TaskStatusCard";
 import {
   Table,
   TableBody,
@@ -249,6 +250,8 @@ export default function DashboardSummary({
 
   return (
     <div data-testid="dashboard-summary" aria-busy={isFetching} className={isMobile ? "space-y-4" : "space-y-6"}>
+      <TaskStatusCard variant={variant} />
+
       <section className="relative border-b pb-6" aria-label="家庭财务汇总">
         {isFetching && (
           <Loader2
