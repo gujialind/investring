@@ -148,7 +148,7 @@ ir schema trade              # 仅输出指定命令组
 - **`ir schema [命令组]`**：一次性输出全 CLI 机读 JSON 结构，含命令树/参数/枚举取值/错误码补救指引/端到端业务配方（workflows）/输出协议，替代逐个 `--help` 探索；传命令组名（如 `ir schema trade`）仅输出单组。
 - **`ir portfolio context <code>`**：操作前侦察聚合命令，一次返回组合详情/快照状态/实时可用现金/pending 申赎交易，替代 4-5 次分步查询。
 - **`hints` 字段**：错误响应按错误码自动附加 `error.hints`（下一步补救命令，如 `SNAPSHOT_DEPENDENCY` → 先 `ir snapshot delete-bulk`）；关键写操作成功后输出顶层 `hints`（如 create 返回 pending 时提示 confirm、confirm 后提示生成快照）。映射表见 `ir_cli/hints.py`。
-- **摘要字段默认输出**：`trade list` / `sub list` / `position list` / `log login|audit|error` 默认仅输出摘要字段（见 `ir_cli/utils.py::SUMMARY_FIELDS`），`--full` 输出全字段；优先级：显式 `--fields` > `--full` > 摘要预设。
+- **摘要字段默认输出**：带摘要预设的列表命令（`trade list` / `sub list` / `position list` / `nav-exception list` / `log login|audit|error` 等，见 `ir_cli/utils.py::SUMMARY_FIELDS`）默认仅输出摘要字段，`--full` 输出全字段；优先级：显式 `--fields` > `--full` > 摘要预设。
 - **`--quiet`**：`trade` / `sub` 的 create/confirm 仅输出 `{id, status, confirm_date}`；cancel/unconfirm 的后端响应本身只有 `{message}`，故这两类命令 `--quiet` 输出 `{message}`（不臆造后端未返回的 id/status，#520）。
 - **`--json`**：所有 create/update 命令支持 `--json` 传完整 JSON 请求体，优先于逐项参数，适合复杂请求。
 - **`--all`**：列表命令自动翻页获取全部记录。
@@ -1940,6 +1940,73 @@ ir ledger totals <CODE> [--as-of-date <YYYY-MM-DD>]
 | `--as-of-date` | 最后估值日 | 估值日期上限 YYYY-MM-DD；实际截至日取不晚于该上限的最后估值日 |
 
 > **口径**：`draft` 各值 `null`；`active` 无记录→市值/收益 `0`（见[台账收益口径](../docs/rules/rule-ledger-portfolio.md)）；`net_inflow` 可为负（撤资>注资），为负时 `warnings` 告警。绩效（MWR 年化 / 累计原子链式 TWR）见 `ir portfolio performance <CODE>`，截至日期为 `as_of_date`，断链原因见 `twr_chained_reason`；台账六窗字段恒为 `null`。
+
+---
+
+### 4.23 `ir nav-exception` — 取价例外管理
+
+产品级非披露日取价例外（issue #1198）：键 (产品, 市场, 名义取价日)。命中**已确认**例外时，快照取价沿用名义日之前最近一个已入库净值（陈旧度上限 3 个交易日，常量）；名义日有真实净值时例外不生效（真实净值优先）。写侧 admin、读侧登录用户；沿用值不写 `price_record`。`create` 登记即生效（`source=manual`），同一键已存在报 `ALREADY_EXISTS`，请改用 `confirm` / `revoke`。
+
+#### `ir nav-exception list`
+
+获取例外列表（按名义取价日降序）。
+
+```bash
+ir nav-exception list [--status <状态>] [--product-code <产品>] [--market <市场>] [--page N] [--page-size N] [--all] [--fields <字段>] [--full]
+```
+
+| 参数 | 必填 | 说明 |
+|------|:----:|------|
+| `--status` | 否 | `candidate` / `confirmed` / `rejected` / `revoked` |
+| `--product-code` | 否 | 产品代码 |
+| `--market` | 否 | 市场类型 |
+
+#### `ir nav-exception create`
+
+人工登记产品级非披露日例外（登记即生效）。
+
+```bash
+ir nav-exception create --product-code <产品> --market <市场> --price-date YYYY-MM-DD --reason <依据> [--source-ref <出处>] [--json <JSON>]
+```
+
+| 参数 | 必填 | 说明 |
+|------|:----:|------|
+| `--product-code` | 是 | 产品代码 |
+| `--market` | 是 | 市场类型 |
+| `--price-date` | 是 | 名义取价日 YYYY-MM-DD |
+| `--reason` | 是 | 依据：基金合同 / 管理人公告 |
+| `--source-ref` | 否 | 依据出处（公告链接等） |
+| `--json` | 否 | 完整 JSON 请求体，优先于逐项参数 |
+
+#### `ir nav-exception confirm`
+
+确认例外生效（候选确认，或已驳回 / 已撤销的重新登记）。
+
+```bash
+ir nav-exception confirm <ID> --reason <依据> [--source-ref <出处>] [--json <JSON>]
+```
+
+| 参数 | 必填 | 说明 |
+|------|:----:|------|
+| `--reason` | 是 | 依据 |
+| `--source-ref` | 否 | 依据出处；不传则保留原值 |
+| `--json` | 否 | 完整 JSON 请求体，优先于逐项参数 |
+
+#### `ir nav-exception reject`
+
+驳回候选例外（判为数据源问题，不沿用）。
+
+```bash
+ir nav-exception reject <ID>
+```
+
+#### `ir nav-exception revoke`
+
+撤销已确认例外（撤销后需重算受影响快照才回到严格取价）。
+
+```bash
+ir nav-exception revoke <ID>
+```
 
 ---
 

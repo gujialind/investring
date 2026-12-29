@@ -156,6 +156,7 @@ from ir_cli.commands import (
     trades,
     share_events,
     market_data,
+    nav_exceptions,
     products,
     platforms,
     system,
@@ -188,6 +189,7 @@ app.add_typer(sync_jobs.app, name="sync-job", help="同步任务管理")
 app.add_typer(notifications.app, name="notification", help="通知管理")
 app.add_typer(asset_classifications.app, name="asset-classification", help="资产分类维度字典管理")
 app.add_typer(dividend_config.app, name="dividend-config", help="分红方式配置管理")
+app.add_typer(nav_exceptions.app, name="nav-exception", help="取价例外管理")
 
 
 @app.command("schema")

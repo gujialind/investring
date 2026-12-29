@@ -179,6 +179,8 @@ REFERENCE_ROWS = {
                                ex_date=DAY, entitlement_date=date(2025, 11, 10), event_source="manual"),
     "dividend_method_config": dict(portfolio_code="E2E_PORT", platform_code="MYCF",
                                    dividend_method="reinvest_dividend", effective_from=DAY, source="default"),
+    "nav_price_exception": dict(price_date=DAY, treatment="carry_forward",
+                                status="confirmed", source="manual"),
 }
 
 

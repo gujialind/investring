@@ -56,6 +56,7 @@ def test_whitelist_equals_model_not_null_product_code_columns():
     # （0027 create_table nullable=False）。新增此类表必须显式登记进本豁免并写明理由。
     POST_0018_TABLES = {
         "dividend_method_config": "0027 (#887) 建表，product_code NOT NULL 由 create_table 保证",
+        "nav_price_exception": "0034 (#1198) 建表，product_code NOT NULL 由 create_table 保证",
     }
     required = {
         (table.name, column.name)

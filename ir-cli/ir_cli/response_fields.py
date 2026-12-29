@@ -28,7 +28,7 @@ RESPONSE_FIELDS: dict = {
     "position": {
         "list": {
             "shape": "list",
-            "fields": "*portfolio_code:str,*product_code:str,*market:str?,*platform_code:str?,*shares:num?,frozen_shares:num?,cost_price:num?,*unit_price:num?,*market_value:num?,*cash_amount:num?,frozen_amount:num?,*snapshot_date:date,*id:int,created_at:datetime?,product_name:str?,display_code:str?,profit_loss:num?,profit_loss_percent:num?,asset_class_code:str?,asset_class_name:str?,region_code:str?,region_name:str?,style_code:str?,style_name:str?,size_code:str?,size_name:str?,segment_code:str?,segment_name:str?,daily_profit:num?,is_qdii:bool?,nav_lag_days:int?,platform_name:str?",
+            "fields": "*portfolio_code:str,*product_code:str,*market:str?,*platform_code:str?,*shares:num?,frozen_shares:num?,cost_price:num?,*unit_price:num?,*market_value:num?,*cash_amount:num?,frozen_amount:num?,*snapshot_date:date,*id:int,created_at:datetime?,product_name:str?,display_code:str?,profit_loss:num?,profit_loss_percent:num?,asset_class_code:str?,asset_class_name:str?,region_code:str?,region_name:str?,style_code:str?,style_name:str?,size_code:str?,size_name:str?,segment_code:str?,segment_name:str?,daily_profit:num?,is_qdii:bool?,nav_lag_days:int?,actual_price_date:date?,carried_forward:bool,platform_name:str?",
             "notes": {
                 "shares": "净值型资产有值，CASH行为null",
                 "cash_amount": "仅CASH行有值，基金行恒为null（CHECK约束shares/cash_amount二选一），市值请用market_value"
@@ -203,6 +203,12 @@ RESPONSE_FIELDS: dict = {
             "notes": {
                 "_": "共用value_date批量写entries与flows，任一校验失败整体回滚；同日已存在市值不覆盖，可仅新增flows"
             }
+        }
+    },
+    "nav-exception": {
+        "list": {
+            "shape": "list",
+            "fields": "*id:int,*product_code:str,*market:str,*price_date:date,*treatment:str,*status:str,*source:str,*reason:str?,source_ref:str?,evidence:obj?,created_by:str?,confirmed_by:str?,confirmed_at:datetime?,created_at:datetime?,updated_at:datetime?"
         }
     }
 }

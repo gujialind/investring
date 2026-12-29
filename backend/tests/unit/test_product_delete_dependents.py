@@ -25,6 +25,7 @@ EXPECTED_DEPENDENT_TABLES = {
     "share_change_event",
     "price_record",
     "dividend_method_config",
+    "nav_price_exception",
 }
 
 # 无 FK 产品码**列**（列级普查，含 *_product_code，L2 r5）且**不计入**删除判据：
