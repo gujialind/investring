@@ -2791,6 +2791,9 @@ NAV_CARRY_FORWARD_MAX_TRADING_DAYS = 3
 class _NavPriceResolution(NamedTuple):
     """快照取价解析结果（#1198）：名义取价日与实际取价日分离，沿用与否显式。
 
+    `actual_price_date` **只在沿用时非 None**（= 被沿用日）；真实净值行留空，
+    「非空即沿用」与 `carried_forward` 同义（#1198 SPEC 与模型/schema 注释口径）。
+
     `failure` 非 None 即取不到价，调用方按 MISSING_NAV 收口；`reason` 区分
     no_exception（未登记例外）/ no_prior_price（例外命中但之前无已入库净值）/
     stale（例外命中但陈旧度超限）。
@@ -2809,11 +2812,38 @@ class _NavPriceResolution(NamedTuple):
 def _count_trading_days_after(
     db: Session, start_exclusive: date, end_inclusive: date, exchange: str
 ) -> int:
-    """(start_exclusive, end_inclusive] 区间内的开市日数。
+    """(start_exclusive, end_inclusive] 区间内的开市日数；日历未覆盖该区间即抛错。
 
-    与 `list_trading_days` 同判据（行缺失即非交易日），不因日历未同步抛错：本函数只
-    衡量沿用跨度，不产出写进财务数据的日期（#591 的分工）。
+    计数决定陈旧价能否落库，所以只在日历覆盖区间时可信：区间内缺行会把陈旧度算小，
+    「沿用有界」护栏随之静默失效（任意久远的 prior 都会被放行）。故先探测该 exchange
+    日历的最早/最晚行，任一端未覆盖即抛 `CALENDAR_NOT_SYNCED`——与 `_prev_trading_day`
+    的 #591 处置同族：宁可响亮失败，也不按无法度量的跨度写估值。
+
+    两端覆盖**不等于**区间中段无缺口：日历按 (calendar_date, exchange) 逐日一行
+    （`trading_calendar` 唯一键 + 种子/同步写入形态），两端在范围内时中段缺行属同步
+    故障，规则正文已写明该残余限制。
     """
+    earliest, latest = db.query(
+        func.min(TradingCalendar.calendar_date),
+        func.max(TradingCalendar.calendar_date),
+    ).filter(TradingCalendar.exchange == exchange).one()
+    if earliest is None or earliest > start_exclusive or latest < end_inclusive:
+        raise BusinessError(
+            code="CALENDAR_NOT_SYNCED",
+            message=(
+                f"交易日历未覆盖 {start_exclusive.isoformat()} 至 {end_inclusive.isoformat()}"
+                f"（{exchange} 最早 {earliest.isoformat() if earliest else '无'}、"
+                f"最晚 {latest.isoformat() if latest else '无'}），"
+                f"无法度量沿用陈旧度，请先补全交易日历"
+            ),
+            details={
+                "exchange": exchange,
+                "start_exclusive": start_exclusive.isoformat(),
+                "end_inclusive": end_inclusive.isoformat(),
+                "calendar_earliest": earliest.isoformat() if earliest else None,
+                "calendar_latest": latest.isoformat() if latest else None,
+            },
+        )
     return db.query(func.count(TradingCalendar.calendar_date)).filter(
         TradingCalendar.calendar_date > start_exclusive,
         TradingCalendar.calendar_date <= end_inclusive,
@@ -2842,7 +2872,9 @@ def _resolve_snapshot_nav_price(
             nominal_date=nominal_date,
             nav_rule=nav_rule,
             unit_price=Decimal(str(price.unit_price)),
-            actual_price_date=nominal_date,
+            # 非沿用行留空：`actual_price_date` 只记被沿用日（SPEC 与模型/schema 注释），
+            # 「非空即沿用」与 carried_forward 同义，读侧不得用非空判断取值日。
+            actual_price_date=None,
             carried_forward=False,
             exception_id=None,
             staleness_trading_days=0,
@@ -2894,7 +2926,8 @@ def _resolve_snapshot_nav_price(
             nominal_date=nominal_date,
             nav_rule=nav_rule,
             unit_price=None,
-            actual_price_date=prior.price_date,
+            # 失败路径不落库，被沿用日只进 failure 明细，字段本身保持「仅沿用时非 None」
+            actual_price_date=None,
             carried_forward=False,
             exception_id=exception.id,
             staleness_trading_days=staleness,

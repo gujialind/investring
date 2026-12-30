@@ -197,7 +197,20 @@ class TestCarryForwardException:
 
         pos = _target_position(test_db, port.code, product.code)
         assert Decimal(str(pos.unit_price)) == Decimal(str(REAL_PRICE))
-        assert pos.actual_price_date == NOMINAL
+        # 非沿用行留空：`actual_price_date` 只记被沿用日，「非空即沿用」与 carried_forward 同义
+        assert pos.actual_price_date is None
+        assert pos.carried_forward is False
+
+    def test_non_carried_rows_leave_actual_price_date_empty(self, test_db):
+        """口径钉死：未登记例外的正常持仓行两列都留空/为 False，不得写入名义取价日"""
+        port, product = _make_portfolio(test_db, "NDEXC_7B")
+        create_price_record(test_db, product.code, product.market, NOMINAL, REAL_PRICE)
+
+        generate_daily_snapshots(test_db, port.code, TARGET)
+
+        pos = _target_position(test_db, port.code, product.code)
+        assert Decimal(str(pos.unit_price)) == Decimal(str(REAL_PRICE))
+        assert pos.actual_price_date is None
         assert pos.carried_forward is False
 
     def test_candidate_is_not_effective(self, test_db):
@@ -215,6 +228,46 @@ class TestCarryForwardException:
         with pytest.raises(BusinessError) as exc:
             generate_daily_snapshots(test_db, port.code, TARGET)
         assert exc.value.code == "MISSING_NAV"
+
+    def test_unknown_treatment_is_not_effective(self, test_db):
+        """已确认但 treatment 非 carry_forward 不生效：解析层不得静默按沿用放行"""
+        port, product = _make_portfolio(test_db, "NDEXC_8B")
+        create_price_record(test_db, product.code, product.market, PRIOR_2, CARRIED_PRICE)
+        test_db.add(NavPriceException(
+            product_code=product.code, market=product.market, price_date=NOMINAL,
+            treatment="freeze_valuation",
+            status=exception_service.STATUS_CONFIRMED,
+            source=exception_service.SOURCE_AUTO,
+        ))
+        test_db.flush()
+
+        with pytest.raises(BusinessError) as exc:
+            generate_daily_snapshots(test_db, port.code, TARGET)
+        assert exc.value.code == "MISSING_NAV"
+
+    def test_calendar_not_covering_staleness_interval_fails_loud(self, test_db):
+        """日历未覆盖 (实际日, 名义日] 时不得信任陈旧度计数：响亮失败而非静默沿用久远净值。
+
+        `nav_lag_days=0` 的名义日不经日历解析（`_snapshot_nav_date_and_rule` 直接返回
+        target_date），港互认的陈旧度又按 HKEX 日历计；HKEX 无行时计数得 0，
+        「沿用有界」护栏会被绕过——2020 年的净值会被当成 0 个交易日陈旧度放行。
+        """
+        port = create_portfolio(test_db, code="NDEXC_CAL", status="active")
+        product = create_product(
+            test_db, code="NONDISC_HK.OF", market="HK_MUTUAL", product_type="OEF",
+            asset_class_code="ASSET_BOND", nav_lag_days=0,
+        )
+        _setup_fund_snapshot(test_db, port.code, product.code, product.market, D0)
+        create_price_record(
+            test_db, product.code, product.market, date(2020, 1, 2), CARRIED_PRICE
+        )
+        _register(test_db, product, price_date=TARGET)
+
+        with pytest.raises(BusinessError) as exc:
+            generate_daily_snapshots(test_db, port.code, TARGET)
+        assert exc.value.code == "CALENDAR_NOT_SYNCED"
+        assert exc.value.details["exchange"] == "HKEX"
+        assert _target_position(test_db, port.code, product.code) is None
 
     @pytest.mark.parametrize("prior_date, expect_ok", [
         (PRIOR_3, True),   # 3 个交易日：上限边界，放行
@@ -335,5 +388,47 @@ class TestConfirmSideStaysStrict:
         trade_id = resp.json()["id"]
 
         confirm = client.post(f"/api/trades/{trade_id}/confirm", headers=admin_headers)
+        assert confirm.status_code == 422
+        assert confirm.json()["detail"]["error"] == "MISSING_NAV"
+
+    def test_reinvest_event_confirm_on_non_disclosure_day_still_missing_nav(
+        self, client, admin_headers, test_db,
+    ):
+        """确认侧维持严格：登记例外不放行落在该日的再投资分红确认
+
+        与 trade confirm 反例成对——确认侧取价走 `nav_lookup.get_exact_unit_price`
+        精确命中，不经快照解析层，日后有人把例外接进确认侧时这条会翻红。
+        """
+        create_portfolio(test_db, code="NDEXC_E1", status="active")
+        product = create_product(
+            test_db, code="NONDISC_E.OF", market="CN_OTC", product_type="OEF",
+            asset_class_code="ASSET_BOND", confirm_days=1,
+        )
+        create_price_record(test_db, product.code, product.market, PRIOR_2, CARRIED_PRICE)
+        # 权益登记日基数快照：缺它会先报 MISSING_POSITION_SNAPSHOT，到不了取价这一步
+        _setup_fund_snapshot(test_db, "NDEXC_E1", product.code, product.market, PRIOR_2)
+        _register(test_db, product)
+
+        resp = client.post(
+            "/api/share-change-events",
+            json={
+                "portfolio_code": "NDEXC_E1",
+                "product_code": product.code,
+                "market": product.market,
+                "event_type": "reinvest_dividend",
+                "ex_date": NOMINAL.isoformat(),
+                "entitlement_date": PRIOR_2.isoformat(),
+                "event_source": "manual",
+                "div_cash": 0.5,
+                "platform_code": "MYCF",
+            },
+            headers=admin_headers,
+        )
+        assert resp.status_code in (200, 201), resp.json()
+        event_id = resp.json()["id"]
+
+        confirm = client.post(
+            f"/api/share-change-events/{event_id}/confirm", headers=admin_headers
+        )
         assert confirm.status_code == 422
         assert confirm.json()["detail"]["error"] == "MISSING_NAV"

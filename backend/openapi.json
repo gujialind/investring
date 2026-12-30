@@ -8863,34 +8863,27 @@
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "integer",
+              "minimum": 1,
+              "description": "页码",
               "default": 1,
               "title": "Page"
-            }
+            },
+            "description": "页码"
           },
           {
             "name": "page_size",
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "每页条数",
               "default": 20,
               "title": "Page Size"
-            }
+            },
+            "description": "每页条数"
           }
         ],
         "responses": {

@@ -108,12 +108,17 @@ def _require_status(row: NavPriceException, allowed: set, action: str) -> None:
 def get_confirmed(
     db: Session, product_code: str, market: str, price_date: date
 ) -> Optional[NavPriceException]:
-    """取价解析消费入口：只返回已确认例外，未登记/未确认一律 None（严格取价不变）。"""
+    """取价解析消费入口：只返回已确认且 treatment 可生效的例外，其余一律 None。
+
+    `treatment` 必须一并过滤：解析层对任何 `confirmed` 行都按「沿用最近已入库净值」处理，
+    若只判 status，PR2 自动发现写入的未知 treatment 会被静默当成沿用放行。
+    """
     return db.query(NavPriceException).filter(
         NavPriceException.product_code == product_code,
         NavPriceException.market == market,
         NavPriceException.price_date == price_date,
         NavPriceException.status == STATUS_CONFIRMED,
+        NavPriceException.treatment == TREATMENT_CARRY_FORWARD,
     ).first()
 
 

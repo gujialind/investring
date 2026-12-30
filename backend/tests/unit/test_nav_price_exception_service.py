@@ -199,6 +199,15 @@ class TestReads:
         ) is None
         assert svc.get_confirmed(test_db, "OTHER.OF", product.market, PRICE_DATE) is None
 
+    def test_get_confirmed_ignores_unknown_treatment(self, test_db, product):
+        """已确认但 treatment 不可生效的行不得放行沿用（PR2 写入未知 treatment 的防线）"""
+        row = _add_candidate(test_db, product)
+        svc.confirm(test_db, row.id, reason="依据")
+        row.treatment = "freeze_valuation"
+        test_db.flush()
+
+        assert svc.get_confirmed(test_db, product.code, product.market, PRICE_DATE) is None
+
     def test_list_filters_and_pagination(self, test_db, product):
         first = _create(test_db, product)
         second = _add_candidate(test_db, product, price_date=date(2025, 6, 10))

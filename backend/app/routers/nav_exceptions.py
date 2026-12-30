@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -22,8 +22,8 @@ def list_nav_price_exceptions(
     status: Optional[str] = None,
     product_code: Optional[str] = None,
     market: Optional[str] = None,
-    page: Optional[int] = 1,
-    page_size: Optional[int] = 20,
+    page: int = Query(1, ge=1, description="页码"),
+    page_size: int = Query(20, ge=1, le=100, description="每页条数"),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):

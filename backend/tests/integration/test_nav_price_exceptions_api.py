@@ -189,3 +189,10 @@ class TestList:
 
         assert resp.status_code == 422
         assert resp.json()["detail"]["error"] == "INVALID_PARAM"
+
+    @pytest.mark.parametrize("query", ["page=0", "page=-1", "page_size=0", "page_size=101"])
+    def test_pagination_out_of_range_rejected(self, client, viewer_headers, query):
+        """分页边界由 FastAPI 收口成 422，不得让负 offset 落成数据库 500"""
+        resp = client.get(f"{BASE}?{query}", headers=viewer_headers)
+
+        assert resp.status_code == 422
