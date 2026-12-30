@@ -348,10 +348,32 @@ def generate_daily_snapshots(
                 for v in failed_checks
                 for item in (v.get("details") or {}).get("carry_forward_rejected", [])
             ]
+            # #1198 PR2：全量结构化缺价明细随同一 details 上抛，快照任务编排层据此登记候选
+            missing_detail = [
+                item
+                for v in failed_checks
+                for item in (v.get("details") or {}).get("missing_detail", [])
+            ]
+            missing = [
+                item
+                for v in failed_checks
+                for item in (v.get("details") or {}).get("missing", [])
+            ]
+            # 与 `_generate_portfolio_position` 的抛出路径**键集合一致**（L2 S1）：两条路径的
+            # details 形状必须相同，否则消费方要按路径分支才能读 portfolio_code / target_date。
+            # 路径本身仍由 message 区分（预校验「依赖数据校验失败」/ 生成「快照生成失败」）。
+            details: Dict[str, Any] = {
+                "portfolio_code": portfolio_code,
+                "target_date": target_date.isoformat(),
+                "missing": missing,
+                "missing_detail": missing_detail,
+            }
+            if rejected:
+                details["carry_forward_rejected"] = rejected
             raise BusinessError(
                 code="MISSING_NAV",
                 message=f"依赖数据校验失败: {error_messages}",
-                details={"carry_forward_rejected": rejected} if rejected else None,
+                details=details,
             )
         raise ValueError(f"依赖数据校验失败: {error_messages}")
     
@@ -1569,6 +1591,8 @@ def _generate_portfolio_position(
     missing_nav: List[str] = []
     # #1198：例外已确认但沿用陈旧度超限的结构化明细，进 MISSING_NAV details
     carry_forward_rejected: List[Dict[str, Any]] = []
+    # #1198 PR2：全量结构化缺价明细（待办可见与候选登记共用），与 missing 字符串列表并行
+    missing_detail: List[Dict[str, Any]] = []
     for (product_code, market, platform_code), pos_data in positions.items():
         # 跳过零持仓（现金允许为0但不跳过，保留现金持仓记录）
         is_cash = pos_data["cash_amount"] is not None
@@ -1611,6 +1635,11 @@ def _generate_portfolio_position(
                     f"{product_code}({market}) "
                     f"[{resolution.nav_rule}={resolution.nominal_date}]"
                 )
+                missing_detail.append(
+                    _build_missing_nav_detail(
+                        db, product, target_date, resolution, portfolio_code
+                    )
+                )
                 if resolution.failure.get("reason") == "stale":
                     carry_forward_rejected.append(resolution.failure)
         else:
@@ -1619,6 +1648,9 @@ def _generate_portfolio_position(
             # 无告警的净值（#701「『缺价』只有一种形态」同族）。抛出点在 db.add_all
             # 之前，调用方整体回滚，不留半截快照。
             missing_nav.append(f"{product_code}({market}) [产品行缺失]")
+            missing_detail.append(
+                _product_missing_detail(portfolio_code, target_date, product_code, market)
+            )
 
         # 计算冻结份额（pending卖出）
         if is_in_transit:
@@ -1658,6 +1690,7 @@ def _generate_portfolio_position(
             "portfolio_code": portfolio_code,
             "target_date": target_date.isoformat(),
             "missing": missing_nav,
+            "missing_detail": missing_detail,
         }
         if carry_forward_rejected:
             details["carry_forward_rejected"] = carry_forward_rejected
@@ -2524,6 +2557,10 @@ def _check_price_data_completeness(
     missing_products: list = []
     # #1198：例外已确认但沿用陈旧度超限的结构化明细，供 MISSING_NAV details 区分
     carry_forward_rejected: list = []
+    # #1198 PR2：全量结构化缺价明细（待办可见与候选登记共用）
+    missing_detail: list = []
+    # 与生成侧同形的字符串列表，使两条 MISSING_NAV 抛出路径的 details 形状一致
+    missing: list = []
 
     for product_code, market in products_to_check:
         # #93: CASH 和 IN_TRANSIT 虚拟产品均无净值，跳过价格完整性校验
@@ -2541,16 +2578,25 @@ def _check_price_data_completeness(
             # 的 all(check_type == "price_data") 分流下归 MISSING_NAV，混合失败仍
             # VALIDATION_FAILED，与现有缺价分流逐字同构。
             missing_products.append(f"{product_code}({market})")
+            missing.append(f"{product_code}({market}) [产品行缺失]")
+            missing_detail.append(
+                _product_missing_detail(portfolio_code, target_date, product_code, market)
+            )
             continue
-        
+
         # issue #228：与生成侧同一实现（nav_lag_days 驱动），禁止向前回退；
         # #1198 起经统一解析层，例外命中与陈旧度超限都在这里一并判定
         resolution = _resolve_snapshot_nav_price(db, product, target_date)
 
         if resolution.failure is not None:
-            missing_by_rule.setdefault(resolution.nav_rule, []).append(
+            label = (
                 f"{product_code}({market}) "
                 f"[{resolution.nav_rule}={resolution.nominal_date}]"
+            )
+            missing_by_rule.setdefault(resolution.nav_rule, []).append(label)
+            missing.append(label)
+            missing_detail.append(
+                _build_missing_nav_detail(db, product, target_date, resolution, portfolio_code)
             )
             if resolution.failure.get("reason") == "stale":
                 carry_forward_rejected.append(resolution.failure)
@@ -2561,15 +2607,16 @@ def _check_price_data_completeness(
     for nav_rule, items in sorted(missing_by_rule.items()):
         label = "当日" if nav_rule == "T" else f"{nav_rule}日"
         all_missing.append(f"缺少{label}净值: {', '.join(items)}")
-    
+
     if all_missing:
         result = {
             "check_type": "price_data",
             "status": "failed",
-            "message": "; ".join(all_missing)
+            "message": "; ".join(all_missing),
+            "details": {"missing": missing, "missing_detail": missing_detail},
         }
         if carry_forward_rejected:
-            result["details"] = {"carry_forward_rejected": carry_forward_rejected}
+            result["details"]["carry_forward_rejected"] = carry_forward_rejected
         return result
     return {"check_type": "price_data", "status": "passed", "message": "净值数据完整"}
 
@@ -2860,6 +2907,10 @@ def _resolve_snapshot_nav_price(
     判定顺序即护栏：名义日有合格净值就直接用，例外只在名义日无净值时生效（真实净值
     优先）；命中已确认例外才允许沿用名义日之前最近一个已入库净值，且受
     `NAV_CARRY_FORWARD_MAX_TRADING_DAYS` 约束。沿用值不写 `price_record`（#701）。
+
+    名义日无净值时**先**取名义日之前最近一个已入库净值，无论有无例外：它既是沿用候选，
+    也是失败明细里「最近可用净值日与值」的来源（#1198 PR2 待办可见）。判定顺序与结果
+    不因此改变——多出的只是一次只读查询。
     """
     nominal_date, nav_rule = _snapshot_nav_date_and_rule(db, product, target_date)
     price = db.query(PriceRecord).filter(
@@ -2881,10 +2932,20 @@ def _resolve_snapshot_nav_price(
             failure=None,
         )
 
+    prior = db.query(PriceRecord).filter(
+        PriceRecord.product_code == product.code,
+        PriceRecord.market == product.market,
+        PriceRecord.price_date < nominal_date,
+    ).order_by(PriceRecord.price_date.desc()).first()
+
     base = {
         "nominal_date": nominal_date.isoformat(),
         "product_code": product.code,
         "market": product.market,
+        "prior_price_date": prior.price_date.isoformat() if prior else None,
+        # float 而非 str：`Numeric(10,4)` 在 SQLite 上回落成 Decimal('1.063')、在 MySQL 上是
+        # Decimal('1.0630')，字符串形态随方言漂移；证据字段要跨方言稳定。
+        "prior_unit_price": float(prior.unit_price) if prior else None,
     }
     exception = nav_price_exception_service.get_confirmed(
         db, product.code, product.market, nominal_date
@@ -2901,11 +2962,6 @@ def _resolve_snapshot_nav_price(
             failure={**base, "reason": "no_exception"},
         )
 
-    prior = db.query(PriceRecord).filter(
-        PriceRecord.product_code == product.code,
-        PriceRecord.market == product.market,
-        PriceRecord.price_date < nominal_date,
-    ).order_by(PriceRecord.price_date.desc()).first()
     if prior is None:
         return _NavPriceResolution(
             nominal_date=nominal_date,
@@ -2935,6 +2991,7 @@ def _resolve_snapshot_nav_price(
                 **base,
                 "reason": "stale",
                 "exception_id": exception.id,
+                # PR1 已发布的超限明细键，保留原样；与 base 的 prior_price_date 同值
                 "actual_price_date": prior.price_date.isoformat(),
                 "staleness_trading_days": staleness,
                 "limit": NAV_CARRY_FORWARD_MAX_TRADING_DAYS,
@@ -2951,3 +3008,93 @@ def _resolve_snapshot_nav_price(
         staleness_trading_days=staleness,
         failure=None,
     )
+
+
+def _missing_nav_evidence(db: Session, product, nominal_date: date) -> Dict[str, Any]:
+    """候选证据的本地部分（只读，#1198 PR2）。
+
+    - `has_later_nav`：名义日之后已有净值 → 排除清盘 / 停更（那类形态该产品不会再有净值）。
+    - `sync_lookback_covered`：同步回看窗下界（`market_data_service.resolve_incremental_start_date`
+      单点，#698）不晚于名义日 → 一次成功同步本该回捞到该日，仍无记录即上游本无该日净值；
+      窗口未覆盖则「缺记录」不能作为「上游没有」的证据。窗口下界为 None = 该产品无任何已入库
+      净值、同步不设下界（全量历史语义），按已覆盖计。
+    - `upstream_recheck` 留空由显式 discover 填充：自动编排层不为每个缺价产品发外部请求。
+    """
+    from app.services.market_data_service import resolve_incremental_start_date
+
+    later = db.query(PriceRecord).filter(
+        PriceRecord.product_code == product.code,
+        PriceRecord.market == product.market,
+        PriceRecord.price_date > nominal_date,
+    ).order_by(PriceRecord.price_date.asc()).first()
+    window_start = resolve_incremental_start_date(db, product.code, product.market)
+    return {
+        "next_price_date": later.price_date.isoformat() if later else None,
+        "next_unit_price": float(later.unit_price) if later else None,
+        "has_later_nav": later is not None,
+        "sync_window_start": window_start.isoformat() if window_start else None,
+        "sync_lookback_covered": window_start is None or window_start <= nominal_date,
+        "upstream_recheck": None,
+    }
+
+
+def _build_missing_nav_detail(
+    db: Session,
+    product,
+    target_date: date,
+    resolution: _NavPriceResolution,
+    portfolio_code: str,
+) -> Dict[str, Any]:
+    """MISSING_NAV 结构化明细（#1198 PR2）：待办可见与候选登记共用同一形态。
+
+    原 `missing` 字符串列表逐字保留，本明细是并行的结构化通道；`reason` 区分
+    no_exception / no_prior_price / stale。
+    """
+    failure = resolution.failure or {}
+    return {
+        "portfolio_code": portfolio_code,
+        "target_date": target_date.isoformat(),
+        "product_code": product.code,
+        "market": product.market,
+        "nominal_date": resolution.nominal_date.isoformat(),
+        "nav_rule": resolution.nav_rule,
+        "reason": failure.get("reason"),
+        "prior_price_date": failure.get("prior_price_date"),
+        "prior_unit_price": failure.get("prior_unit_price"),
+        "exception_id": failure.get("exception_id"),
+        "staleness_trading_days": failure.get("staleness_trading_days"),
+        "limit": failure.get("limit"),
+        "evidence": _missing_nav_evidence(db, product, resolution.nominal_date),
+    }
+
+
+def _product_missing_detail(
+    portfolio_code: str, target_date: date, product_code: str, market: str
+) -> Dict[str, Any]:
+    """悬空产品码（#906）的结构化明细：无名义取价日可解析，也不产出候选。"""
+    return {
+        "portfolio_code": portfolio_code,
+        "target_date": target_date.isoformat(),
+        "product_code": product_code,
+        "market": market,
+        "nominal_date": None,
+        "nav_rule": None,
+        "reason": "product_missing",
+        "prior_price_date": None,
+        "prior_unit_price": None,
+        "exception_id": None,
+        "staleness_trading_days": None,
+        "limit": None,
+        "evidence": None,
+    }
+
+
+def collect_missing_nav_details(
+    db: Session, portfolio_code: str, target_date: date
+) -> List[Dict[str, Any]]:
+    """只读扫描该组合该日会阻断快照的缺价结构化明细（不写库、不发外部请求）。
+
+    复用 `_check_price_data_completeness` 这一校验侧实现，不另立第三套产品集合口径。
+    """
+    result = _check_price_data_completeness(db, portfolio_code, target_date)
+    return list((result.get("details") or {}).get("missing_detail") or [])

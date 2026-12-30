@@ -8,7 +8,10 @@ from app.dependencies import get_current_admin, get_current_user
 from app.schemas.nav_price_exception import (
     NavPriceExceptionConfirm,
     NavPriceExceptionCreate,
+    NavPriceExceptionDiscoverRequest,
+    NavPriceExceptionDiscoverResponse,
     NavPriceExceptionResponse,
+    NavPriceExceptionSkipped,
     PaginatedNavPriceExceptionResponse,
 )
 from app.services import nav_price_exception_service
@@ -55,6 +58,27 @@ def create_nav_price_exception(
     db.commit()
     db.refresh(row)
     return row
+
+
+@router.post("/discover", response_model=NavPriceExceptionDiscoverResponse)
+def discover_nav_price_exceptions(
+    payload: NavPriceExceptionDiscoverRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_admin),
+):
+    """显式扫描候选例外并幂等登记（不确认、不生效）。权限：仅 admin。"""
+    result = nav_price_exception_service.discover_candidates(
+        db,
+        portfolio_code=payload.portfolio_code,
+        target_date=payload.target_date,
+        recheck_upstream=payload.recheck_upstream,
+    )
+    db.commit()
+    return NavPriceExceptionDiscoverResponse(
+        scanned=result["scanned"],
+        created=[NavPriceExceptionResponse.model_validate(r) for r in result["created"]],
+        skipped=[NavPriceExceptionSkipped(**s) for s in result["skipped"]],
+    )
 
 
 @router.post("/{exception_id}/confirm", response_model=NavPriceExceptionResponse)

@@ -37,3 +37,16 @@
 - **展示口径**：状态徽章一律经 `getStatusBadgeVariant` + `lib/taskStatus.ts::EXECUTION_STATUS_LABELS`（单点，卡片与执行历史共用，不各写一份）；失败摘要经 `lib/taskStatus.ts::summarizeExecutionError`（首行、首个 ` | ` 段、截断 120 字符、完整原文放 `title` 与展开态），**不消费 `error_stack`**；`records_*` / 时间 / 耗时缺失走 format 函数的 `--` 占位，不在 JSX 手写；自动快照全部关闭时 scope 落中性提示，且只有 `snapshot_generate` 真 `failed` 才附注「可能来自手动/定时空跑」。
 - **深链**：桌面 `/settings?tab=logs&view=executions&task=<code>`、移动 `/m/settings/logs?view=executions&task=<code>`，由 `LogsContent` 的 `initialTab` / `initialTaskCode` 承接（未知任务码回落「全部任务」），`src/proxy.ts` 已保留 query。
 - **验证**：E2E `e2e/task-status-card.spec.ts`（admin 四态/摘要/范围/深链/单次请求/失败态 + viewer 零请求，双端）。
+- **同卡承载的取价例外待办**（#1198 PR2）：卡片底部渲染 `<NavExceptionTodo className="border-t border-border pt-3" />`，契约见 §8。
+
+## 8. 取价例外待办：`NavExceptionTodo`（#1198 PR2）
+
+**取价例外待办 = `components/shared/NavExceptionTodo.tsx`**（双端共享，admin-only）。落点是两个既有位置：首页任务状态卡底部（§7）与设置页日志分区之上（`LogsContent` 顶部），首期不做独立页面。
+
+- **挂载与 admin gate**：**admin gate 在默认导出**（同 §7 的理由——`GET /api/nav-exceptions` 读侧对所有登录用户开放，「viewer 不渲染也不发请求」只能靠这层 gate），取数 hooks 全在内部 `NavExceptionTodoBody`。
+- **取数与缓存口径**：`GET /api/nav-exceptions?status=candidate&page_size=100`（`useNavExceptionCandidates`，键 `queryKeys.navExceptions.candidates`，`staleTime: 0` + `refetchOnWindowFocus: true`、**不轮询**——候选由快照任务编排层与显式 discover 产生，变化低频）；写侧 mutation 失效 `queryKeys.navExceptions.root`。
+- **条件渲染**：无候选即 `return null`（同 `SnapshotCatchupAlert`），首载未落定也不渲染——本区块的「空」就是不存在，不把「还不知道」画成「没有待办」。读侧失败**必须**渲染 `QueryErrorState`，不得落进空态。
+- **一键处置**：主操作「登记为例外并重算」= `POST /nav-exceptions/{id}/confirm`（`reason` 必填，缺依据后端 422 且不产生行）+ `POST /snapshots/generate`（证据里的 `portfolio_code` / `target_date` 单日）。**两步是各自独立的请求**：确认已落库后重算失败**不回滚确认**（例外是估值口径，重算可重试），故失败以 warning toast 回报「例外已登记，重算未完成」，不伪装成整体失败。次操作「驳回」走 `ConfirmDialog` 二次确认（驳回后同一键不再重复产出候选）。
+- **证据文案单点**：`lib/navExceptionTodo.ts`（纯函数，colocated 单测）持有 `buildEvidenceLines` / `describeUpstreamRecheck` / `describeExceptionKey`——两个落点不各写一份；上游复查的分类码在此翻成中文，不上屏内部标识。
+- **已知边界**：不翻页，`page_size=100` 为后端上限，超出时在说明行标注「共 N 条，仅显示前 M 条」。
+- **验证**：目检 `scripts/visual-shot.mjs --scenario nav-exception-todo`（读侧 route mock 造三条证据形态；缺省 `/dashboard`，设置页须按端分跑：桌面 `/settings?tab=logs`、移动 `/m/settings/logs`）。

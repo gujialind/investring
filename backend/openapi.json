@@ -8955,6 +8955,53 @@
         }
       }
     },
+    "/api/nav-exceptions/discover": {
+      "post": {
+        "tags": [
+          "取价例外"
+        ],
+        "summary": "Discover Nav Price Exceptions",
+        "description": "显式扫描候选例外并幂等登记（不确认、不生效）。权限：仅 admin。",
+        "operationId": "discover_nav_price_exceptions_api_nav_exceptions_discover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NavPriceExceptionDiscoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavPriceExceptionDiscoverResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/nav-exceptions/{exception_id}/confirm": {
       "post": {
         "tags": [
@@ -13331,6 +13378,60 @@
         "title": "NavPriceExceptionCreate",
         "description": "人工登记（`source=manual`、`status=confirmed`）。\n\n依据是否为空由 service 收口（`INVALID_PARAM`），不在此重复校验。"
       },
+      "NavPriceExceptionDiscoverRequest": {
+        "properties": {
+          "portfolio_code": {
+            "type": "string",
+            "title": "Portfolio Code"
+          },
+          "target_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Target Date"
+          },
+          "recheck_upstream": {
+            "type": "boolean",
+            "title": "Recheck Upstream",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "portfolio_code",
+          "target_date"
+        ],
+        "title": "NavPriceExceptionDiscoverRequest",
+        "description": "显式扫描候选（#1198 PR2）：按组合 + 日期找出缺价并幂等登记。"
+      },
+      "NavPriceExceptionDiscoverResponse": {
+        "properties": {
+          "scanned": {
+            "type": "integer",
+            "title": "Scanned"
+          },
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/NavPriceExceptionResponse"
+            },
+            "type": "array",
+            "title": "Created"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/NavPriceExceptionSkipped"
+            },
+            "type": "array",
+            "title": "Skipped"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scanned",
+          "created",
+          "skipped"
+        ],
+        "title": "NavPriceExceptionDiscoverResponse"
+      },
       "NavPriceExceptionResponse": {
         "properties": {
           "id": {
@@ -13466,6 +13567,41 @@
           "source"
         ],
         "title": "NavPriceExceptionResponse"
+      },
+      "NavPriceExceptionSkipped": {
+        "properties": {
+          "exception_id": {
+            "type": "integer",
+            "title": "Exception Id"
+          },
+          "product_code": {
+            "type": "string",
+            "title": "Product Code"
+          },
+          "market": {
+            "type": "string",
+            "title": "Market"
+          },
+          "price_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Price Date"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "exception_id",
+          "product_code",
+          "market",
+          "price_date",
+          "status"
+        ],
+        "title": "NavPriceExceptionSkipped",
+        "description": "幂等跳过的既有行：同键已存在（任何状态），自动发现不改写。"
       },
       "NotificationResponse": {
         "properties": {
@@ -20111,6 +20247,18 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
           }
         },
         "type": "object",

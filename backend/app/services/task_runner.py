@@ -330,6 +330,25 @@ def _route_auto_confirm_results(
     )
 
 
+def _register_nav_exception_candidates(db: Session, missing_detail: list) -> None:
+    """快照任务编排层登记候选（#1198 PR2）：结构化缺价明细 → 幂等写 `candidate` 行。
+
+    登记失败只记 WARNING、不外抛：快照本身已响亮失败，候选登记是「下次有人能看见并处置」
+    的便利，不该把任务终态从 partial_success 变成 failed。
+    """
+    from app.services import nav_price_exception_service
+
+    try:
+        created, skipped = nav_price_exception_service.register_candidates(db, missing_detail)
+        db.commit()
+        logger.info(
+            "取价例外候选登记: 新增 %d 条、幂等跳过 %d 条", len(created), len(skipped)
+        )
+    except Exception as e:  # noqa: BLE001 —— 见 docstring
+        db.rollback()
+        logger.warning("取价例外候选登记失败（不影响快照任务终态）: %s", e)
+
+
 def _generate_snapshots_for_date(db: Session, target_date) -> dict:
     """为开启自动快照的活跃组合逐日补齐快照：从每组合最新快照日之后首个交易日起，
     逐交易日 generate + auto_confirm，直到 target_date（含）。
@@ -475,6 +494,12 @@ def _generate_snapshots_for_date(db: Session, target_date) -> dict:
                     "code": code,
                     "error": str(e),
                 })
+                # #1198 PR2：缺净值的结构化明细登记为候选例外（幂等、不确认、不生效），
+                # 供待办可见与一键处置；自动路径不发上游复查请求。
+                if code == "MISSING_NAV":
+                    missing_detail = (getattr(e, "details", None) or {}).get("missing_detail")
+                    if missing_detail:
+                        _register_nav_exception_candidates(db, missing_detail)
                 break
             nxt = try_get_next_trading_day(db, current, days=1)
             if nxt is None:

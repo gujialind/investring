@@ -59,8 +59,9 @@ RATCHET_STEP = "Assert lcov data source (PR)"
 ATTRIBUTION_STEP = "Warn on attribution gap (PR)"
 SUMMARY_STEP = "Append diff coverage summary"
 
-#: 分母下限的高水位（2026-12-28 实测：`include ∖ exclude` 命中 19 个文件，
-#: #1194 新增 src/lib/taskStatus.ts 入分母；上一次的 18 来自 2026-12-11 实测、由
+#: 分母下限的高水位（2026-12-30 实测：`include ∖ exclude` 命中 20 个文件，
+#: #1198 PR2 新增 src/lib/navExceptionTodo.ts 入分母；上一次的 19 来自 2026-12-28 实测、由
+#: #1194 新增 src/lib/taskStatus.ts 抬到；再往前 18 来自 2026-12-11 实测、由
 #: #1078 新增 src/lib/returnPeriods.ts 抬到；再往前 17 来自 #994 新增
 #: src/lib/subscriptionDedupe.ts（#995 泛化重命名为 src/lib/dedupeRetry.ts，文件数
 #: 不变），16 来自 #944 的 src/lib/draftFilter.ts，15 来自 #943 的
@@ -68,7 +69,7 @@ SUMMARY_STEP = "Append diff coverage summary"
 #: #725 的 src/lib/cashFlows.ts）。只升不降，
 #: 口径与 frontend/AGENTS.md §3、ci.yml 的 LCOV_SF_MIN 一致；下调这个数就是放松门禁，
 #: 必须在 PR 里被显式讨论。
-SF_MIN_HIGH_WATER = 19
+SF_MIN_HIGH_WATER = 20
 #: ci.yml 里的运行时下限常量名（与测试共享同一语义，两侧各自出现一次是刻意的：
 #: 一处在 CI 里判、一处在 review 时判，任何一处被删都有另一处兜）。
 SF_MIN_PATTERN = re.compile(r"LCOV_SF_MIN=(\d+)")
@@ -488,11 +489,11 @@ class TestAttributionAssertion:
 class TestDenominatorRatchet:
     def test_compliant_template_is_compliant(self):
         assert ratchet_problems([
-            "LCOV_SF_MIN=19",
+            "LCOV_SF_MIN=20",
             "if [ \"${sf}\" -lt \"${LCOV_SF_MIN}\" ]; then",
             "echo \"::error::lcov 只描述了 ${sf} 个\"",
             "exit 1",
-        ], denominator_size=19) == []
+        ], denominator_size=20) == []
 
     def test_real_step_is_compliant(self, ratchet_lines, vitest_config):
         problems = ratchet_problems(ratchet_lines, len(denominator_files(vitest_config)))

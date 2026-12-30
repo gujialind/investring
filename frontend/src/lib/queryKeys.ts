@@ -184,4 +184,9 @@ export const queryKeys = {
     flows: (code: string, params?: unknown) => ["ledger", code, "flows", params] as const,
     totals: (code: string, asOfDate?: string) => ["ledger", code, "totals", asOfDate ?? null] as const,
   },
+  // 取价例外待办（#1198 PR2）：候选由快照任务编排层与显式 discover 产生，写侧 mutation 失效整段。
+  navExceptions: {
+    root: ["nav-exceptions"] as const,
+    candidates: () => ["nav-exceptions", "candidates"] as const,
+  },
 };
