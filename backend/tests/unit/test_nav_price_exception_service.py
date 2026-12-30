@@ -150,6 +150,15 @@ class TestStateTransitions:
         again = svc.confirm(test_db, row.id, reason="新依据", source_ref="https://example.com/new")
         assert again.source_ref == "https://example.com/new"
 
+    def test_confirm_empty_source_ref_clears(self, test_db, product):
+        """三态口径钉死：省略保留原值、显式空串清空（显式 null 由 router 拒 422）"""
+        row = _add_candidate(test_db, product)
+        row.source_ref = "https://example.com/old"
+        test_db.flush()
+
+        confirmed = svc.confirm(test_db, row.id, reason="依据", source_ref="")
+        assert confirmed.source_ref is None
+
     def test_reject_only_from_candidate(self, test_db, product):
         row = _create(test_db, product)
 

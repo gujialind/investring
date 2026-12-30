@@ -230,8 +230,8 @@ def confirm(
 ) -> NavPriceException:
     """人工确认生效：`candidate` 正常确认；`rejected` / `revoked` 为重新登记同一日。
 
-    `source_ref` 省略（None）时保留原值：依据出处只随登记/重新确认更新，不提供清空
-    路径（撤销例外即失效）。
+    `source_ref` 三态：**省略**（None）保留原值；**显式空串**归一为不填即清空
+    （`_require_source_ref`）；**显式 null** 由 router 的 `reject_explicit_nulls` 拒 422。
     """
     row = get_by_id(db, exception_id)
     _require_status(row, {STATUS_CANDIDATE, STATUS_REJECTED, STATUS_REVOKED}, "确认")

@@ -9,7 +9,8 @@ class NavPriceException(Base):
     """产品级非披露日取价例外（#1198）。
 
     键是**名义取价日** `price_date`：命中已确认例外时，快照取价沿用该日之前最近一个
-    已入库净值，实际取价日由解析层算出并落在 `portfolio_position.actual_price_date`。
+    已入库净值，实际取价日由解析层算出并落在 `portfolio_position.actual_price_date`
+    （仅沿用行；真实净值行留空）。
     沿用值永不写入 `price_record`（#701「缺价只有一种形态」）。
     """
 
