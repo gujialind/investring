@@ -35,6 +35,7 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useCreateTrade } from "@/hooks/useTrade";
 import LoadingState from "@/components/shared/LoadingState";
 import QueryErrorState from "@/components/shared/QueryErrorState";
+import CarryForwardMark from "@/components/shared/CarryForwardMark";
 import CashTransferDialog from "@/components/shared/dialogs/CashTransferDialog";
 import CashTransferListDialog from "@/components/shared/dialogs/CashTransferListDialog";
 import CashMarketValueUpdateDialog from "@/components/shared/dialogs/CashMarketValueUpdateDialog";
@@ -374,6 +375,11 @@ export default function PositionsPage() {
                     </TableCell>
                     <TableCell className="number-cell">
                       {formatNav(position.unit_price)}
+                      {position.carried_forward && (
+                        <div className="mt-1">
+                          <CarryForwardMark actualPriceDate={position.actual_price_date} />
+                        </div>
+                      )}
                     </TableCell>
                     <TableCell className="number-cell">
                       {formatCurrency(position.market_value)}

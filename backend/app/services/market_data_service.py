@@ -22,6 +22,7 @@ from app.models.price_record import PriceRecord
 from app.models.product import Product
 from app.models.trading_calendar import TradingCalendar
 from app.services.exceptions import BusinessError, NotFoundError
+from app.services.nav_price_exception_service import list_confirmed_dates
 from app.services.trading_utils import SSE_EXCHANGE, exchange_for_market
 from app.services.tushare_client import get_fund_daily, get_fund_nav, TushareAPIError
 from app.utils.business_time import business_today, business_yesterday
@@ -879,7 +880,14 @@ def get_nav_coverage(
     校验区间内净值同步覆盖情况
 
     以交易日历（is_open=true）为基准，与 price_record 已有日期做集合差，
-    单次聚合查询，不逐日循环。coverage 在区间无交易日时为 None。
+    单次聚合查询，不逐日循环。coverage 在分母为 0 时为 None（区间无交易日，
+    或区间内交易日全部被例外排除）。
+
+    已确认的产品级非披露日例外（#1198）从缺口与分母一并排除并单列：这类日期按合同
+    本就无净值，留在 `missing_dates` 会被读成同步缺口、留在分母里则覆盖率永远到不了
+    100%。只排除「例外已确认 **且** 该日仍无 price_record」的日期——真实净值优先，
+    上游补出该日净值后该例外日不再被排除。排除后仍满足
+    `synced_days + len(missing_dates) == total_trading_days`。
     """
     product = db.query(Product).filter(
         and_(Product.code == product_code, Product.market == market)
@@ -912,10 +920,17 @@ def get_nav_coverage(
             PriceRecord.price_date <= end_date,
         ).all()
     }
+    # 只排除落在盘点分母内（SSE 交易日）且该日仍无净值的已确认例外日（#1198 PR3）
+    registered_dates = list_confirmed_dates(
+        db, product_code, market, start_date, end_date
+    )
+    excluded = (registered_dates & trading_days) - synced_dates
 
-    missing = sorted(trading_days - synced_dates)
-    total = len(trading_days)
-    synced = total - len(missing)
+    missing = sorted(trading_days - synced_dates - excluded)
+    total = len(trading_days) - len(excluded)
+    # 排除只作用于缺口与分母两侧，已同步日数不受影响；按集合算与 `total - len(missing)` 同值，
+    # 但不依赖「被排除日必是缺口」这层隐含前提
+    synced = len(trading_days & synced_dates)
     return {
         "product_code": product_code,
         "market": market,
@@ -925,6 +940,7 @@ def get_nav_coverage(
         "synced_days": synced,
         "coverage": round(synced / total, 4) if total > 0 else None,
         "missing_dates": [d.isoformat() for d in missing],
+        "registered_non_disclosure_dates": [d.isoformat() for d in sorted(excluded)],
     }
 
 

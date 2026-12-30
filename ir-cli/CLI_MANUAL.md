@@ -1048,12 +1048,20 @@ ir market nav-coverage <PRODUCT_CODE> <MARKET> --start-date YYYY-MM-DD [--end-da
     "total_trading_days": 5,
     "synced_days": 4,
     "coverage": 0.8,
-    "missing_dates": ["2025-01-08"]
+    "missing_dates": ["2025-01-08"],
+    "registered_non_disclosure_dates": []
   }
 }
 ```
 
 > `coverage` = `synced_days / total_trading_days`；区间内无交易日时为 `null`。
+>
+> `registered_non_disclosure_dates`（#1198）：该产品已确认的**产品级非披露日取价例外**中，
+> 落在本区间、落在盘点分母内（SSE 交易日）且该日仍无净值的日期——这些日期已同时从
+> `missing_dates` 与 `total_trading_days` 中扣除，故恒满足
+> `synced_days + len(missing_dates) == total_trading_days`；无例外时为空列表。
+> 例外日已有净值的不排除也不列出（真实净值优先），候选 / 已驳回 / 已撤销的例外不生效，
+> 未登记的缺口照报。
 
 #### `ir market sync`
 

@@ -16,7 +16,7 @@
 service 层只抛领域异常，不 commit。
 """
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -124,6 +124,27 @@ def get_confirmed(
         NavPriceException.status == STATUS_CONFIRMED,
         NavPriceException.treatment == TREATMENT_CARRY_FORWARD,
     ).first()
+
+
+def list_confirmed_dates(
+    db: Session, product_code: str, market: str, start_date: date, end_date: date
+) -> Set[date]:
+    """覆盖盘点消费入口（#1198 PR3）：区间内已确认且 treatment 可生效的名义取价日。
+
+    与 `get_confirmed` 同判据（status + treatment 双过滤），只是把单日等值换成区间：
+    「哪些日期允许沿用」只有这一处定义，盘点与取价解析不得各判一次。
+    """
+    return {
+        row[0]
+        for row in db.query(NavPriceException.price_date).filter(
+            NavPriceException.product_code == product_code,
+            NavPriceException.market == market,
+            NavPriceException.price_date >= start_date,
+            NavPriceException.price_date <= end_date,
+            NavPriceException.status == STATUS_CONFIRMED,
+            NavPriceException.treatment == TREATMENT_CARRY_FORWARD,
+        ).all()
+    }
 
 
 def get_by_id(db: Session, exception_id: int) -> NavPriceException:

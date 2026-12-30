@@ -2,6 +2,7 @@
 
 import { Card, CardContent } from "@/components/ui/card";
 import { formatCurrency, formatNav, formatProductCodeLabel, formatReturnRate, formatSharesUnit, getReturnColorClass } from "@/lib/utils";
+import CarryForwardMark from "@/components/shared/CarryForwardMark";
 
 interface PositionCardProps {
   productCode: string;
@@ -15,6 +16,10 @@ interface PositionCardProps {
   marketValue?: number;
   profitLoss?: number;
   profitLossPercent?: number;
+  /** #1198：价格沿用名义取价日之前最近已入库净值时为 true */
+  carriedForward?: boolean;
+  /** #1198：被沿用的实际取价日（仅沿用行非空） */
+  actualPriceDate?: string | null;
   onClick?: () => void;
 }
 
@@ -29,6 +34,8 @@ export default function PositionCard({
   marketValue,
   profitLoss,
   profitLossPercent,
+  carriedForward,
+  actualPriceDate,
   onClick,
 }: PositionCardProps) {
   // #705 展示用显示码；港互认双码并列（onClick 跳转仍由调用方用原始码）
@@ -79,6 +86,14 @@ export default function PositionCard({
             <>
               <span className="text-muted-foreground">市值</span>
               <span className="number-cell font-medium">{formatCurrency(marketValue)}</span>
+            </>
+          )}
+          {carriedForward && (
+            <>
+              <span className="text-muted-foreground">实际取价日</span>
+              <span className="number-cell">
+                <CarryForwardMark actualPriceDate={actualPriceDate} />
+              </span>
             </>
           )}
         </div>

@@ -66,7 +66,7 @@ WHITELIST: dict[tuple[str, str], str] = {
         "同路径三形态：dry_run 预览（dry_run/count/snapshot_dates）、无快照可删、实际删除（+details 明细）",
     # ---- 计算/派生型：service 即席拼装的 dict，无对应 schema ----
     ("GET", "/api/market-data/products/{code}/{market}/nav-coverage"):
-        "覆盖率计算结果 dict（8 个固定键，仅 coverage 可空），无对应 schema、未收口",
+        "覆盖率计算结果 dict（9 个固定键，仅 coverage 可空），无对应 schema、未收口",
     ("POST", "/api/market-data/products/{code}/{market}/sync-price-data"):
         "同步结果 dict（success/message/synced_count/source 四键）；失败分支走 400/404/500 抛出",
     ("POST", "/api/market-data/products/{code}/{market}/sync-history"):

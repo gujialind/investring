@@ -73,7 +73,7 @@ const DEFAULT_PATHS = [
   portfolioPath(E2E_ACTIVE, 'subscriptions'),
   portfolioPath(E2E_ACTIVE, 'share-change-events'),
 ];
-const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio', 'task-status-card', 'nav-exception-todo'];
+const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio', 'task-status-card', 'nav-exception-todo', 'carry-forward-mark'];
 // 停更态目检夹具组合 code（scenario 造数与默认路径单点持有，防漂移，L2 r2）
 const CATCHUP_FIXTURE_CODE = 'VIS906STALE';
 const INFO_TIP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
@@ -167,6 +167,9 @@ if (opts.scenario === 'task-status-card') {
 }
 if (opts.scenario === 'nav-exception-todo' && !pathsExplicit) {
   opts.paths = ['/dashboard'];
+}
+if (opts.scenario === 'carry-forward-mark' && !pathsExplicit) {
+  opts.paths = [portfolioPath(E2E_ACTIVE, 'positions')];
 }
 if (opts.scenario === 'ledger-portfolio') {
   if (pathsExplicit) console.warn(`scenario ledger-portfolio 忽略 --path，统一截 ${portfolioPath(LEDGER_FIXTURE_CODE)}`);
@@ -568,6 +571,36 @@ async function runScenario(page, scenario, device) {
     await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
     await page.getByTestId('nav-exception-todo').waitFor({ state: 'visible', timeout: 15_000 });
     await page.getByTestId('nav-exception-candidate').first().waitFor({ state: 'visible', timeout: 15_000 });
+    return { close: async () => {} }; // 页面态而非浮层，无需收口
+  }
+  if (scenario === 'carry-forward-mark') {
+    // #1198 PR3：沿用标记只在 carried_forward 为真的持仓行渲染，种子组合没有这类行，
+    // 故用 route mock 造两行——一行沿用、一行正常——供双端目检标记排版与窄列挤压。
+    const rows = [
+      {
+        id: 1, portfolio_code: E2E_ACTIVE, product_code: '007204.OF', display_code: '007204',
+        product_name: '银华美元债精选债券(QDII)A', market: 'CN_OTC', platform_code: 'PLAT_A',
+        shares: 10000, cost_price: 1.05, unit_price: 1.063, market_value: 10630,
+        profit_loss: 130, profit_loss_percent: 1.24, snapshot_date: '2026-12-28',
+        carried_forward: true, actual_price_date: '2026-12-24',
+      },
+      {
+        id: 2, portfolio_code: E2E_ACTIVE, product_code: '004419.OF', display_code: '004419',
+        product_name: '汇添富美元债', market: 'CN_OTC', platform_code: 'PLAT_A',
+        shares: 8000, cost_price: 1.0, unit_price: 1.0151, market_value: 8120.8,
+        profit_loss: 120.8, profit_loss_percent: 1.51, snapshot_date: '2026-12-28',
+        carried_forward: false, actual_price_date: null,
+      },
+    ];
+    await page.route(
+      (url) => url.pathname === '/api/positions',
+      (route) => route.fulfill({
+        json: { items: rows, total: rows.length, page: 1, page_size: 20 },
+      }),
+    );
+    // 主循环已先按 --path 导航过（此时还没装 mock），装好后重进一次
+    await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('carry-forward-mark').first().waitFor({ state: 'visible', timeout: 15_000 });
     return { close: async () => {} }; // 页面态而非浮层，无需收口
   }
   if (scenario === 'investor-reset-password') {
