@@ -282,3 +282,105 @@ class TestDiscoverEndpoint:
         assert again.json()["created"] == []
         assert again.json()["skipped"][0]["status"] == "rejected"
         assert test_db.query(NavPriceException).count() == 1
+
+
+class TestRaisePathDetailsShape:
+    """L2 S1：两条 MISSING_NAV 抛出路径的 details 键集合必须相同。
+
+    预校验（`generate_daily_snapshots` 的 `all(check_type == "price_data")` 分支）与生成
+    （`_generate_portfolio_position`）都抛 `MISSING_NAV`，消费方不得按路径分支才能读到
+    `portfolio_code` / `target_date`；路径本身由 `message` 区分。
+    """
+
+    def test_both_paths_share_details_keys(self, test_db, monkeypatch):
+        port, product = _make_blocked_portfolio(test_db, "DISC_KEYS")
+
+        with pytest.raises(BusinessError) as precheck_exc:
+            generate_daily_snapshots(test_db, port.code, TARGET)
+
+        # 预校验放行，走到 `_generate_portfolio_position` 的抛出路径（该函数自建持仓，
+        # 与校验侧产品集合口径不同源，故此处不靠造口径差异，直接隔离被测分支）
+        monkeypatch.setattr(
+            "app.services.snapshot_service.validate_snapshot_dependencies",
+            lambda *args, **kwargs: [
+                {"check_type": "price_data", "status": "passed", "message": "净值数据完整"}
+            ],
+        )
+        with pytest.raises(BusinessError) as generate_exc:
+            generate_daily_snapshots(test_db, port.code, TARGET)
+
+        assert precheck_exc.value.code == "MISSING_NAV"
+        assert generate_exc.value.code == "MISSING_NAV"
+        assert set(precheck_exc.value.details) == set(generate_exc.value.details)
+        assert set(precheck_exc.value.details) == {
+            "portfolio_code", "target_date", "missing", "missing_detail",
+        }
+        for details in (precheck_exc.value.details, generate_exc.value.details):
+            assert details["portfolio_code"] == port.code
+            assert details["target_date"] == TARGET.isoformat()
+            assert details["missing"] == [
+                f"{product.code}({product.market}) [T-1={NOMINAL.isoformat()}]"
+            ]
+            assert details["missing_detail"][0]["nominal_date"] == NOMINAL.isoformat()
+
+
+class TestDiscoverUpstreamRecheck:
+    """L2 S2：`recheck_upstream=true` 的端到端 wiring——请求 → 逐条复查 → 展平进 evidence。
+
+    单测只覆盖 `recheck_nav_on_date` 函数本身；本组钉住「显式复查真的落到候选证据上」，
+    避免 wiring 断裂时静默退化成「上游复查：未执行」而 admin 以为已复查过。
+    """
+
+    def test_recheck_upstream_lands_in_evidence(
+        self, client, admin_headers, test_db, monkeypatch
+    ):
+        port, product = _make_blocked_portfolio(test_db, "DISC_RECHECK")
+        sentinel = {
+            "checked": True, "has_nav": False, "data_source": "tushare", "error": None,
+        }
+        calls = []
+
+        def _fake_recheck(code, market, data_source, target_date):
+            calls.append((code, market, data_source, target_date))
+            return sentinel
+
+        monkeypatch.setattr(
+            "app.services.data_source_probe.recheck_nav_on_date", _fake_recheck
+        )
+
+        resp = client.post(
+            f"{BASE}/discover",
+            json={
+                "portfolio_code": port.code,
+                "target_date": TARGET.isoformat(),
+                "recheck_upstream": True,
+            },
+            headers=admin_headers,
+        )
+
+        assert resp.status_code == 200, resp.json()
+        assert calls == [
+            (product.code, product.market, product.data_source, NOMINAL)
+        ]
+        assert resp.json()["created"][0]["evidence"]["upstream_recheck"] == sentinel
+
+    def test_default_does_not_touch_upstream(
+        self, client, admin_headers, test_db, monkeypatch
+    ):
+        """缺省（不复查）不得发起上游请求——外部依赖不进自动与缺省路径。"""
+        port, _ = _make_blocked_portfolio(test_db, "DISC_NOCHECK")
+        calls = []
+        monkeypatch.setattr(
+            "app.services.data_source_probe.recheck_nav_on_date",
+            lambda *args, **kwargs: calls.append(args) or {},
+        )
+
+        resp = client.post(
+            f"{BASE}/discover",
+            json={"portfolio_code": port.code, "target_date": TARGET.isoformat()},
+            headers=admin_headers,
+        )
+
+        assert resp.status_code == 200, resp.json()
+        assert calls == []
+        assert resp.json()["created"][0]["evidence"]["upstream_recheck"] is None

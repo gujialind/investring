@@ -359,17 +359,21 @@ def generate_daily_snapshots(
                 for v in failed_checks
                 for item in (v.get("details") or {}).get("missing", [])
             ]
-            details: Dict[str, Any] = {}
-            if missing:
-                details["missing"] = missing
-            if missing_detail:
-                details["missing_detail"] = missing_detail
+            # 与 `_generate_portfolio_position` 的抛出路径**键集合一致**（L2 S1）：两条路径的
+            # details 形状必须相同，否则消费方要按路径分支才能读 portfolio_code / target_date。
+            # 路径本身仍由 message 区分（预校验「依赖数据校验失败」/ 生成「快照生成失败」）。
+            details: Dict[str, Any] = {
+                "portfolio_code": portfolio_code,
+                "target_date": target_date.isoformat(),
+                "missing": missing,
+                "missing_detail": missing_detail,
+            }
             if rejected:
                 details["carry_forward_rejected"] = rejected
             raise BusinessError(
                 code="MISSING_NAV",
                 message=f"依赖数据校验失败: {error_messages}",
-                details=details or None,
+                details=details,
             )
         raise ValueError(f"依赖数据校验失败: {error_messages}")
     

@@ -12,7 +12,7 @@ from app.constants.audit_actions import (
 from app.models import AuditLog, NavPriceException
 from app.services import nav_price_exception_service as svc
 from app.services.exceptions import BusinessError, NotFoundError
-from tests.factories import create_product
+from tests.factories import create_portfolio, create_product
 
 PRICE_DATE = date(2025, 6, 9)
 
@@ -334,3 +334,60 @@ class TestRegisterCandidates:
 
         assert created == [] and skipped == []
         assert test_db.query(NavPriceException).count() == 0
+
+
+class TestDiscoverUpstreamRecheckScope:
+    """L2 S2：`recheck_upstream` 的复查范围——`product_missing` 明细不产出候选也不复查。"""
+
+    def test_product_missing_detail_is_not_rechecked(self, test_db, product, monkeypatch):
+        port = create_portfolio(test_db, code="DISC_PM", status="active")
+        calls = []
+        monkeypatch.setattr(
+            "app.services.snapshot_service.collect_missing_nav_details",
+            lambda *args, **kwargs: [
+                {
+                    "portfolio_code": port.code,
+                    "target_date": "2025-06-10",
+                    "product_code": "GONE.OF",
+                    "market": "CN_OTC",
+                    "nominal_date": None,
+                    "nav_rule": None,
+                    "reason": "product_missing",
+                    "evidence": None,
+                },
+                {
+                    "portfolio_code": port.code,
+                    "target_date": "2025-06-10",
+                    "product_code": product.code,
+                    "market": product.market,
+                    "nominal_date": PRICE_DATE.isoformat(),
+                    "nav_rule": "T-1",
+                    "reason": "no_exception",
+                    "evidence": {},
+                },
+            ],
+        )
+        monkeypatch.setattr(
+            "app.services.data_source_probe.recheck_nav_on_date",
+            lambda *args, **kwargs: calls.append(args) or {"checked": True},
+        )
+
+        result = svc.discover_candidates(
+            test_db,
+            portfolio_code=port.code,
+            target_date=date(2025, 6, 10),
+            recheck_upstream=True,
+        )
+
+        # 悬空产品码明细既不产出候选、也不发起上游复查（其 evidence 为 None）
+        assert len(calls) == 1
+        assert calls[0][0] == product.code
+        assert result["scanned"] == 2
+        assert [row.product_code for row in result["created"]] == [product.code]
+
+    def test_unknown_portfolio_rejected(self, test_db):
+        with pytest.raises(NotFoundError) as exc:
+            svc.discover_candidates(
+                test_db, portfolio_code="NOPE", target_date=date(2025, 6, 10)
+            )
+        assert exc.value.code == "NOT_FOUND"

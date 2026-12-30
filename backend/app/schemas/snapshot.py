@@ -70,7 +70,8 @@ class ValidationCheckResult(BaseModel):
     status: str  # "passed", "failed", "warning"
     message: str
     # #1198 PR2：price_data 失败时带结构化缺价明细（missing_detail）与例外超限明细
-    # （carry_forward_rejected）；其余检查项与通过态不带该键。
+    # （carry_forward_rejected）；其余检查项与通过态序列化为 `details: null`
+    # （Pydantic v2 默认不排除 None，刻意不加 response_model_exclude_none）。
     details: Optional[Dict[str, Any]] = None
 
 

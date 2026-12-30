@@ -10,13 +10,13 @@ import type { NavPriceException } from "@/types/nav-exception";
  * 取价例外候选待办（#1198 PR2）：只取 `candidate`，不翻页。
  *
  * 候选由快照任务编排层与显式 `discover` 产生，变化低频，故不轮询；窗口焦点重取 +
- * 写侧 mutation 失效即可。`enabled` 由调用方的 admin gate 传入——viewer 不发请求。
+ * 写侧 mutation 失效即可。admin gate 在 `NavExceptionTodo` 默认导出——本 hook 只在该
+ * gate 内挂载，viewer 走不到这里。
  */
-export function useNavExceptionCandidates(enabled = true) {
+export function useNavExceptionCandidates() {
   return useQuery({
     queryKey: queryKeys.navExceptions.candidates(),
     queryFn: () => navExceptionApi.list({ status: "candidate", page: 1, page_size: 100 }),
-    enabled,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });

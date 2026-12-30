@@ -1976,6 +1976,8 @@ ir nav-exception discover --portfolio-code <组合> --target-date YYYY-MM-DD [--
 | `--recheck-upstream` | 否 | 对每条明细补一次上游复查（外部请求，慢）；缺省只写本地证据 |
 | `--json` | 否 | 完整 JSON 请求体，优先于逐项参数 |
 
+> `--target-date` 应取该组合最新快照日之后的下一个交易日：扫描按**当前持仓**判定缺价，而名义取价日按 `--target-date` 解析。填历史日期会用今天的持仓去对旧日期的净值，产出的候选与当时的持仓不符。
+
 #### `ir nav-exception create`
 
 人工登记产品级非披露日例外（登记即生效）。
