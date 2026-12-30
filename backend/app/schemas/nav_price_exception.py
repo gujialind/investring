@@ -24,6 +24,24 @@ class NavPriceExceptionConfirm(BaseModel):
     source_ref: Optional[str] = None
 
 
+class NavPriceExceptionDiscoverRequest(BaseModel):
+    """显式扫描候选（#1198 PR2）：按组合 + 日期找出缺价并幂等登记。"""
+
+    portfolio_code: str
+    target_date: date
+    recheck_upstream: bool = False
+
+
+class NavPriceExceptionSkipped(BaseModel):
+    """幂等跳过的既有行：同键已存在（任何状态），自动发现不改写。"""
+
+    exception_id: int
+    product_code: str
+    market: str
+    price_date: date
+    status: str
+
+
 class NavPriceExceptionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -49,3 +67,9 @@ class PaginatedNavPriceExceptionResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class NavPriceExceptionDiscoverResponse(BaseModel):
+    scanned: int
+    created: List[NavPriceExceptionResponse]
+    skipped: List[NavPriceExceptionSkipped]

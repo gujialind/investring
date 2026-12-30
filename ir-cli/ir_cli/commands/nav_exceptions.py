@@ -34,6 +34,40 @@ def list_exceptions(
     )
 
 
+@app.command("discover")
+def discover_exceptions(
+    portfolio_code: Optional[str] = typer.Option(
+        None, "--portfolio-code", help="组合代码(必填)",
+    ),
+    target_date: Optional[str] = typer.Option(
+        None, "--target-date", help="目标快照日 YYYY-MM-DD(必填)",
+    ),
+    recheck_upstream: bool = typer.Option(
+        False, "--recheck-upstream",
+        help="对每条明细补一次上游复查（外部请求，慢）",
+    ),
+    json_body: Optional[str] = typer.Option(
+        None, "--json", help="完整 JSON 请求体，优先于逐项参数",
+    ),
+):
+    """显式扫描候选例外并幂等登记（不确认、不生效）
+
+    \b
+    示例:
+      ir nav-exception discover --portfolio-code PORT005 --target-date 2026-12-28
+    """
+    client = APIClient.from_config()
+    body = resolve_body(
+        json_body,
+        required=("portfolio_code", "target_date"),
+        portfolio_code=portfolio_code,
+        target_date=target_date,
+        recheck_upstream=recheck_upstream,
+    )
+    result = client.post("/api/nav-exceptions/discover", json_data=body)
+    success(data=result["data"])
+
+
 @app.command("create")
 def create_exception(
     product_code: Optional[str] = typer.Option(None, "--product-code", help="产品代码(必填)"),

@@ -86,7 +86,7 @@ ERROR 并落一条 `system_error_log`，绝不静默）。
 事件、快照 generate / recalculate / delete（含级联回退）、现金更新（`manual_market_value` 的 create/update/delete，创建/修改载荷 `new_value` 含提交时参照 `reference_cash`；`computed_value` 已退役 #976）、代理 API Key 创建/撤销（#797），
 以及**产品数据源实际变更**（#880 单只 / #882 批量逐产品，`resource_type=product`、`action=update`，diff-only 记 old/new `data_source`；换源影响估值与分红检测，属高风险配置变更。批量不新增专用 action，逐产品行与单只同形；批量关联经 job 台账 `params["results"]` 的 old_source 清单，审计载荷不加 batch_job_id——audit_log 无 details 列，保持 diff-only 单一形状；批量后台执行体 actor 恒 SYSTEM）、
 **分红方式配置写入**（#887，`resource_type=dividend_config`、`action=create/update/delete`，载荷键四元组 + old/new method + effective_from + source；default 提升替换记 update，配置驱动分红落地属高风险配置变更）、
-**产品级非披露日取价例外写入**（#1198，`resource_type=nav_price_exception`、`action=create/confirm/reject/revoke`，载荷含 product_code / market / price_date / treatment / status / source / reason / source_ref，状态流转记 old/new；例外决定快照估值是否沿用最近已入库净值，属高风险配置变更）、
+**产品级非披露日取价例外写入**（#1198，`resource_type=nav_price_exception`、`action=create/confirm/reject/revoke`，载荷含 product_code / market / price_date / treatment / status / source / reason / source_ref，状态流转记 old/new；例外决定快照估值是否沿用最近已入库净值，属高风险配置变更；PR2 起候选自动发现同样埋 `create`，后台编排层无请求上下文时 actor 落 SYSTEM 哨兵）、
 **管理员重置他人密码**（#893，`resource_type=investor`、`action=reset_password`，载荷不含密码；自助改密不埋）。
 **批量产品分类实际变更**同样必埋（#942，`resource_type=product`、`action=update`，逐产品仅记录实际变化的五维 old/new；同值不记，actor 为当前请求用户，审计随整批分类事务提交或回滚，不沿用数据源后台任务的 SYSTEM / checkpoint 口径）。
 成功预览只记访问日志，不产生业务审计或业务写入。

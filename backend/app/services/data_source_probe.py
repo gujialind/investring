@@ -202,6 +202,51 @@ def probe_data_source(db, code, market, data_source):
     )
 
 
+def recheck_nav_on_date(code, market, data_source, target_date):
+    """上游复查某日是否有合格净值（只读，不写 `price_record`，#1198 PR2）。
+
+    复用探测链路的取数器，窗口收窄到目标日单日；限频 sleep 沿用各源 rate_interval，
+    不绕过限频。**异常不外抛**：复查只是候选证据，失败记 `checked=False` 与分类原因，
+    由人工确认时自行判断——不得因上游不可达把显式 discover 变成失败。
+    """
+    settings = get_settings()
+    day_str = target_date.strftime("%Y%m%d")
+    if data_source == "tushare":
+        rate_interval = settings.tushare_rate_interval
+        fetch = lambda: _fetch_tushare_values(market, code, day_str, day_str)
+    elif data_source == "akshare":
+        rate_interval = settings.akshare_rate_interval
+        fetch = lambda: _fetch_akshare_values(market, code, day_str, day_str)
+    else:
+        return {
+            "checked": False,
+            "has_nav": None,
+            "data_source": data_source,
+            "error": "unsupported_data_source",
+        }
+
+    try:
+        time.sleep(rate_interval)
+        values = fetch()
+    except Exception as exc:  # noqa: BLE001 —— 复查失败只降级证据，不阻断登记
+        reason, _ = _classify_probe_error(exc)
+        logger.warning(
+            "取价例外候选上游复查失败：%s(%s) %s reason=%s", code, market, target_date, reason
+        )
+        return {
+            "checked": False,
+            "has_nav": None,
+            "data_source": data_source,
+            "error": reason,
+        }
+    return {
+        "checked": True,
+        "has_nav": bool(_usable_values(values)),
+        "data_source": data_source,
+        "error": None,
+    }
+
+
 def quick_check_data_source(db, code, market, data_source):
     """批量源级快检（#882，SPEC v1.1 V4）：复用产品级探测单点做一次轻量探测。
 

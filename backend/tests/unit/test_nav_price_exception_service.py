@@ -238,3 +238,99 @@ class TestReads:
         with pytest.raises(BusinessError) as exc:
             svc.list_exceptions(test_db, status="unknown")
         assert exc.value.code == "INVALID_PARAM"
+
+
+def _detail(product, **overrides):
+    """结构化缺价明细（形态同 snapshot_service._build_missing_nav_detail）。"""
+    detail = {
+        "portfolio_code": "P1",
+        "target_date": "2025-06-10",
+        "product_code": product.code,
+        "market": product.market,
+        "nominal_date": PRICE_DATE.isoformat(),
+        "nav_rule": "T-1",
+        "reason": "no_exception",
+        "prior_price_date": "2025-06-06",
+        "prior_unit_price": 1.063,
+        "exception_id": None,
+        "staleness_trading_days": None,
+        "limit": None,
+        "evidence": {
+            "next_price_date": "2025-06-10",
+            "next_unit_price": 1.0632,
+            "has_later_nav": True,
+            "sync_window_start": "2025-05-20",
+            "sync_lookback_covered": True,
+            "upstream_recheck": None,
+        },
+    }
+    detail.update(overrides)
+    return detail
+
+
+class TestRegisterCandidates:
+    def test_registers_candidate_with_evidence(self, test_db, product):
+        created, skipped = svc.register_candidates(test_db, [_detail(product)])
+
+        assert skipped == []
+        assert len(created) == 1
+        row = created[0]
+        assert row.status == svc.STATUS_CANDIDATE
+        assert row.source == svc.SOURCE_AUTO
+        assert row.treatment == svc.TREATMENT_CARRY_FORWARD
+        assert row.price_date == PRICE_DATE
+        assert row.reason is None
+        assert row.evidence == {
+            "portfolio_code": "P1",
+            "target_date": "2025-06-10",
+            "nav_rule": "T-1",
+            "reason": "no_exception",
+            "prior_price_date": "2025-06-06",
+            "prior_unit_price": 1.063,
+            "next_price_date": "2025-06-10",
+            "next_unit_price": 1.0632,
+            "has_later_nav": True,
+            "sync_window_start": "2025-05-20",
+            "sync_lookback_covered": True,
+            "upstream_recheck": None,
+        }
+        assert [a.action for a in _audits(test_db)] == [ACTION_CREATE]
+
+    def test_candidate_does_not_take_effect(self, test_db, product):
+        """候选必须人工确认后才影响取价：自动发现不得写 confirmed。"""
+        svc.register_candidates(test_db, [_detail(product)])
+
+        assert svc.get_confirmed(test_db, product.code, product.market, PRICE_DATE) is None
+
+    def test_repeat_discovery_is_idempotent(self, test_db, product):
+        svc.register_candidates(test_db, [_detail(product)])
+        created, skipped = svc.register_candidates(test_db, [_detail(product)])
+
+        assert created == []
+        assert len(skipped) == 1
+        assert skipped[0]["status"] == svc.STATUS_CANDIDATE
+        assert skipped[0]["price_date"] == PRICE_DATE.isoformat()
+        assert test_db.query(NavPriceException).count() == 1
+
+    @pytest.mark.parametrize("status", [
+        svc.STATUS_CONFIRMED, svc.STATUS_REJECTED, svc.STATUS_REVOKED,
+    ])
+    def test_never_overwrites_existing_status(self, test_db, product, status):
+        """已有行（任何状态）即跳过：驳回后同一键不再重复产出候选。"""
+        existing = _add_candidate(test_db, product, status=status)
+
+        created, skipped = svc.register_candidates(test_db, [_detail(product)])
+
+        assert created == []
+        assert skipped[0]["exception_id"] == existing.id
+        assert skipped[0]["status"] == status
+        assert test_db.query(NavPriceException).count() == 1
+
+    def test_skips_product_missing(self, test_db, product):
+        """悬空产品码（#906）不是非披露日形态，不产出候选。"""
+        created, skipped = svc.register_candidates(
+            test_db, [_detail(product, reason="product_missing", nominal_date=None)]
+        )
+
+        assert created == [] and skipped == []
+        assert test_db.query(NavPriceException).count() == 0

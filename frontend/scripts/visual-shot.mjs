@@ -27,6 +27,9 @@
  *             cash-flow-status = 现金流水普通已生效/未生效状态（#965，API 造隔离组合）；
  *             task-status-card = 首页任务状态卡（#998，读侧 route mock 造成功/失败长摘要
  *             与混合自动快照范围；统一截 /dashboard）
+ *             nav-exception-todo = 取价例外待办（#1198 PR2，读侧 route mock 造三条不同证据
+ *             形态；缺省 /dashboard，可用 --path 指定设置页日志：桌面 /settings?tab=logs、
+ *             移动 /m/settings/logs——两端设置路径不同，须分两次跑）
  *   --out     输出目录，默认创建独立临时目录
  *   --base    前端地址，默认 http://localhost:3000（调用方须先启动服务）
  * 每个 --path 每张图出两张：整页 fullPage 与 table 元素裁剪（-table.png 后缀）；
@@ -70,7 +73,7 @@ const DEFAULT_PATHS = [
   portfolioPath(E2E_ACTIVE, 'subscriptions'),
   portfolioPath(E2E_ACTIVE, 'share-change-events'),
 ];
-const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio', 'task-status-card'];
+const SCENARIOS = ['snapshot-delete-confirm', 'trade-date-range', 'investor-reset-password', 'snapshot-catchup-alert', 'portfolio-breadcrumb-long-name', 'info-tip', 'portfolio-back-to-top', 'mobile-filter-draft', 'cash-flow-status', 'ledger-portfolio', 'task-status-card', 'nav-exception-todo'];
 // 停更态目检夹具组合 code（scenario 造数与默认路径单点持有，防漂移，L2 r2）
 const CATCHUP_FIXTURE_CODE = 'VIS906STALE';
 const INFO_TIP_DEFAULT_PATH = portfolioPath(E2E_ACTIVE);
@@ -160,6 +163,9 @@ if (opts.scenario === 'snapshot-catchup-alert') {
 }
 if (opts.scenario === 'task-status-card') {
   if (pathsExplicit) console.warn('⚠ scenario task-status-card 忽略 --path，统一截 /dashboard');
+  opts.paths = ['/dashboard'];
+}
+if (opts.scenario === 'nav-exception-todo' && !pathsExplicit) {
   opts.paths = ['/dashboard'];
 }
 if (opts.scenario === 'ledger-portfolio') {
@@ -505,6 +511,63 @@ async function runScenario(page, scenario, device) {
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.getByTestId('task-status-card').waitFor({ state: 'visible', timeout: 15_000 });
     await page.getByTestId('task-status-error').first().waitFor({ state: 'visible', timeout: 15_000 });
+    return { close: async () => {} }; // 页面态而非浮层，无需收口
+  }
+  if (scenario === 'nav-exception-todo') {
+    // #1198 PR2：候选只能由快照任务编排层与显式 discover 产生，读侧用 route mock 造三条
+    // 证据形态——完整证据 / 无前置净值且回看窗未覆盖 / 上游复查失败——供双端目检排版、
+    // 换行与长产品码挤压（面板只在有候选时渲染，故必须 mock 才有东西可看）。
+    const candidates = [
+      {
+        id: 1, product_code: '007204.OF', market: 'CN_OTC', price_date: '2026-12-25',
+        treatment: 'carry_forward', status: 'candidate', source: 'auto',
+        reason: null, source_ref: null, created_by: 'SYSTEM',
+        evidence: {
+          portfolio_code: 'PORT005', target_date: '2026-12-28', nav_rule: 'T-1',
+          reason: 'no_exception',
+          prior_price_date: '2026-12-24', prior_unit_price: 1.063,
+          next_price_date: '2026-12-28', next_unit_price: 1.0632, has_later_nav: true,
+          sync_window_start: '2026-12-10', sync_lookback_covered: true, upstream_recheck: null,
+        },
+      },
+      {
+        id: 2, product_code: '004419.OF', market: 'CN_OTC', price_date: '2026-12-25',
+        treatment: 'carry_forward', status: 'candidate', source: 'auto',
+        reason: null, source_ref: null, created_by: 'SYSTEM',
+        evidence: {
+          portfolio_code: 'PORT005', target_date: '2026-12-28', nav_rule: 'T-1',
+          reason: 'no_exception',
+          prior_price_date: null, prior_unit_price: null,
+          next_price_date: null, next_unit_price: null, has_later_nav: false,
+          sync_window_start: '2026-12-29', sync_lookback_covered: false, upstream_recheck: null,
+        },
+      },
+      {
+        id: 3, product_code: 'LONGCODE_0123456789.OF', market: 'HK_MUTUAL', price_date: '2026-12-25',
+        treatment: 'carry_forward', status: 'candidate', source: 'auto',
+        reason: null, source_ref: null, created_by: 'SYSTEM',
+        evidence: {
+          portfolio_code: 'PORT005', target_date: '2026-12-28', nav_rule: 'T-1',
+          reason: 'no_exception',
+          prior_price_date: '2026-12-23', prior_unit_price: 1.1535,
+          next_price_date: '2026-12-29', next_unit_price: 1.1540, has_later_nav: true,
+          sync_window_start: '2026-12-08', sync_lookback_covered: true,
+          upstream_recheck: {
+            checked: false, has_nav: null, data_source: 'tushare', error: 'auth_error',
+          },
+        },
+      },
+    ];
+    await page.route(
+      (url) => url.pathname === '/api/nav-exceptions',
+      (route) => route.fulfill({
+        json: { items: candidates, total: candidates.length, page: 1, page_size: 100 },
+      }),
+    );
+    // 主循环已先按 --path 导航过（此时还没装 mock），装好后重进一次
+    await page.goto(page.url(), { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('nav-exception-todo').waitFor({ state: 'visible', timeout: 15_000 });
+    await page.getByTestId('nav-exception-candidate').first().waitFor({ state: 'visible', timeout: 15_000 });
     return { close: async () => {} }; // 页面态而非浮层，无需收口
   }
   if (scenario === 'investor-reset-password') {

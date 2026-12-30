@@ -26,6 +26,7 @@ import { EXECUTION_STATUS_LABELS } from "@/lib/taskStatus";
 import PaginationBar from "@/components/shared/PaginationBar";
 import QueryErrorState from "@/components/shared/QueryErrorState";
 import EmptyState from "@/components/shared/EmptyState";
+import NavExceptionTodo from "@/components/shared/NavExceptionTodo";
 import ConfirmDialog from "@/components/shared/dialogs/ConfirmDialog";
 import { useLoginLogs, useAuditLogs, useErrorLogs } from "@/hooks/useLog";
 import { useTaskExecutions, useRunTask, useWatchedTaskExecution } from "@/hooks/useTask";
@@ -564,25 +565,29 @@ export default function LogsContent({
     : undefined;
 
   return (
-    <Tabs defaultValue={initialTab ?? "login"} className="space-y-4">
-      <TabsList>
-        <TabsTrigger value="login">登录日志</TabsTrigger>
-        <TabsTrigger value="audit">审计日志</TabsTrigger>
-        <TabsTrigger value="error">错误日志</TabsTrigger>
-        <TabsTrigger value="executions">执行历史</TabsTrigger>
-      </TabsList>
-      <TabsContent value="login">
-        <LoginLogsPanel variant={variant} />
-      </TabsContent>
-      <TabsContent value="audit">
-        <AuditLogsPanel variant={variant} />
-      </TabsContent>
-      <TabsContent value="error">
-        <ErrorLogsPanel variant={variant} />
-      </TabsContent>
-      <TabsContent value="executions">
-        <ExecutionsPanel variant={variant} initialTaskCode={validTaskCode} />
-      </TabsContent>
-    </Tabs>
+    <div className="space-y-4">
+      {/* #1198 PR2：取价例外待办（admin-only，无候选即不渲染），置于日志分区之上 */}
+      <NavExceptionTodo />
+      <Tabs defaultValue={initialTab ?? "login"} className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="login">登录日志</TabsTrigger>
+          <TabsTrigger value="audit">审计日志</TabsTrigger>
+          <TabsTrigger value="error">错误日志</TabsTrigger>
+          <TabsTrigger value="executions">执行历史</TabsTrigger>
+        </TabsList>
+        <TabsContent value="login">
+          <LoginLogsPanel variant={variant} />
+        </TabsContent>
+        <TabsContent value="audit">
+          <AuditLogsPanel variant={variant} />
+        </TabsContent>
+        <TabsContent value="error">
+          <ErrorLogsPanel variant={variant} />
+        </TabsContent>
+        <TabsContent value="executions">
+          <ExecutionsPanel variant={variant} initialTaskCode={validTaskCode} />
+        </TabsContent>
+      </Tabs>
+    </div>
   );
 }

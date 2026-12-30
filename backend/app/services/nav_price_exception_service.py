@@ -2,17 +2,21 @@
 
 例外键是**名义取价日**；只有 `confirmed` 行影响取价，消费方是
 `snapshot_service._resolve_snapshot_nav_price`。本服务只做登记与状态流转，不读快照、
-不写 `price_record`；候选自动发现属 PR2。
+不写 `price_record`。
 
 状态流转：`candidate → confirmed`（人工确认）、`candidate → rejected`、
 `confirmed → revoked`。`confirmed` 之外的状态都可再次确认——唯一键是
 `(product_code, market, price_date)`，不提供删除，故 `rejected` / `revoked` 若不允许
 回到 `confirmed` 会成为死路（无法重新登记同一日）。
 
+候选自动发现（PR2）：`register_candidates` 消费 `snapshot_service` 的结构化缺价明细，
+幂等登记 `candidate` 行；`discover_candidates` 是显式扫描入口。**自动发现从不写
+`confirmed`**——候选必须人工确认后才影响取价。
+
 service 层只抛领域异常，不 commit。
 """
 from datetime import date, datetime
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -294,3 +298,118 @@ def revoke(db: Session, exception_id: int) -> NavPriceException:
         new_value=_audit_payload(row),
     )
     return row
+
+
+def _candidate_evidence(detail: Dict[str, Any]) -> Dict[str, Any]:
+    """把结构化缺价明细收成候选证据：待办展示所需的组合/日期/最近可用净值 + 本地证据。"""
+    return {
+        "portfolio_code": detail.get("portfolio_code"),
+        "target_date": detail.get("target_date"),
+        "nav_rule": detail.get("nav_rule"),
+        "reason": detail.get("reason"),
+        "prior_price_date": detail.get("prior_price_date"),
+        "prior_unit_price": detail.get("prior_unit_price"),
+        **(detail.get("evidence") or {}),
+    }
+
+
+def register_candidates(
+    db: Session, details: List[Dict[str, Any]]
+) -> Tuple[List[NavPriceException], List[Dict[str, Any]]]:
+    """把结构化缺价明细幂等登记为候选例外（#1198 PR2）。
+
+    同一 `(product_code, market, 名义取价日)` 已有行（**任何状态**）即跳过，不新增也不
+    覆盖——`confirmed` / `rejected` / `revoked` 是人工结论，自动发现不得改写；驳回后同一
+    键因此不再重复产出候选。`product_missing`（悬空产品码，#906）不是非披露日形态，不产出
+    候选。
+
+    返回 `(created, skipped)`；skipped 条目带既有行 id 与状态，供调用方与用户核对幂等结果。
+    """
+    created: List[NavPriceException] = []
+    skipped: List[Dict[str, Any]] = []
+    for detail in details:
+        if detail.get("reason") == "product_missing":
+            continue
+        product_code = detail["product_code"]
+        market = detail["market"]
+        price_date = date.fromisoformat(detail["nominal_date"])
+
+        existing = db.query(NavPriceException).filter(
+            NavPriceException.product_code == product_code,
+            NavPriceException.market == market,
+            NavPriceException.price_date == price_date,
+        ).first()
+        if existing:
+            skipped.append({
+                "exception_id": existing.id,
+                "product_code": product_code,
+                "market": market,
+                "price_date": price_date.isoformat(),
+                "status": existing.status,
+            })
+            continue
+
+        row = NavPriceException(
+            product_code=product_code,
+            market=market,
+            price_date=price_date,
+            treatment=TREATMENT_CARRY_FORWARD,
+            status=STATUS_CANDIDATE,
+            source=SOURCE_AUTO,
+            evidence=_candidate_evidence(detail),
+            created_by=context.get_actor(),
+        )
+        db.add(row)
+        db.flush()
+        record_audit(
+            db,
+            action=ACTION_CREATE,
+            resource_type=RESOURCE_NAV_PRICE_EXCEPTION,
+            resource_id=str(row.id),
+            resource_name=_resource_name(row),
+            new_value=_audit_payload(row),
+        )
+        created.append(row)
+    return created, skipped
+
+
+def discover_candidates(
+    db: Session,
+    *,
+    portfolio_code: str,
+    target_date: date,
+    recheck_upstream: bool = False,
+) -> Dict[str, Any]:
+    """显式扫描入口（#1198 PR2）：按组合 + 日期找出缺价明细并幂等登记候选。
+
+    扫描走 `snapshot_service.collect_missing_nav_details`（校验侧单点，只读、不写库），
+    不另立产品集合口径。`recheck_upstream=True` 时对每条明细补一次上游复查——外部请求
+    只在显式入口提供，自动快照任务不发（限频与上游故障会连带拖垮任务）。
+    """
+    from app.models.portfolio import Portfolio
+    from app.services.data_source_probe import recheck_nav_on_date
+    from app.services.snapshot_service import collect_missing_nav_details
+
+    if not db.query(Portfolio.code).filter(Portfolio.code == portfolio_code).first():
+        raise NotFoundError("NOT_FOUND", f"组合 {portfolio_code} 不存在")
+
+    details = collect_missing_nav_details(db, portfolio_code, target_date)
+    if recheck_upstream:
+        for detail in details:
+            if detail.get("reason") == "product_missing":
+                continue
+            product = db.query(Product).filter(
+                Product.code == detail["product_code"],
+                Product.market == detail["market"],
+            ).first()
+            if product is None:
+                continue
+            detail["evidence"]["upstream_recheck"] = recheck_nav_on_date(
+                product.code,
+                product.market,
+                product.data_source,
+                date.fromisoformat(detail["nominal_date"]),
+            )
+
+    created, skipped = register_candidates(db, details)
+    return {"scanned": len(details), "created": created, "skipped": skipped}

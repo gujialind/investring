@@ -300,6 +300,9 @@ class TestCarryForwardException:
             "actual_price_date": prior_date.isoformat(),
             "staleness_trading_days": 4,
             "limit": 3,
+            # PR2 起失败明细统一带「最近可用净值日与值」，供待办可见
+            "prior_price_date": prior_date.isoformat(),
+            "prior_unit_price": CARRIED_PRICE,
         }
         assert _target_position(test_db, port.code, product.code) is None
 

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import QueryErrorState from "@/components/shared/QueryErrorState";
+import NavExceptionTodo from "@/components/shared/NavExceptionTodo";
 import { useRoleCheck } from "@/hooks/useAuth";
 import { usePortfolioList } from "@/hooks/usePortfolio";
 import { useLatestTaskExecution } from "@/hooks/useTask";
@@ -182,6 +183,8 @@ function TaskStatusCardBody({ variant }: { variant: "desktop" | "mobile" }) {
                   ? "自动快照未启用（手动维护）"
                   : `自动快照：${formatNumber(scope.enabled, 0)} 个开启 / ${formatNumber(scope.disabled, 0)} 个关闭`}
               </p>
+              {/* #1198 PR2：取价例外待办（无候选即不渲染），与任务状态同属 admin-only 区块 */}
+              <NavExceptionTodo className="border-t border-border pt-3" />
             </div>
           )}
         </div>

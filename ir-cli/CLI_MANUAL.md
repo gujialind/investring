@@ -1945,7 +1945,7 @@ ir ledger totals <CODE> [--as-of-date <YYYY-MM-DD>]
 
 ### 4.23 `ir nav-exception` — 取价例外管理
 
-产品级非披露日取价例外（issue #1198）：键 (产品, 市场, 名义取价日)。命中**已确认**例外时，快照取价沿用名义日之前最近一个已入库净值（陈旧度上限 3 个交易日，常量）；名义日有真实净值时例外不生效（真实净值优先）。写侧 admin、读侧登录用户；沿用值不写 `price_record`。`create` 登记即生效（`source=manual`），同一键已存在报 `ALREADY_EXISTS`，请改用 `confirm` / `revoke`。
+产品级非披露日取价例外（issue #1198）：键 (产品, 市场, 名义取价日)。命中**已确认**例外时，快照取价沿用名义日之前最近一个已入库净值（陈旧度上限 3 个交易日，常量）；名义日有真实净值时例外不生效（真实净值优先）。写侧 admin、读侧登录用户；沿用值不写 `price_record`。`create` 登记即生效（`source=manual`），同一键已存在报 `ALREADY_EXISTS`，请改用 `confirm` / `revoke`。`discover` 只产出 `candidate`（幂等、不确认、不生效），候选须经 `confirm` 才影响取价。
 
 #### `ir nav-exception list`
 
@@ -1960,6 +1960,21 @@ ir nav-exception list [--status <状态>] [--product-code <产品>] [--market <�
 | `--status` | 否 | `candidate` / `confirmed` / `rejected` / `revoked` |
 | `--product-code` | 否 | 产品代码 |
 | `--market` | 否 | 市场类型 |
+
+#### `ir nav-exception discover`
+
+显式扫描候选例外并幂等登记（不确认、不生效）。同一 (产品, 市场, 名义取价日) 已有行（任何状态）即跳过，不新增也不覆盖。
+
+```bash
+ir nav-exception discover --portfolio-code <组合> --target-date YYYY-MM-DD [--recheck-upstream] [--json <JSON>]
+```
+
+| 参数 | 必填 | 说明 |
+|------|:----:|------|
+| `--portfolio-code` | 是 | 组合代码 |
+| `--target-date` | 是 | 目标快照日 YYYY-MM-DD |
+| `--recheck-upstream` | 否 | 对每条明细补一次上游复查（外部请求，慢）；缺省只写本地证据 |
+| `--json` | 否 | 完整 JSON 请求体，优先于逐项参数 |
 
 #### `ir nav-exception create`
 

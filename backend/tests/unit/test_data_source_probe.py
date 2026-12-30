@@ -348,3 +348,71 @@ class TestFetchFunctions:
     def test_akshare_invalid_market_raises(self, monkeypatch):
         with pytest.raises(ValueError):
             probe._fetch_akshare_values("UNKNOWN", "000001", "20261101", "20261113")
+
+
+class TestRecheckNavOnDate:
+    """#1198 PR2：候选证据的上游复查——只读、异常不外抛。"""
+
+    DAY = date(2026, 12, 25)
+
+    def test_upstream_has_nav(self, monkeypatch):
+        monkeypatch.setattr(probe, "_fetch_tushare_values", lambda *a: [1.0630])
+
+        result = probe.recheck_nav_on_date("007204.OF", "CN_OTC", "tushare", self.DAY)
+
+        assert result == {
+            "checked": True, "has_nav": True, "data_source": "tushare", "error": None,
+        }
+
+    def test_upstream_has_no_nav(self, monkeypatch):
+        """上游可达但该日无净值——正是「合同非披露日」的证据形态。"""
+        monkeypatch.setattr(probe, "_fetch_tushare_values", lambda *a: [])
+
+        result = probe.recheck_nav_on_date("007204.OF", "CN_OTC", "tushare", self.DAY)
+
+        assert result["checked"] is True
+        assert result["has_nav"] is False
+
+    def test_window_is_the_single_day(self, monkeypatch):
+        seen = {}
+
+        def _fetch(market, code, start_str, end_str):
+            seen["window"] = (start_str, end_str)
+            return []
+
+        monkeypatch.setattr(probe, "_fetch_tushare_values", _fetch)
+
+        probe.recheck_nav_on_date("007204.OF", "CN_OTC", "tushare", self.DAY)
+
+        assert seen["window"] == ("20261225", "20261225")
+
+    def test_upstream_error_degrades_instead_of_raising(self, monkeypatch):
+        """上游不可达只降级证据（checked=False），不得让显式 discover 失败。"""
+        monkeypatch.setattr(
+            probe, "_fetch_tushare_values",
+            MagicMock(side_effect=ConnectionError("connection refused")),
+        )
+
+        result = probe.recheck_nav_on_date("007204.OF", "CN_OTC", "tushare", self.DAY)
+
+        assert result["checked"] is False
+        assert result["has_nav"] is None
+        assert result["error"] == "unreachable"
+
+    def test_auth_error_classified(self, monkeypatch):
+        monkeypatch.setattr(
+            probe, "_fetch_tushare_values",
+            MagicMock(side_effect=Exception("token 权限不足")),
+        )
+
+        result = probe.recheck_nav_on_date("007204.OF", "CN_OTC", "tushare", self.DAY)
+
+        assert result["error"] == "auth_error"
+
+    def test_unsupported_data_source(self):
+        result = probe.recheck_nav_on_date("007204.OF", "CN_OTC", "wind", self.DAY)
+
+        assert result == {
+            "checked": False, "has_nav": None, "data_source": "wind",
+            "error": "unsupported_data_source",
+        }
