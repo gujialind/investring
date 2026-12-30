@@ -42,7 +42,7 @@
 完整规则正文（前提、生成前/后到期补确认、连续原则、增量累加、严格取价、缺价唯一形态、删除必级联、重算单一事务、零快照守卫、并发有界重试）已切片到 [规则单元 rule-snapshot](../rules/rule-snapshot.md)；本节只保留导航与不可省略的摘要，**条件、理由、例外与决策来源逐条随正文迁往切片，未删减**（#1061 Phase 2 快照域试点）。锚点 `rule-snapshot` 保持在本文件，既有链接无需改写。
 
 - 三表只增不改（ORM before_update/before_delete 兜底，内部删除走 bulk delete），每日汇总、保留完整历史，生成顺序固定：`portfolio_position` → `portfolio_value_snapshot` → `investor_holding`。
-- **严格交易日连续**：从最新快照日的下一交易日起连续生成，失败即停、不能跳日；**严格取价**：只由产品 `nav_lag_days` 决定取价日，缺指定日行情必须报 `MISSING_NAV`、不得回退。
+- **严格交易日连续**：从最新快照日的下一交易日起连续生成，失败即停、不能跳日；**严格取价**：只由产品 `nav_lag_days` 决定取价日，缺指定日行情必须报 `MISSING_NAV`、不得回退——唯一例外是**已确认的产品级非披露日例外**（#1198）：名义日无净值且该 `(产品, 市场, 名义日)` 例外已确认时，沿用之前最近一个已入库净值（陈旧度上限 3 个交易日），真实净值优先、非例外日仍严格失败，详见[规则单元](../rules/rule-snapshot.md)。
 - **重算为单一事务**：对外完整成功或无变化；允许的单笔自动确认失败（`auto_confirm_failed`）与需要整体回滚的失败必须区分。
 - 实现入口 [snapshot_service.py](../../backend/app/services/snapshot_service.py)；代表测试 [test_snapshot_service.py](../../backend/tests/unit/test_snapshot_service.py)。
 

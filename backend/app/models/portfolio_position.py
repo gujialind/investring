@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Numeric, Date, DateTime, Integer, ForeignKey, ForeignKeyConstraint, func, CheckConstraint, UniqueConstraint, event
+from sqlalchemy import Column, String, Numeric, Date, DateTime, Integer, Boolean, ForeignKey, ForeignKeyConstraint, func, text, CheckConstraint, UniqueConstraint, event
 from app.models.base import Base
 
 
@@ -18,6 +18,10 @@ class PortfolioPosition(Base):
     cash_amount = Column(Numeric(15, 4))
     frozen_amount = Column(Numeric(15, 4), default=0)
     snapshot_date = Column(Date, nullable=False)
+    # #1198：名义取价日无净值且命中已确认的产品级非披露日例外时，取价沿用该日之前
+    # 最近一个已入库净值；实际取价日落这里，非沿用行留空。存量行留空即「未沿用」。
+    actual_price_date = Column(Date)
+    carried_forward = Column(Boolean, nullable=False, default=False, server_default=text("0"))
     created_at = Column(DateTime, server_default=func.now())
 
     __table_args__ = (

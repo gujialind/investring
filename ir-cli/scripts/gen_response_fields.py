@@ -59,6 +59,7 @@ COMMAND_SCHEMA_MAP = [
     ("ledger", "flow-update", "LedgerFlowWriteResponse", "object", None),
     ("ledger", "totals", "LedgerTotalsResponse", "object", None),
     ("ledger", "update", "LedgerUpdateResponse", "object", None),
+    ("nav-exception", "list", "NavPriceExceptionResponse", "list", "nav_exception"),
 ]
 
 # 人工标注层：openapi 无法表达的业务语义（键为 "group.sub" 或 "group.sub.field"）

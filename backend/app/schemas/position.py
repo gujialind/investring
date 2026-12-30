@@ -65,6 +65,10 @@ class PositionResponse(PositionBase):
     daily_profit: Optional[float] = None
     is_qdii: Optional[bool] = None
     nav_lag_days: Optional[int] = None
+    # #1198：名义取价日无净值且命中已确认的产品级非披露日例外时，实际取价日落这里；
+    # 非沿用行为 None / False。存量行留空即「未沿用」。
+    actual_price_date: Optional[date] = None
+    carried_forward: bool = False
     # platform_name 来自 platform 表（批量 enrich，防 N+1，issue #106）
     platform_name: Optional[str] = None
 

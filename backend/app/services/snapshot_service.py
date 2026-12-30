@@ -13,7 +13,7 @@ import bisect
 import logging
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Callable, Dict, Any, List, Optional, Tuple
+from typing import Callable, Dict, Any, List, NamedTuple, Optional, Tuple
 
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy import func, and_, or_, delete
@@ -33,6 +33,7 @@ from app.services.trading_utils import (
     get_latest_snapshot_date,
 )
 from app.services.exceptions import BusinessError, NotFoundError
+from app.services import nav_price_exception_service
 from app.services.reinvest_receivable import (
     list_cash_dividend_in_transit,
     list_reinvest_receivables,
@@ -340,9 +341,17 @@ def generate_daily_snapshots(
         # issue #96：纯净值缺失失败抛领域错误码 MISSING_NAV（与 trade 确认侧一致）；
         # 混合失败（如 pending 交易 + 缺净值）保持 ValueError -> VALIDATION_FAILED 不变
         if all(v["check_type"] == "price_data" for v in failed_checks):
+            # #1198：例外已确认但沿用陈旧度超限的结构化明细随 details 上抛，
+            # 与「未登记例外」区分（不新增错误码）
+            rejected = [
+                item
+                for v in failed_checks
+                for item in (v.get("details") or {}).get("carry_forward_rejected", [])
+            ]
             raise BusinessError(
                 code="MISSING_NAV",
                 message=f"依赖数据校验失败: {error_messages}",
+                details={"carry_forward_rejected": rejected} if rejected else None,
             )
         raise ValueError(f"依赖数据校验失败: {error_messages}")
     
@@ -1558,6 +1567,8 @@ def _generate_portfolio_position(
     result_positions = []
     # issue #96：严格净值匹配，缺失产品收集后统一抛 MISSING_NAV
     missing_nav: List[str] = []
+    # #1198：例外已确认但沿用陈旧度超限的结构化明细，进 MISSING_NAV details
+    carry_forward_rejected: List[Dict[str, Any]] = []
     for (product_code, market, platform_code), pos_data in positions.items():
         # 跳过零持仓（现金允许为0但不跳过，保留现金持仓记录）
         is_cash = pos_data["cash_amount"] is not None
@@ -1574,7 +1585,9 @@ def _generate_portfolio_position(
         
         unit_price = None
         market_value = None
-        
+        actual_price_date = None
+        carried_forward = False
+
         if is_cash:
             # 现金/在途资产：市值即金额
             market_value = pos_data["cash_amount"]
@@ -1582,21 +1595,24 @@ def _generate_portfolio_position(
             # 严格净值匹配（#96/#178 起，#228 起改由 nav_lag_days 驱动）：
             # nav_lag_days=0 严格取 target_date 当日价；=N>0 严格取前第 N 个交易日净值
             # （场外 QDII / 互认基金 N=1），禁止向前回退。is_qdii 不参与取价判断。
-            nav_date, nav_rule = _snapshot_nav_date_and_rule(db, product, target_date)
-            price_record = db.query(PriceRecord).filter(
-                PriceRecord.product_code == product_code,
-                PriceRecord.market == market,
-                PriceRecord.price_date == nav_date
-            ).first()
+            # #1198 起经统一解析层：仅已确认的产品级非披露日例外允许沿用最近已入库净值。
+            resolution = _resolve_snapshot_nav_price(db, product, target_date)
 
-            if price_record:
-                unit_price = Decimal(str(price_record.unit_price))
+            if resolution.failure is None:
+                unit_price = resolution.unit_price
+                actual_price_date = resolution.actual_price_date
+                carried_forward = resolution.carried_forward
                 # 市值同为产生点量化（#691 并入）：2 位份额 × 4 位净值最长按 6 位落库，
                 # 交给方言收口会与 cost_price 同样分叉。逐行收口后 total_value 从「求和
                 # 后一次舍入」变为「Σ 行市值」，与读侧按行聚合的口径一致。
                 market_value = quantize_nav(pos_data["shares"] * unit_price)
             else:
-                missing_nav.append(f"{product_code}({market}) [{nav_rule}={nav_date}]")
+                missing_nav.append(
+                    f"{product_code}({market}) "
+                    f"[{resolution.nav_rule}={resolution.nominal_date}]"
+                )
+                if resolution.failure.get("reason") == "stale":
+                    carry_forward_rejected.append(resolution.failure)
         else:
             # #906：悬空产品码（product 行缺失）视同缺价，并入 MISSING_NAV 响亮失败。
             # 不得静默留 None 市值——汇总侧对 None 按 0 累加，会产出系统性偏小且
@@ -1629,6 +1645,8 @@ def _generate_portfolio_position(
             cost_price=float(pos_data["cost_price"]) if pos_data["cost_price"] is not None else None,
             unit_price=float(unit_price) if unit_price else None,
             market_value=float(market_value) if market_value is not None else None,
+            actual_price_date=actual_price_date,
+            carried_forward=carried_forward,
             snapshot_date=target_date
         )
         result_positions.append(position)
@@ -1636,14 +1654,17 @@ def _generate_portfolio_position(
     # issue #96：任一持仓缺少所需净值即拒绝生成（抛出点在 db.add_all 之前，
     # REST/CLI/重算路径均由调用方整体回滚，不产生半截快照）
     if missing_nav:
+        details = {
+            "portfolio_code": portfolio_code,
+            "target_date": target_date.isoformat(),
+            "missing": missing_nav,
+        }
+        if carry_forward_rejected:
+            details["carry_forward_rejected"] = carry_forward_rejected
         raise BusinessError(
             code="MISSING_NAV",
             message=f"快照生成失败，以下持仓缺少所需净值: {'; '.join(missing_nav)}",
-            details={
-                "portfolio_code": portfolio_code,
-                "target_date": target_date.isoformat(),
-                "missing": missing_nav,
-            },
+            details=details,
         )
 
     # issue #203（原 #71）：负现金从告警升级为阻断——快照不得落库负现金。
@@ -2501,6 +2522,8 @@ def _check_price_data_completeness(
     missing_by_rule: Dict[str, list] = {}
     # #906：悬空产品码（product 行缺失）单列收集，与缺价同报 price_data failed
     missing_products: list = []
+    # #1198：例外已确认但沿用陈旧度超限的结构化明细，供 MISSING_NAV details 区分
+    carry_forward_rejected: list = []
 
     for product_code, market in products_to_check:
         # #93: CASH 和 IN_TRANSIT 虚拟产品均无净值，跳过价格完整性校验
@@ -2520,18 +2543,17 @@ def _check_price_data_completeness(
             missing_products.append(f"{product_code}({market})")
             continue
         
-        # issue #228：与生成侧同一实现（nav_lag_days 驱动），禁止向前回退
-        nav_date, nav_rule = _snapshot_nav_date_and_rule(db, product, target_date)
-        price = db.query(PriceRecord).filter(
-            PriceRecord.product_code == product_code,
-            PriceRecord.market == market,
-            PriceRecord.price_date == nav_date
-        ).first()
+        # issue #228：与生成侧同一实现（nav_lag_days 驱动），禁止向前回退；
+        # #1198 起经统一解析层，例外命中与陈旧度超限都在这里一并判定
+        resolution = _resolve_snapshot_nav_price(db, product, target_date)
 
-        if not price:
-            missing_by_rule.setdefault(nav_rule, []).append(
-                f"{product_code}({market}) [{nav_rule}={nav_date}]"
+        if resolution.failure is not None:
+            missing_by_rule.setdefault(resolution.nav_rule, []).append(
+                f"{product_code}({market}) "
+                f"[{resolution.nav_rule}={resolution.nominal_date}]"
             )
+            if resolution.failure.get("reason") == "stale":
+                carry_forward_rejected.append(resolution.failure)
 
     all_missing = []
     if missing_products:
@@ -2541,11 +2563,14 @@ def _check_price_data_completeness(
         all_missing.append(f"缺少{label}净值: {', '.join(items)}")
     
     if all_missing:
-        return {
+        result = {
             "check_type": "price_data",
             "status": "failed",
             "message": "; ".join(all_missing)
         }
+        if carry_forward_rejected:
+            result["details"] = {"carry_forward_rejected": carry_forward_rejected}
+        return result
     return {"check_type": "price_data", "status": "passed", "message": "净值数据完整"}
 
 
@@ -2753,3 +2778,176 @@ def _snapshot_nav_date_and_rule(db: Session, product, target_date: date) -> tupl
         return target_date, "T"
     exchange = exchange_for_market(product.market)
     return _prev_trading_day(db, target_date, lag, exchange=exchange), f"T-{lag}"
+
+
+# 沿用陈旧度上限（#1198）：名义取价日与实际取价日之间最多隔几个交易日。
+# 刻意不做配置项——运行期改它等于改估值语义，调参属代码审查面（与
+# market_data_service.NAV_LOOKBACK_TRADING_DAYS 同源理由）。取值 3 覆盖已取证的
+# 真实最坏形态（圣诞窗口 12-25/26/27 连续落在 SSE 交易日的年份）；4 及以上更可能是
+# 同步故障或产品停更，应响亮失败而非继续沿用。
+NAV_CARRY_FORWARD_MAX_TRADING_DAYS = 3
+
+
+class _NavPriceResolution(NamedTuple):
+    """快照取价解析结果（#1198）：名义取价日与实际取价日分离，沿用与否显式。
+
+    `actual_price_date` **只在沿用时非 None**（= 被沿用日）；真实净值行留空，
+    「非空即沿用」与 `carried_forward` 同义（#1198 SPEC 与模型/schema 注释口径）。
+
+    `failure` 非 None 即取不到价，调用方按 MISSING_NAV 收口；`reason` 区分
+    no_exception（未登记例外）/ no_prior_price（例外命中但之前无已入库净值）/
+    stale（例外命中但陈旧度超限）。
+    """
+
+    nominal_date: date
+    nav_rule: str
+    unit_price: Optional[Decimal]
+    actual_price_date: Optional[date]
+    carried_forward: bool
+    exception_id: Optional[int]
+    staleness_trading_days: int
+    failure: Optional[Dict[str, Any]]
+
+
+def _count_trading_days_after(
+    db: Session, start_exclusive: date, end_inclusive: date, exchange: str
+) -> int:
+    """(start_exclusive, end_inclusive] 区间内的开市日数；日历未覆盖该区间即抛错。
+
+    计数决定陈旧价能否落库，所以只在日历覆盖区间时可信：区间内缺行会把陈旧度算小，
+    「沿用有界」护栏随之静默失效（任意久远的 prior 都会被放行）。故先探测该 exchange
+    日历的最早/最晚行，任一端未覆盖即抛 `CALENDAR_NOT_SYNCED`——与 `_prev_trading_day`
+    的 #591 处置同族：宁可响亮失败，也不按无法度量的跨度写估值。
+
+    两端覆盖**不等于**区间中段无缺口：日历按 (calendar_date, exchange) 逐日一行
+    （`trading_calendar` 唯一键 + 种子/同步写入形态），两端在范围内时中段缺行属同步
+    故障，规则正文已写明该残余限制。
+    """
+    earliest, latest = db.query(
+        func.min(TradingCalendar.calendar_date),
+        func.max(TradingCalendar.calendar_date),
+    ).filter(TradingCalendar.exchange == exchange).one()
+    if earliest is None or earliest > start_exclusive or latest < end_inclusive:
+        raise BusinessError(
+            code="CALENDAR_NOT_SYNCED",
+            message=(
+                f"交易日历未覆盖 {start_exclusive.isoformat()} 至 {end_inclusive.isoformat()}"
+                f"（{exchange} 最早 {earliest.isoformat() if earliest else '无'}、"
+                f"最晚 {latest.isoformat() if latest else '无'}），"
+                f"无法度量沿用陈旧度，请先补全交易日历"
+            ),
+            details={
+                "exchange": exchange,
+                "start_exclusive": start_exclusive.isoformat(),
+                "end_inclusive": end_inclusive.isoformat(),
+                "calendar_earliest": earliest.isoformat() if earliest else None,
+                "calendar_latest": latest.isoformat() if latest else None,
+            },
+        )
+    return db.query(func.count(TradingCalendar.calendar_date)).filter(
+        TradingCalendar.calendar_date > start_exclusive,
+        TradingCalendar.calendar_date <= end_inclusive,
+        TradingCalendar.is_open.is_(True),
+        TradingCalendar.exchange == exchange,
+    ).scalar() or 0
+
+
+def _resolve_snapshot_nav_price(
+    db: Session, product, target_date: date
+) -> _NavPriceResolution:
+    """统一取价解析（#1198）：校验与生成共用，例外命中不得在两处各判一次。
+
+    判定顺序即护栏：名义日有合格净值就直接用，例外只在名义日无净值时生效（真实净值
+    优先）；命中已确认例外才允许沿用名义日之前最近一个已入库净值，且受
+    `NAV_CARRY_FORWARD_MAX_TRADING_DAYS` 约束。沿用值不写 `price_record`（#701）。
+    """
+    nominal_date, nav_rule = _snapshot_nav_date_and_rule(db, product, target_date)
+    price = db.query(PriceRecord).filter(
+        PriceRecord.product_code == product.code,
+        PriceRecord.market == product.market,
+        PriceRecord.price_date == nominal_date,
+    ).first()
+    if price is not None:
+        return _NavPriceResolution(
+            nominal_date=nominal_date,
+            nav_rule=nav_rule,
+            unit_price=Decimal(str(price.unit_price)),
+            # 非沿用行留空：`actual_price_date` 只记被沿用日（SPEC 与模型/schema 注释），
+            # 「非空即沿用」与 carried_forward 同义，读侧不得用非空判断取值日。
+            actual_price_date=None,
+            carried_forward=False,
+            exception_id=None,
+            staleness_trading_days=0,
+            failure=None,
+        )
+
+    base = {
+        "nominal_date": nominal_date.isoformat(),
+        "product_code": product.code,
+        "market": product.market,
+    }
+    exception = nav_price_exception_service.get_confirmed(
+        db, product.code, product.market, nominal_date
+    )
+    if exception is None:
+        return _NavPriceResolution(
+            nominal_date=nominal_date,
+            nav_rule=nav_rule,
+            unit_price=None,
+            actual_price_date=None,
+            carried_forward=False,
+            exception_id=None,
+            staleness_trading_days=0,
+            failure={**base, "reason": "no_exception"},
+        )
+
+    prior = db.query(PriceRecord).filter(
+        PriceRecord.product_code == product.code,
+        PriceRecord.market == product.market,
+        PriceRecord.price_date < nominal_date,
+    ).order_by(PriceRecord.price_date.desc()).first()
+    if prior is None:
+        return _NavPriceResolution(
+            nominal_date=nominal_date,
+            nav_rule=nav_rule,
+            unit_price=None,
+            actual_price_date=None,
+            carried_forward=False,
+            exception_id=exception.id,
+            staleness_trading_days=0,
+            failure={**base, "reason": "no_prior_price", "exception_id": exception.id},
+        )
+
+    staleness = _count_trading_days_after(
+        db, prior.price_date, nominal_date, exchange_for_market(product.market)
+    )
+    if staleness > NAV_CARRY_FORWARD_MAX_TRADING_DAYS:
+        return _NavPriceResolution(
+            nominal_date=nominal_date,
+            nav_rule=nav_rule,
+            unit_price=None,
+            # 失败路径不落库，被沿用日只进 failure 明细，字段本身保持「仅沿用时非 None」
+            actual_price_date=None,
+            carried_forward=False,
+            exception_id=exception.id,
+            staleness_trading_days=staleness,
+            failure={
+                **base,
+                "reason": "stale",
+                "exception_id": exception.id,
+                "actual_price_date": prior.price_date.isoformat(),
+                "staleness_trading_days": staleness,
+                "limit": NAV_CARRY_FORWARD_MAX_TRADING_DAYS,
+            },
+        )
+
+    return _NavPriceResolution(
+        nominal_date=nominal_date,
+        nav_rule=nav_rule,
+        unit_price=Decimal(str(prior.unit_price)),
+        actual_price_date=prior.price_date,
+        carried_forward=True,
+        exception_id=exception.id,
+        staleness_trading_days=staleness,
+        failure=None,
+    )

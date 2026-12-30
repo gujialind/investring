@@ -47,6 +47,7 @@ from app.models.ledger_flow import LedgerFlow
 from app.models.investor import Investor
 from app.models.investor_holding import InvestorHolding
 from app.models.login_log import LoginLog
+from app.models.nav_price_exception import NavPriceException
 from app.models.nav_sync_detail import NavSyncDetail
 from app.models.notification import Notification
 from app.models.platform import Platform
@@ -70,6 +71,7 @@ from app.schemas.ledger import (
 )
 from app.schemas.investor import InvestorResponse
 from app.schemas.market_data import PriceDataResponse
+from app.schemas.nav_price_exception import NavPriceExceptionResponse
 from app.schemas.log import AuditLogResponse, LoginLogResponse, SystemErrorLogResponse
 from app.schemas.notification import NotificationResponse
 from app.schemas.platform import PlatformResponse
@@ -149,6 +151,11 @@ ORM_SCHEMA_PAIRS: list[tuple[type, type]] = [
     (LedgerEntry, LedgerEntryResponse),
     (LedgerFlow, LedgerFlowResponse),
     (LedgerFlow, LedgerFlowWriteResponse),
+    # #1198 纳入：取价例外 REST 出口（list/create/confirm/reject/revoke）。可空列
+    # reason / source_ref / evidence / created_by / confirmed_by / confirmed_at /
+    # created_at / updated_at 在响应里全部 Optional，键与方法列 NOT NULL，
+    # 收录后无违规、EXCEPTIONS 台账不增不减。
+    (NavPriceException, NavPriceExceptionResponse),
 ]
 
 # (模型名, 字段名) -> (kind, 理由)。kind 的机制必须能被 MECHANISM_CHECKERS 机器复核。
