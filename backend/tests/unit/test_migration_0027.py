@@ -112,7 +112,7 @@ def test_revision_and_model_contract():
 
 def test_upgrade_backfills_only_cn_otc_valid_holdings(migration_conn, monkeypatch):
     """A9/A14：仅 CN_OTC、shares>0、platform 非 NULL 的最新快照三元组回填 default。"""
-    # 模拟会话在 CST 2026-12-31 23:59:59 导入，跨零点后于 CST 2027-01-01 00:00:00 执行迁移。
+    # 固定迁移执行时刻到 CST 2027-01-01 00:00:00，覆盖跨零点后的执行侧取日；目标断言不再使用导入期 TODAY。
     frozen_utc = datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc)
 
     class FrozenDateTime(datetime):
