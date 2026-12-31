@@ -11,7 +11,8 @@
 #   - capture ：E2E 形态对比采集（retries=0 保形态真实、workers=2、trace 只留失败样本
 #               供抖动取证）；分片产内部 blob，merge job 合并成 canonical raw JSON 供
 #               scripts/e2e_normalize.py 归一化；baseline 侧只换 frontend/e2e 目录。
-#               本文件改动只强制四栈，形态采集触发仍由 ci_policy.json 的 e2e_morph 决定。
+#               本文件改动只强制四栈，形态采集触发仍由 ci_policy.json 的 e2e_morph 决定；
+#               **改 capture 分支请手动确认一次形态 PR 的 CI**（#467 评审登记：只改本文件不会触发形态采集）。
 #
 # 分片拓扑与产物链（#1195，方案 A）：
 #   - `e2e` job matrix shard=[1,2]、fail-fast=false，每 runner 独立全套 MySQL/后端/前端栈，
@@ -23,7 +24,8 @@
 #     merge-reports 本身只拒 0 片、1 片会静默合并，且失败用例不使 merge 退出非 0——capture
 #     的「用例失败但采集 job 绿、由 compare 判定」契约因此不变，reporter 故障仍会染红）。
 #   - 合并后产物保持 canonical 不变：canonical raw artifact（内为同名前缀单 JSON，供 compare/normalize）
-#     与 `playwright-report`（merged HTML）+ flaky 汇总；下游 Python 脚本与 ci.yml 零改动。
+#     与 `playwright-report`（merged HTML）+ flaky 汇总；main 合并 JSON 另留 3 天短保留内部诊断品
+#     `merged-json-<artifact_prefix>` 供 `e2e_durations.py` 复算 main 口径。下游 Python 脚本与 ci.yml 零改动。
 #
 # ⚠️ GitHub 硬约束（改本文件前必读）：
 #   1. 调用方 `uses:` job 上只能写 name/uses/with/secrets/strategy/needs/if/
@@ -38,7 +40,7 @@
 #     data-testid 的 PR 仍可比对）；
 #   - 必需数据产物（每 shard 的 `Upload shard blob`、merge 的 `Upload raw JSON`）
 #     一律带 `if-no-files-found: error`（且不带 continue-on-error）；
-#   - 诊断品 artifact（`Upload failure evidence`、`Upload Playwright report`）一律
+#   - 诊断品 artifact（`Upload failure evidence`、`Upload Playwright report`、`Upload merged JSON`）一律
 #     `if: always()` + `continue-on-error: true`，不得带 `if-no-files-found: error`（#414）。
 #
 # 上面这些不变量、以及 artifact 前缀在本文件与 ci.yml 之间的多处耦合，现由
@@ -445,6 +447,7 @@ jobs:
       # download-artifact 把每个 artifact 放进独立子目录，而 merge-reports 只读目录顶层
       # 非递归（merge.ts sortedShardFiles）→ 必须先摊平到单层 /tmp/blobs。
       # `-r` 让 0 个 zip 时 xargs 不调 cp，确保走下方显式计数失败分支而不是 cp 报错退出。
+      # 不覆盖用 `cp --update=none`（替代 coreutils 已报 deprecation 警告的 `-n`）。
       # `if: always()`：即使下载步报错也执行计数，保证 ::error:: 与缺片清单一定可见。
       - name: Flatten and verify shard count
         if: always()
@@ -453,7 +456,7 @@ jobs:
           rm -rf /tmp/blobs && mkdir -p /tmp/blobs
           mkdir -p /tmp/blobs-dl
           find /tmp/blobs-dl -type f -name '*.zip' -print0 \
-            | xargs -0 -r -I{} cp -n {} /tmp/blobs/
+            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/
           COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l | tr -d ' ')
           if [ "$COUNT" -ne 2 ]; then
             echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"
@@ -500,6 +503,18 @@ jobs:
           path: |
             frontend/playwright-report/
           retention-days: 14
+
+      # main 合并 JSON 留 3 天短保留内部产物供 `e2e_durations.py` 复算（L2 Suggestion 采纳）：
+      # canonical HTML 上传路径不动；诊断品 continue-on-error，硬判红仍由上方 flaky 两档负责。
+      - name: Upload merged JSON
+        if: always() && inputs.mode == 'main'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: merged-json-${{ inputs.artifact_prefix }}
+          path: /tmp/e2e-flaky.json
+          retention-days: 3
+          if-no-files-found: warn
 
       # flaky 显性化（#466）：两档口径（#491）不变，outcome 来源改为聚合后的 `needs.e2e.result`
       # （两个 shard 全 success 才等于 success）：全成功 ⇒ 合并 JSON 必须存在（--require-input），

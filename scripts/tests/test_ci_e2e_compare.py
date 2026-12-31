@@ -90,7 +90,11 @@ SHARD_ARG = "--shard=${{ matrix.shard }}/2"
 SHARD_REPORTER = "--reporter=list,blob"
 #: 必需数据产物（缺文件必须红，不带 continue-on-error）vs 诊断品（#414 不得染红 job）。
 REQUIRED_DATA_UPLOAD_STEPS = (SHARD_UPLOAD_STEP, RAW_UPLOAD_STEP)
-DIAGNOSTIC_UPLOAD_STEPS = ("Upload failure evidence", "Upload Playwright report")
+DIAG_UPLOAD_STEP = "Upload failure evidence"
+DIAG_UPLOAD_NAME = "diag-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}"
+MERGED_JSON_UPLOAD_STEP = "Upload merged JSON"
+MERGED_JSON_UPLOAD_NAME = "merged-json-${{ inputs.artifact_prefix }}"
+DIAGNOSTIC_UPLOAD_STEPS = ("Upload failure evidence", "Upload Playwright report", MERGED_JSON_UPLOAD_STEP)
 
 #: 前缀字面量在 workflow 里的登记清单（**含该前缀的行数**，不是行号也不是出现次数：
 #: 行号会随无关改动漂移，而一行可能提到两次，如 `--input .../e2e-raw-x/e2e-raw-x.json`）。
@@ -350,8 +354,9 @@ def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> li
     `--trace` 取值（#958/#1190）与 `--workers=2` 同属采集口径；#1195 起分片只产 blob，
     `if-no-files-found: error` 从「全局恰好 1 行（raw JSON）」演进为按产物类别收口：
     必需数据产物（`Upload shard blob`、`Upload raw JSON`）必须带 `error` 且不带
-    `continue-on-error`，诊断品（`Upload failure evidence`、`Upload Playwright report`）
-    必须带 `continue-on-error: true` 且不得带 `error`（#414）。全局 `error` 行数也须
+    `continue-on-error`，诊断品（`DIAGNOSTIC_UPLOAD_STEPS` 全部三项）必须带
+    `continue-on-error: true` 且不得带 `error`（#414），且分片诊断品 `diag-*` 名带
+    `-s${{ matrix.shard }}` 后缀（防同名上传失败被 continue-on-error 吞掉）。全局 `error` 行数也须
     恰好等于必需数据上传步数，防止其他未登记步骤偷挂 `error`。
     """
     problems = []
@@ -425,6 +430,12 @@ def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> li
             problems.append(f"诊断品步骤 `{step}` 丢了 continue-on-error: true（#414）")
         if _lines_with(body, "if-no-files-found: error"):
             problems.append(f"诊断品步骤 `{step}` 不得带 `if-no-files-found: error`（#414）")
+    diag_ev = _body_lines_or_none(stack_text, DIAG_UPLOAD_STEP, source)
+    if diag_ev is not None and not _lines_with(diag_ev, f"name: {DIAG_UPLOAD_NAME}"):
+        problems.append(
+            f"诊断品步骤 `{DIAG_UPLOAD_STEP}` 的 artifact 名必须是 `diag-<artifact_prefix>-s${{{{ matrix.shard }}}}`"
+            "——丢了 shard 后缀会让两片同名上传硬失败并被 continue-on-error 静默吞掉"
+        )
     return problems
 
 
@@ -489,9 +500,19 @@ def shard_topology_problems(stack_text: str, source: str = "e2e-stack.yml") -> l
         problems.append(f"`{MERGE_JOB}` job 必须 `if: always()`——某片失败时仍需 merge 显式报缺片")
 
     for required_in_merge in (DOWNLOAD_BLOBS_STEP, COUNT_STEP, MERGE_CAPTURE_STEP, MERGE_MAIN_STEP,
-                              RAW_UPLOAD_STEP, "Upload Playwright report", FLAKY_STEP):
+                              RAW_UPLOAD_STEP, "Upload Playwright report", MERGED_JSON_UPLOAD_STEP, FLAKY_STEP):
         if f"- name: {required_in_merge}" not in merge_lines:
             problems.append(f"`{MERGE_JOB}` job 内缺少步骤 `- name: {required_in_merge}`（被删或被挪出 merge）")
+
+    mj_body = _body_lines_or_none(stack_text, MERGED_JSON_UPLOAD_STEP, source)
+    if mj_body is not None:
+        for expected_line, why in (
+            (f"name: {MERGED_JSON_UPLOAD_NAME}", "内部产物名须含 merged-json- 前缀且不与 canonical 名冲突"),
+            ("path: /tmp/e2e-flaky.json", "须上传 merge 产出的 main 合并 JSON"),
+            ("retention-days: 3", "短保留 3 天，不长期占用产物配额"),
+        ):
+            if not _lines_with(mj_body, expected_line):
+                problems.append(f"`{MERGED_JSON_UPLOAD_STEP}` 缺少 `{expected_line}`（{why}）")
 
     dl_body = _body_lines_or_none(stack_text, DOWNLOAD_BLOBS_STEP, source)
     if dl_body is not None:
@@ -506,10 +527,10 @@ def shard_topology_problems(stack_text: str, source: str = "e2e-stack.yml") -> l
     if count_run is not None:
         joined_count = " ".join(count_run)
         # 摊平：从下载子目录找 zip，单层 cp 进 /tmp/blobs；merge 输入必须是 /tmp/blobs。
-        if "find /tmp/blobs-dl" not in joined_count or "cp -n" not in joined_count \
+        if "find /tmp/blobs-dl" not in joined_count or "cp --update=none" not in joined_count \
                 or "/tmp/blobs/" not in joined_count or "xargs -0 -r" not in joined_count:
             problems.append(
-                f"`{COUNT_STEP}` 必须把 /tmp/blobs-dl 的 zip 摊平（cp -n + xargs -0 -r）到单层 /tmp/blobs——"
+                f"`{COUNT_STEP}` 必须把 /tmp/blobs-dl 的 zip 摊平（cp --update=none + xargs -0 -r）到单层 /tmp/blobs——"
                 "download-artifact 子目录直接喂 merge 会读到 0 个顶层 zip"
             )
         if "find /tmp/blobs -maxdepth 1" not in joined_count:
@@ -755,7 +776,7 @@ def compliant_shard_stack() -> str:
             "          rm -rf /tmp/blobs && mkdir -p /tmp/blobs",
             "          mkdir -p /tmp/blobs-dl",
             "          find /tmp/blobs-dl -type f -name '*.zip' -print0 \\",
-            "            | xargs -0 -r -I{} cp -n {} /tmp/blobs/",
+            "            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/",
             "          COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l | tr -d ' ')",
             '          if [ "$COUNT" -ne 2 ]; then',
             '            echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"',
@@ -791,6 +812,15 @@ def compliant_shard_stack() -> str:
             "        with:",
             "          name: ${{ inputs.artifact_prefix }}",
             "          path: frontend/playwright-report/",
+            f"      - name: {MERGED_JSON_UPLOAD_STEP}",
+            "        if: always() && inputs.mode == 'main'",
+            "        continue-on-error: true",
+            "        uses: actions/upload-artifact@v7",
+            "        with:",
+            f"          name: {MERGED_JSON_UPLOAD_NAME}",
+            "          path: /tmp/e2e-flaky.json",
+            "          retention-days: 3",
+            "          if-no-files-found: warn",
             f"      - name: {FLAKY_STEP}",
             "        if: always() && inputs.mode == 'main'",
             "        env:",
@@ -950,7 +980,8 @@ class TestShardTopology:
         assert "shard: [1, 2]" in e2e
         for step in (MAIN_RUN_STEP, CAPTURE_RUN_STEP):
             run = " ".join(code_lines(step_run_block(stack_text, step=step, source="e2e-stack.yml")))
-            assert f"{SHARD_ARG}" in run and "/2" in SHARD_ARG
+            m = re.search(r"--shard=\$\{\{ matrix\.shard \}\}/(\d+)", run)
+            assert m and m.group(1) == "2", f"{step} 的 --shard 分母应为 2：{run}"
         assert f"name: {BLOB_UPLOAD_NAME}" in e2e
         assert 'if [ "$COUNT" -ne 2 ]; then' in merge
 
@@ -1338,7 +1369,7 @@ class TestGuardIsDiscriminating:
                                "merge-reports --reporter=json /tmp/blobs-dl")
         assert mutated != base
         assert any("摊平目录" in p for p in shard_topology_problems(mutated))
-        m2 = base.replace("            | xargs -0 -r -I{} cp -n {} /tmp/blobs/\n", "")
+        m2 = base.replace("            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/\n", "")
         assert m2 != base
         assert any("摊平" in p for p in shard_topology_problems(m2))
 
@@ -1393,6 +1424,34 @@ class TestGuardIsDiscriminating:
             assert mutated != base
             problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
             assert any(step in p and "if-no-files-found" in p for p in problems), (step, problems)
+
+    def test_diag_artifact_name_shard_suffix_dropped_is_caught(self, stack_text):
+        """L2 需修 3：diag 名丢 `-s<i>` 后缀 → 两片同名上传失败被 continue-on-error 静默吞掉，必须判红。"""
+        base = compliant_shard_stack()
+        mutated = base.replace(f"name: {DIAG_UPLOAD_NAME}", "name: diag-${{ inputs.artifact_prefix }}")
+        assert mutated != base
+        problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+        assert any(DIAG_UPLOAD_STEP in p and "diag-" in p for p in problems), problems
+        # 同时对真身 workflow 注入同源变异，防合成底本与真身漂移。
+        real_mutated = stack_text.replace(f"name: {DIAG_UPLOAD_NAME}", "name: diag-${{ inputs.artifact_prefix }}")
+        assert real_mutated != stack_text
+        assert stack_structure_problems(real_mutated)
+
+    def test_merged_json_upload_wiring_mutations_are_caught(self):
+        """L2 Suggestion 采纳后，merged-json 产物名/路径/短保留不得被改坏。"""
+        base = compliant_shard_stack()
+        for old, new in ((f"name: {MERGED_JSON_UPLOAD_NAME}", "name: ${{ inputs.artifact_prefix }}"),
+                         ("path: /tmp/e2e-flaky.json", "path: /tmp/wrong.json"),
+                         ("retention-days: 3", "retention-days: 90")):
+            # 仅在 Upload merged JSON 步范围内替换，避免误伤同名步骤外的行
+            start = base.index(f"      - name: {MERGED_JSON_UPLOAD_STEP}\n")
+            end = base.index("      - name:", start + 10)
+            segment = base[start:end]
+            assert old in segment
+            mutated = base[:start] + segment.replace(old, new, 1) + base[end:]
+            assert mutated != base
+            problems = shard_topology_problems(mutated)
+            assert any(MERGED_JSON_UPLOAD_STEP in p for p in problems), (old, problems)
 
     def test_required_upload_given_continue_on_error_is_caught(self):
         base = compliant_shard_stack()
