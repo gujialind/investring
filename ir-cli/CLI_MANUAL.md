@@ -1054,7 +1054,7 @@ ir market nav-coverage <PRODUCT_CODE> <MARKET> --start-date YYYY-MM-DD [--end-da
 }
 ```
 
-> `coverage` = `synced_days / total_trading_days`；区间内无交易日时为 `null`。
+> `coverage` = `synced_days / total_trading_days`；当 `total_trading_days` 为 0（区间内无交易日，或区间交易日全部被 `registered_non_disclosure_dates` 排除）时为 `null`。
 >
 > `registered_non_disclosure_dates`（#1198）：该产品已确认的**产品级非披露日取价例外**中，
 > 落在本区间、落在盘点分母内（SSE 交易日）且该日仍无净值的日期——这些日期已同时从

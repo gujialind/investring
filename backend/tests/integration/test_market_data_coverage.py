@@ -319,3 +319,24 @@ class TestNavCoverageNonDisclosureException:
         assert data["synced_days"] == 4
         assert data["coverage"] == 0.8
         _assert_conservation(data)
+
+    def test_all_trading_days_excluded_yields_null_coverage(
+        self, client, viewer_headers, test_db
+    ):
+        """整周交易日全部被 confirmed 例外排除且无净值：excluded == trading_days。
+
+        与 TestNavCoverage.test_no_trading_days_coverage_none 区分：后者交易日集合
+        本身为空，不经过「trading_days 非空但减法后分母为 0」的排除路径（L2 Nit 补形）。
+        """
+        for d in COVERAGE_WEEK:
+            _register_exception(test_db, d)
+
+        data = _coverage(client, viewer_headers)
+        assert data["total_trading_days"] == 0
+        assert data["synced_days"] == 0
+        assert data["coverage"] is None
+        assert data["missing_dates"] == []
+        assert data["registered_non_disclosure_dates"] == [
+            d.isoformat() for d in COVERAGE_WEEK
+        ]
+        _assert_conservation(data)
