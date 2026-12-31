@@ -50,7 +50,6 @@ export default function PositionCard({
                 getReturnColorClass(profitLoss)
               }`}
             >
-              {profitLoss >= 0 ? "+" : ""}
               {formatReturnRate(profitLossPercent ?? 0)}
             </span>
           )}
