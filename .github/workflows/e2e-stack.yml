@@ -5,15 +5,27 @@
 # 建库 / 迁移 / 种子 / uvicorn / 前端生产构建与 standalone 组装 / 浏览器缓存与安装），
 # 双份维护必然漂移。抽成本 workflow 后两侧差异只剩显式入参。
 #
-# 两种模式：
-#   - main    ：全量 E2E 门禁（retries 由调用方给 2，容错偶发抖动），产出 html 报告
-#               与 flaky 汇总用的 JSON；失败证据 + 后端日志进单一 artifact。
+# 两种模式（#1195 起均为 2 shard × 2 workers + merge job，playwright.config.ts 不改）：
+#   - main    ：全量 E2E 门禁（retries 由调用方给 2，容错偶发抖动）。分片产内部 blob，
+#               merge job 合并成 html 报告与 flaky 汇总 JSON；trace/截图/日志进分片 diag。
 #   - capture ：E2E 形态对比采集（retries=0 保形态真实、workers=2、trace 只留失败样本
-#               供抖动取证、JSON 落文件供 scripts/e2e_normalize.py 归一化）；baseline
-#               侧只换 frontend/e2e 目录。
-#               **只在形态触发时被实跑**（命中 frontend/e2e、playwright 配置、种子、
-#               normalizer、scripts/tests 时）——只改本文件不会触发它，改 capture 分支
-#               请手动确认一次形态 PR 的 CI（#467 评审登记）。
+#               供抖动取证）；分片产内部 blob，merge job 合并成 canonical raw JSON 供
+#               scripts/e2e_normalize.py 归一化；baseline 侧只换 frontend/e2e 目录。
+#               本文件改动只强制四栈，形态采集触发仍由 ci_policy.json 的 e2e_morph 决定；
+#               **改 capture 分支请手动确认一次形态 PR 的 CI**（#467 评审登记：只改本文件不会触发形态采集）。
+#
+# 分片拓扑与产物链（#1195，方案 A）：
+#   - `e2e` job matrix shard=[1,2]、fail-fast=false，每 runner 独立全套 MySQL/后端/前端栈，
+#     `--shard=${{ matrix.shard }}/2`，workers 仍为 2（#763 2 物理核约束，不翻 workers）；
+#     setup project 是 dependency 不参与切分，每 shard 各跑一次（合并 JSON 中 setup 数为 2）。
+#   - 分片只上传内部 blob：`blob-<artifact_prefix>-s<i>`；分片诊断品为 `diag-<artifact_prefix>-s<i>`。
+#   - `merge` job（needs: e2e、if: always()）下载 `blob-<artifact_prefix>-s*`，摊平到单层目录
+#     `/tmp/blobs` 并显式校验 zip 数恰好为 2（缺片/多片 fail-closed，::error:: 列出实际文件；
+#     merge-reports 本身只拒 0 片、1 片会静默合并，且失败用例不使 merge 退出非 0——capture
+#     的「用例失败但采集 job 绿、由 compare 判定」契约因此不变，reporter 故障仍会染红）。
+#   - 合并后产物保持 canonical 不变：canonical raw artifact（内为同名前缀单 JSON，供 compare/normalize）
+#     与 `playwright-report`（merged HTML）+ flaky 汇总；main 合并 JSON 另留 3 天短保留内部诊断品
+#     `merged-json-<artifact_prefix>` 供 `e2e_durations.py` 复算 main 口径。下游 Python 脚本与 ci.yml 零改动。
 #
 # ⚠️ GitHub 硬约束（改本文件前必读）：
 #   1. 调用方 `uses:` job 上只能写 name/uses/with/secrets/strategy/needs/if/
@@ -26,14 +38,17 @@
 # 不变量（勿改，均来自 #401/#410/#414）：
 #   - baseline 侧**只换 frontend/e2e/**，两侧构建源同为 PR head（测试重构 + src 补
 #     data-testid 的 PR 仍可比对）；
-#   - capture 的 raw JSON artifact 是 normalizer 的必需输入 → `if-no-files-found: error`；
-#   - 其余诊断品 artifact 一律 `if: always()` + `continue-on-error`（#414：上传失败不染红）。
+#   - 必需数据产物（每 shard 的 `Upload shard blob`、merge 的 `Upload raw JSON`）
+#     一律带 `if-no-files-found: error`（且不带 continue-on-error）；
+#   - 诊断品 artifact（`Upload failure evidence`、`Upload Playwright report`、`Upload merged JSON`）一律
+#     `if: always()` + `continue-on-error: true`，不得带 `if-no-files-found: error`（#414）。
 #
 # 上面这些不变量、以及 artifact 前缀在本文件与 ci.yml 之间的多处耦合，现由
 # scripts/tests/test_ci_e2e_compare.py 守门（#490）：capture 运行步的 --workers=2
 # 与 --trace 的取值来源（`trace` 入参单点 + 默认 retain-on-failure，#958 证据缺口；#1190）、
 # swap 步的 mode+side 双条件、分叉点检出与 $FORK_SHA 引号（空值不引号 = baseline 静默等同
-# candidate → 恒空 diff 且全绿）、`if-no-files-found: error` 只许挂在 raw JSON 上。
+# candidate → 恒空 diff 且全绿）、必需/诊断产物的 `if-no-files-found` 分类、2 片计数与摊平、
+# merge 的 flaky outcome 取 `needs.e2e.result`。
 # 改这些位置会同步红，不必等一次形态 PR。仍然手动确认的只有 capture 的 runtime 面
 # （见上第 2 条与本文件头部既有登记）。
 # ============================================================================
@@ -91,6 +106,13 @@ jobs:
     # install 步骤的 15 分钟护栏、一次撞 job 30 分钟预算，故只调 job 没用，必须与下面两步
     # 15→25 成对改。单独放宽不算治本——治本是下面显式固定 apt 源；这里只保证慢镜像时不再被掐。
     timeout-minutes: 50
+
+    # 2 shard × 2 workers（#1195）：加 runner 不加单机 worker，避开 #763 物理核争用。
+    # fail-fast=false 让一片失败时另一片仍跑完并上传 blob，merge 统一暴露缺片或测试结果。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     services:
       mysql:
@@ -329,20 +351,21 @@ jobs:
           lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket):' \
             || echo "lscpu 无匹配行：诊断信息缺失，按 nproc 口径判断"
 
-      # main 模式：PLAYWRIGHT_JSON_OUTPUT_FILE 触发 playwright.config.ts 追加 json
-      # reporter（#466 flaky 汇总的输入；不改 CLI reporter，避免覆盖 html 的配置）。
-      # step id 是给下面 Summarize 用的：它的两档口径以「E2E 这次成没成功」为判据。
+      # main / capture 运行步（#1195）：CLI `--reporter=list,blob` 整体替换 config 的
+      # html+list（不修改 playwright.config.ts），每片只产一个 blob zip；JSON 与 HTML
+      # 统一由 merge job 从两片 blob 重建。分片不再落 PLAYWRIGHT_JSON_OUTPUT_FILE。
       - name: Run Playwright tests (main)
-        id: e2e_main
         if: inputs.mode == 'main'
         working-directory: frontend
         env:
           CI: "true"
-          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-flaky.json
-        run: npx playwright test --retries=${{ inputs.retries }}
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: /tmp/blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}.zip
+        run: |
+          npx playwright test --retries=${{ inputs.retries }} \
+            --shard=${{ matrix.shard }}/2 --reporter=list,blob
 
       # capture 模式：--retries=0 让 flaky 不能被洗成 passed（形态对比失真，见
-      # frontend/e2e/AGENTS.md §3）；rc 非 0 不直接失败——用例状态已进 JSON，
+      # frontend/e2e/AGENTS.md §3）；rc 非 0 不直接失败——用例状态已进 blob/合并 JSON，
       # 由 compare job 的形态 diff 判定。
       #
       # --trace 取值由 `trace` 入参单点持有（默认 retain-on-failure，#958）：playwright.config.ts
@@ -356,48 +379,118 @@ jobs:
         working-directory: frontend
         env:
           CI: "true"
-          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-raw-${{ inputs.side }}.json
+          PLAYWRIGHT_BLOB_OUTPUT_FILE: /tmp/blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}.zip
         run: |
           rc=0
-          npx playwright test --retries=${{ inputs.retries }} --workers=2 --trace ${{ inputs.trace }} --reporter=list,json || rc=$?
-          echo "playwright rc=$rc（非 0 = 有用例未通过，状态已进 JSON）"
+          npx playwright test --retries=${{ inputs.retries }} --workers=2 \
+            --trace ${{ inputs.trace }} --shard=${{ matrix.shard }}/2 \
+            --reporter=list,blob || rc=$?
+          echo "playwright rc=$rc（非 0 = 有用例未通过，状态已进 blob/合并 JSON）"
 
-      # flaky 显性化（#466）：retries 保留（偶发抖动不阻断 PR），但重试转绿的用例
-      # 必须可见——汇总数量与清单进 Step Summary，flaky>0 时脚本经 **stderr** 发
-      # ::warning::（stdout 已被重定向到 Step Summary，注解走 stderr 才不会被写进报告）。
-      #
-      # 两档口径（#491，与 ci.yml 的 Assert lcov data source 同构）：E2E 成功 ⇒ 这个
-      # 步骤**应该**有 JSON 产物，缺即 json reporter 的 wiring 断了（playwright.config.ts
-      # 的 append 分支被删 / 环境变量改名），门禁会从此静默空转 → --require-input 判红；
-      # E2E 已经红了 ⇒ 缺产物是它自己的症状，只提示 + warning，不给红 job 加噪声。
-      # 注意 outcome 经 env 传入而不是内插进 shell（GitHub 官方建议），且 bash -e 下
-      # 不能用 `[ cond ] && VAR=x`（条件为假时该步会以 rc=1 结束）。
-      - name: Summarize flaky tests
-        if: always() && inputs.mode == 'main'
-        env:
-          E2E_OUTCOME: ${{ steps.e2e_main.outcome }}
-        run: |
-          ARGS=""
-          if [ "$E2E_OUTCOME" = "success" ]; then
-            ARGS="--require-input"
-          fi
-          python3 scripts/e2e_flaky_summary.py --input /tmp/e2e-flaky.json $ARGS >> "$GITHUB_STEP_SUMMARY"
+      # 分片必需数据产物（#1195）：merge 只认这两片 zip；缺失/不上传必须让本 shard 红，
+      # 且 merge 侧计数步还会再做一次 `-ne 2` fail-closed（双保险，防静默合并单片）。
+      - name: Upload shard blob
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}
+          path: /tmp/blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}.zip
+          retention-days: 14
+          if-no-files-found: error
 
-      # 失败证据（trace/截图/视频）+ 后端启动日志（后端启动失败时的定位证据，
-      # issue #172），always 上传保证失败时也能取到
-      - name: Upload Playwright report
-        if: always() && inputs.mode == 'main'
+      # 失败证据（trace/截图/视频）+ 后端启动日志（issue #172）下沉到各 shard runner：
+      # 两模式统一为 `diag-<artifact_prefix>-s<i>`（main/capture 各自前缀派生，不互相覆盖）。
+      # 诊断品 continue-on-error（#414），合并后的 HTML 报告由 merge job 上传。
+      - name: Upload failure evidence
+        if: always()
         continue-on-error: true  # 诊断品上传失败不染红 job（artifact 服务间歇 403，#414）
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.artifact_prefix }}
+          name: diag-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}
           path: |
-            frontend/playwright-report/
             frontend/test-results/
             ${{ inputs.log_file }}
           retention-days: 14
+          if-no-files-found: warn
 
-      # capture 的 raw JSON 是 normalizer 的必需输入 → 缺失必须响亮失败（不加 continue-on-error）
+  # 合并 job（#1195 方案 A）：只装 Node 依赖与 Playwright CLI（不装浏览器、不起 MySQL/后端/构建），
+  # 把两片 blob 合并成单份 canonical JSON / HTML，供下游 compare/normalize/flaky 零改动消费。
+  merge:
+    name: "E2E Merge"
+    needs: e2e
+    # 即使某片失败也要跑 merge：缺片由计数步响亮报出，而非让下游因缺 canonical 产物难懂地挂。
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # pattern 必须带本调用的 artifact_prefix：main / baseline / candidate 的 blob 互不串片。
+      - name: Download shard blobs
+        uses: actions/download-artifact@v8
+        with:
+          pattern: blob-${{ inputs.artifact_prefix }}-s*
+          path: /tmp/blobs-dl
+
+      # download-artifact 把每个 artifact 放进独立子目录，而 merge-reports 只读目录顶层
+      # 非递归（merge.ts sortedShardFiles）→ 必须先摊平到单层 /tmp/blobs。
+      # 跨平台写法（Linux runner 与 macOS 本地 TestShardCountRuntime 均可直接执行，兼容 bash 3.2）：
+      # 不用 GNU 专属的 `xargs -r` / `cp --update=none` / `find -maxdepth`（macOS BSD userland 会报错）；
+      # `( set -C; cat ... )` 子 shell noclobber 原子不覆盖已有同名文件，同名冲突不覆盖、交下方 COUNT 判红；
+      # `if` 条件不触发 `set -e`，0 zip 或同名跳过后都能继续走到显式 `-ne 2` 失败分支。
+      # `if: always()`：即使下载步报错也执行计数，保证 ::error:: 与缺片清单一定可见。
+      - name: Flatten and verify shard count
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/blobs && mkdir -p /tmp/blobs
+          mkdir -p /tmp/blobs-dl
+          find /tmp/blobs-dl -type f -name '*.zip' -print0 | while IFS= read -r -d '' f; do
+            if ( set -C; cat "$f" > "/tmp/blobs/$(basename "$f")" ) 2>/dev/null; then
+              :
+            fi
+          done
+          shopt -s nullglob
+          ZIPS=(/tmp/blobs/*.zip)
+          COUNT=${#ZIPS[@]}
+          if [ "$COUNT" -ne 2 ]; then
+            echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"
+            find /tmp/blobs-dl -type f -print
+            find /tmp/blobs -type f -print
+            exit 1
+          fi
+
+      # merge-reports 对「有用例失败」退出 0（merge.ts 刻意不传播报告失败状态），只对 reporter
+      # 自身错误退出非 0 → 这里不要包 `|| rc=$?` 吞码，保留 reporter 故障染红 merge job 的能力。
+      - name: Merge reports (capture)
+        if: inputs.mode == 'capture'
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-raw-${{ inputs.side }}.json
+        run: |
+          npx playwright merge-reports --reporter=json /tmp/blobs
+
+      - name: Merge reports (main)
+        if: inputs.mode == 'main'
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-flaky.json
+        run: |
+          npx playwright merge-reports --reporter=html,json /tmp/blobs
+
+      # capture 的合并 raw JSON 沿用 canonical 名与内部路径（normalizer 必需输入 → error）。
       - name: Upload raw JSON
         if: always() && inputs.mode == 'capture'
         uses: actions/upload-artifact@v7
@@ -407,14 +500,40 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Upload failure evidence
-        if: always() && inputs.mode == 'capture'
+      # merged HTML 报告（blob 已携带 trace/截图附件；分片 test-results/ 与日志在 diag-* artifact）。
+      - name: Upload Playwright report
+        if: always() && inputs.mode == 'main'
+        continue-on-error: true  # 诊断品上传失败不染红 job（#414）
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact_prefix }}
+          path: |
+            frontend/playwright-report/
+          retention-days: 14
+
+      # main 合并 JSON 留 3 天短保留内部产物供 `e2e_durations.py` 复算（L2 Suggestion 采纳）：
+      # canonical HTML 上传路径不动；诊断品 continue-on-error，硬判红仍由上方 flaky 两档负责。
+      - name: Upload merged JSON
+        if: always() && inputs.mode == 'main'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.artifact_prefix }}-results
-          path: |
-            frontend/test-results/
-            ${{ inputs.log_file }}
-          retention-days: 14
+          name: merged-json-${{ inputs.artifact_prefix }}
+          path: /tmp/e2e-flaky.json
+          retention-days: 3
           if-no-files-found: warn
+
+      # flaky 显性化（#466）：两档口径（#491）不变，outcome 来源改为聚合后的 `needs.e2e.result`
+      # （两个 shard 全 success 才等于 success）：全成功 ⇒ 合并 JSON 必须存在（--require-input），
+      # 任一 shard 失败 ⇒ E2E 已红，缺 JSON 只 warning 不叠加噪声。
+      # outcome 经 env 传入而非内插 shell；bash -e 下 ARGS="" 必须先于 if 初始化。
+      - name: Summarize flaky tests
+        if: always() && inputs.mode == 'main'
+        env:
+          E2E_OUTCOME: ${{ needs.e2e.result }}
+        run: |
+          ARGS=""
+          if [ "$E2E_OUTCOME" = "success" ]; then
+            ARGS="--require-input"
+          fi
+          python3 scripts/e2e_flaky_summary.py --input /tmp/e2e-flaky.json $ARGS >> "$GITHUB_STEP_SUMMARY"
