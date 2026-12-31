@@ -19,7 +19,7 @@ spec.loader.exec_module(migration)
 CONFIG = Base.metadata.tables["dividend_method_config"]
 POSITION = Base.metadata.tables["portfolio_position"]
 PRODUCT = Base.metadata.tables["product"]
-# 与迁移 0027 同口径：业务日按 UTC+8（Asia/Shanghai），不用进程本地 date.today()。
+# 模块级 TODAY 是导入期快照，禁止直接与执行期取值比较（跨 CST 零点会相差一天，#1207）。
 TODAY = (datetime.now(timezone.utc) + timedelta(hours=8)).date()
 
 
@@ -110,8 +110,17 @@ def test_revision_and_model_contract():
     assert "dividend_method_config" in Base.metadata.tables
 
 
-def test_upgrade_backfills_only_cn_otc_valid_holdings(migration_conn):
+def test_upgrade_backfills_only_cn_otc_valid_holdings(migration_conn, monkeypatch):
     """A9/A14：仅 CN_OTC、shares>0、platform 非 NULL 的最新快照三元组回填 default。"""
+    # 模拟会话在 CST 2026-12-31 23:59:59 导入，跨零点后于 CST 2027-01-01 00:00:00 执行迁移。
+    frozen_utc = datetime(2026, 12, 31, 16, 0, tzinfo=timezone.utc)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen_utc.astimezone(tz) if tz is not None else frozen_utc.replace(tzinfo=None)
+
+    monkeypatch.setattr(migration, "datetime", FrozenDateTime)
     conn = migration_conn
     _product(conn, "000300.OF", "HK_MUTUAL")
     _product(conn, "510300.SH", "CN_EXCHANGE")
@@ -134,7 +143,7 @@ def test_upgrade_backfills_only_cn_otc_valid_holdings(migration_conn):
     )
     assert row["source"] == "default"
     assert row["dividend_method"] == "reinvest_dividend"
-    assert row["effective_from"] == TODAY
+    assert row["effective_from"] == date(2027, 1, 1)
 
 
 def test_upgrade_is_idempotent(migration_conn):
