@@ -1,6 +1,6 @@
 # ============================================================================
-# E2E 形态对比链路守门：判定体、豁免来源、needs、artifact 命名耦合（issue #490）
-# 与 flaky 汇总的 outcome 接线（issue #570）
+# E2E 形态对比链路守门：判定体、豁免来源、needs、artifact 命名耦合（issue #490）、
+# flaky 汇总的 outcome 接线（issue #570）与 2 shard × 2 workers + merge 拓扑（issue #1195）
 # ============================================================================
 # compare 系 job 是「纯测试重构 PR 假绿灯」的唯一防线（#410）：两侧各跑一遍全量 E2E，
 # 归一化成 TSV 后比对。判定拆两类（#957）：形态列差异阻断、结果列只披露——判定本体在
@@ -63,25 +63,41 @@ DIFF_STEP = "Diff morphology"
 SWAP_STEP = "Swap e2e to base (baseline only)"
 CAPTURE_RUN_STEP = "Run Playwright tests (capture)"
 RAW_UPLOAD_STEP = "Upload raw JSON"
-#: flaky 汇总的接线（#570）：主运行步的 step id 是 `--require-input` 两档口径的唯一来源。
+#: flaky 汇总的接线（#570 → #1195）：分片后 outcome 来源改为 merge job 的 `needs.e2e.result`
+#: （两个 shard 全成功才是 success），两档判红语义不变。
 MAIN_RUN_STEP = "Run Playwright tests (main)"
 FLAKY_STEP = "Summarize flaky tests"
 E2E_OUTCOME_ENV = "E2E_OUTCOME"
+E2E_NEEDS_RESULT = "${{ needs.e2e.result }}"
 #: trace 取值的单点（#1190 Phase 0）：capture 步必须引用 `inputs.trace`，而默认值必须
 #: 保持 #958 的取证口径——config 缺省 `on-first-retry` 在 `--retries=0` 下永不产 trace。
 #: 取值写死在步骤里、或默认值被改成别的档，都不会让任何用例变红，只会静默丢失败证据。
 TRACE_INPUT = "trace"
 TRACE_EXPR = "${{ inputs.trace }}"
 TRACE_DEFAULT = "retain-on-failure"
-#: 诊断品上传步：缺文件**不该**染红 job（#414），故它们带 continue-on-error 且不带
-#: `if-no-files-found: error`。登记在案，新增诊断品步骤时加一行。
-DIAGNOSTIC_UPLOAD_STEPS = ("Upload Playwright report", "Upload failure evidence")
+#: 分片与合并拓扑（#1195 方案 A）。
+MERGE_JOB = "merge"
+SHARD_UPLOAD_STEP = "Upload shard blob"
+DOWNLOAD_BLOBS_STEP = "Download shard blobs"
+COUNT_STEP = "Flatten and verify shard count"
+MERGE_CAPTURE_STEP = "Merge reports (capture)"
+MERGE_MAIN_STEP = "Merge reports (main)"
+BLOB_OUTPUT_ENV = "PLAYWRIGHT_BLOB_OUTPUT_FILE"
+BLOB_OUTPUT_VALUE = "/tmp/blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}.zip"
+BLOB_UPLOAD_NAME = "blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}"
+RAW_JSON_PREFIX = "e2e-raw-"
+SHARD_ARG = "--shard=${{ matrix.shard }}/2"
+SHARD_REPORTER = "--reporter=list,blob"
+#: 必需数据产物（缺文件必须红，不带 continue-on-error）vs 诊断品（#414 不得染红 job）。
+REQUIRED_DATA_UPLOAD_STEPS = (SHARD_UPLOAD_STEP, RAW_UPLOAD_STEP)
+DIAGNOSTIC_UPLOAD_STEPS = ("Upload failure evidence", "Upload Playwright report")
 
 #: 前缀字面量在 workflow 里的登记清单（**含该前缀的行数**，不是行号也不是出现次数：
 #: 行号会随无关改动漂移，而一行可能提到两次，如 `--input .../e2e-raw-x/e2e-raw-x.json`）。
 #: 数字对不上即红：要么是新加的引用点没登记，要么是有人改名没同步本守门。
-#: e2e-stack.yml 的第 3 处是 input 的 description 文本——它算引用点，因为那是使用者
-#: 在 `uses:` 界面里看到的前缀契约，说错就是文档在骗人。
+#: #1195 重新清点后的位点：ci.yml 4 处不变（caller 声明、download pattern、两侧 --input）；
+#: e2e-stack.yml 3 处为 input description（前缀契约说明，改名即文档骗人）+ merge job 的
+#: `PLAYWRIGHT_JSON_OUTPUT_FILE` 与 `Upload raw JSON` path（分片 job 内不再出现字面量）。
 PREFIX_LITERAL_SITES = {
     ".github/workflows/ci.yml": 4,
     ".github/workflows/e2e-stack.yml": 3,
@@ -91,6 +107,54 @@ PREFIX_LITERAL_SITES = {
 def _lines_with(text_lines: list[str], directive: str) -> bool:
     """某条 YAML 键是否存在（忽略行尾注释：code_lines 不剥行内注释，理由见其文档）。"""
     return any(line.startswith(directive) for line in text_lines)
+
+
+def _body_lines_or_none(text: str, step: str, source: str) -> list[str] | None:
+    """取步骤 code_lines；步骤不存在时返回 None 让判据记 problem，而非抛异常打断反例集。"""
+    try:
+        return code_lines(step_body(text, step=step, source=source))
+    except pytest.fail.Exception:
+        return None
+
+
+def _run_lines_or_none(text: str, step: str, source: str) -> list[str] | None:
+    try:
+        return code_lines(step_run_block(text, step=step, source=source))
+    except pytest.fail.Exception:
+        return None
+
+
+def _job_lines_or_none(text: str, job: str, source: str) -> list[str] | None:
+    try:
+        return code_lines(job_block(text, job=job, source=source))
+    except pytest.fail.Exception:
+        return None
+
+
+def _job_props(text: str, job: str, source: str) -> list[str] | None:
+    """job 自身的 4 空格缩进属性（排除步骤内同名的 `if: always()` 干扰）。"""
+    try:
+        raw = job_block(text, job=job, source=source)
+    except pytest.fail.Exception:
+        return None
+    return [
+        l.strip() for l in raw.splitlines()
+        if l.strip() and not l.lstrip().startswith("#") and len(l) - len(l.lstrip()) == 4
+    ]
+
+
+def remove_step_block(text: str, step_name: str) -> str:
+    """从合成 YAML 中删掉整个步骤块（用于「删计数步 / 少传 blob 上传」变异）。"""
+    out, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        if line.strip() and not line.lstrip().startswith("#") and (len(line) - len(line.lstrip())) <= 6:
+            skipping = False
+        if line.rstrip("\n") == f"      - name: {step_name}":
+            skipping = True
+            continue
+        if not skipping:
+            out.append(line)
+    return "".join(out)
 
 
 # ============================================================================
@@ -281,42 +345,45 @@ def trace_input_problems(stack_text: str) -> list[str]:
 
 
 def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> list[str]:
-    """capture 分支与 baseline 换目录步里「改了就静默失真」的结构约束。
+    """capture 分支、baseline 换目录步与上传产物分类「改了就静默失真」的结构约束。
 
-    `--trace` 取值（#958/#1190）与 `--workers=2` 同属采集口径：trace 的取值必须由
-    `inputs.trace` 单点提供、默认值保持 `retain-on-failure`——配置缺省 `on-first-retry`
-    在 `--retries=0` 下永不产出 trace，删掉显式开关或写死取值都不会让任何用例变红，
-    只会让下一次 mobile 抖动红退回到「没有 trace 可查」（#958 立项时的证据缺口）。
+    `--trace` 取值（#958/#1190）与 `--workers=2` 同属采集口径；#1195 起分片只产 blob，
+    `if-no-files-found: error` 从「全局恰好 1 行（raw JSON）」演进为按产物类别收口：
+    必需数据产物（`Upload shard blob`、`Upload raw JSON`）必须带 `error` 且不带
+    `continue-on-error`，诊断品（`Upload failure evidence`、`Upload Playwright report`）
+    必须带 `continue-on-error: true` 且不得带 `error`（#414）。全局 `error` 行数也须
+    恰好等于必需数据上传步数，防止其他未登记步骤偷挂 `error`。
     """
     problems = []
-    run_text = step_run_block(stack_text, step=CAPTURE_RUN_STEP, source=source)
-    joined = " ".join(code_lines(run_text))
-    for token in ("--retries=${{ inputs.retries }}", "--workers=2"):
-        if token not in joined:
+    run_lines = _run_lines_or_none(stack_text, CAPTURE_RUN_STEP, source)
+    if run_lines is None:
+        problems.append(f"找不到 `{CAPTURE_RUN_STEP}` 的 run 块——capture 采集步丢失或被改名")
+    else:
+        joined = " ".join(run_lines)
+        for token in ("--retries=${{ inputs.retries }}", "--workers=2"):
+            if token not in joined:
+                problems.append(
+                    f"capture 运行步丢了 `{token}`"
+                    + ("（retry 会把 flaky 洗成 passed，形态对比失真）" if "retries" in token
+                       else "（并发数一变，两侧时序分布不同，假 diff）")
+                )
+        if f"--trace {TRACE_EXPR}" not in joined:
             problems.append(
-                f"capture 运行步丢了 `{token}`"
-                + ("（retry 会把 flaky 洗成 passed，形态对比失真）" if "retries" in token
-                   else "（并发数一变，两侧时序分布不同，假 diff）")
+                f"capture 运行步没走 `--trace {TRACE_EXPR}`——取值必须由 inputs.trace 单点提供"
+                f"（默认 {TRACE_DEFAULT}，#958）；写死或删掉都会让取证口径再度静默失效"
             )
-    if f"--trace {TRACE_EXPR}" not in joined:
-        problems.append(
-            f"capture 运行步没走 `--trace {TRACE_EXPR}`——取值必须由 inputs.trace 单点提供"
-            f"（默认 {TRACE_DEFAULT}，#958）；写死或删掉都会让取证口径再度静默失效"
-        )
     problems.extend(trace_input_problems(stack_text))
-    swap = code_lines(step_run_block(stack_text, step=SWAP_STEP, source=source))
-    if f"if: inputs.mode == 'capture' && inputs.side == '{SIDES[0]}'" not in code_lines(
-        step_body(stack_text, step=SWAP_STEP, source=source)
-    ):
+    swap_body = _body_lines_or_none(stack_text, SWAP_STEP, source)
+    swap = _run_lines_or_none(stack_text, SWAP_STEP, source) or []
+    if swap_body is None or f"if: inputs.mode == 'capture' && inputs.side == '{SIDES[0]}'" not in swap_body:
         problems.append(
-            f"`{SWAP_STEP}` 的条件不再同时看 mode 与 side——baseline 会被换到不该换的侧"
+            f"`{SWAP_STEP}` 的条件不再同时看 mode 与 side（或步骤丢失）——baseline 会被换到不该换的侧"
         )
     if "rm -rf frontend/e2e" not in swap:
         problems.append("swap 步丢了 `rm -rf frontend/e2e`——head 独有 spec 残留成并集")
-    body = code_lines(step_body(stack_text, step=SWAP_STEP, source=source))
-    if not _lines_with(body, f"PR_BASE_SHA: {BASE_SHA}"):
+    if not _lines_with(swap_body or [], f"PR_BASE_SHA: {BASE_SHA}"):
         problems.append("swap 步丢了 `PR_BASE_SHA` env——分叉点必须由 base.sha 参与计算（#827）")
-    if not _lines_with(body, f"PR_HEAD_SHA: {HEAD_SHA}"):
+    if not _lines_with(swap_body or [], f"PR_HEAD_SHA: {HEAD_SHA}"):
         problems.append("swap 步丢了 `PR_HEAD_SHA` env——少一半输入，merge-base 会退化成 base.sha")
     if FORK_ASSIGN not in swap:
         problems.append(
@@ -328,53 +395,211 @@ def capture_problems(stack_text: str, stack_lines: list[str], source: str) -> li
             "swap 步的检出基准不再是分叉点（**带引号的** `$FORK_SHA`）——"
             "空值展开会让 baseline 静默等同 candidate，恒空 diff 且全绿（#490）"
         )
-    raw = code_lines(step_body(stack_text, step=RAW_UPLOAD_STEP, source=source))
-    if not _lines_with(raw, "if-no-files-found: error"):
+
+    for step in REQUIRED_DATA_UPLOAD_STEPS:
+        body = _body_lines_or_none(stack_text, step, source)
+        if body is None:
+            problems.append(f"找不到必需数据上传步 `{step}`——产物链路不完整")
+            continue
+        if not _lines_with(body, "if-no-files-found: error"):
+            problems.append(
+                f"`{step}` 丢了 `if-no-files-found: error`——"
+                "必需数据产物缺失必须响亮失败，不允许静默缺片/缺 raw JSON"
+            )
+        if _lines_with(body, "continue-on-error: true"):
+            problems.append(f"必需数据上传步 `{step}` 不得带 `continue-on-error: true`")
+
+    all_lines = code_lines(stack_text)
+    moved = sum(1 for line in all_lines if line.startswith("if-no-files-found: error"))
+    if moved != len(REQUIRED_DATA_UPLOAD_STEPS):
         problems.append(
-            f"`{RAW_UPLOAD_STEP}` 丢了 `if-no-files-found: error`——"
-            "raw JSON 是 normalizer 的必需输入，缺失必须响亮失败"
-        )
-    moved = sum(1 for line in stack_lines if line.startswith("if-no-files-found: error"))
-    if moved != 1:
-        problems.append(
-            f"`if-no-files-found: error` 全 job 有 {moved} 行（期望只在 {RAW_UPLOAD_STEP}）"
-            "——诊断品缺文件不该染红 job（#414）"
+            f"`if-no-files-found: error` 全文件有 {moved} 行（期望 {len(REQUIRED_DATA_UPLOAD_STEPS)} 行，"
+            f"仅允许挂在 {list(REQUIRED_DATA_UPLOAD_STEPS)}）——诊断品缺文件不该染红 job（#414）"
         )
     for step in DIAGNOSTIC_UPLOAD_STEPS:
-        body = code_lines(step_body(stack_text, step=step, source=source))
+        body = _body_lines_or_none(stack_text, step, source)
+        if body is None:
+            problems.append(f"找不到诊断品上传步 `{step}`")
+            continue
         if not _lines_with(body, "continue-on-error: true"):
             problems.append(f"诊断品步骤 `{step}` 丢了 continue-on-error: true（#414）")
+        if _lines_with(body, "if-no-files-found: error"):
+            problems.append(f"诊断品步骤 `{step}` 不得带 `if-no-files-found: error`（#414）")
     return problems
 
 
-def flaky_wiring_problems(stack_text: str, *, source: str) -> list[str]:
-    """flaky 汇总 `--require-input` 的接线（#570）→ 问题清单（空 = 合规）。
-
-    PR #568 引入的两档口径（E2E 成功 ⇒ 缺 JSON 判红，否则只发 warning）以
-    `steps.<主运行步 id>.outcome` 为唯一判据；而**这条接线自己过去零守门**：把主运行步的
-    `id: e2e_main` 改名，GitHub 把 `steps.e2e_main.outcome` 解析成空串 ⇒ 条件恒假 ⇒
-    `--require-input` 静默失效，flaky 可见性退回 #491 修复前，且不会有任何一步变红。
-
-    与 `exempt_problems` 同款立场：**钉来源，不钉结果**——断言 outcome 取自**主运行步当前
-    的 step id**，一致改名（id 与引用同步）判绿，只改一处判红。
-    """
-    main_step = code_lines(step_body(stack_text, step=MAIN_RUN_STEP, source=source))
-    step_id = next((line.split(":", 1)[1].strip() for line in main_step if line.startswith("id:")), None)
-    if not step_id:
-        return [
-            f"`{MAIN_RUN_STEP}` 没有 `id:`——`{FLAKY_STEP}` 的 outcome 没有来源，"
-            "`--require-input` 的两档口径无从接线（#570）"
-        ]
+def shard_topology_problems(stack_text: str, source: str = "e2e-stack.yml") -> list[str]:
+    """#1195 分片（matrix shard=[1,2]）+ merge（摊平、2 片计数、merge-reports、canonical 产物）拓扑。"""
     problems: list[str] = []
-    flaky_step = code_lines(step_body(stack_text, step=FLAKY_STEP, source=source))
-    expected_env = f"{E2E_OUTCOME_ENV}: ${{{{ steps.{step_id}.outcome }}}}"
+    shard_num = 2
+    e2e_lines = _job_lines_or_none(stack_text, "e2e", f"{source}:e2e")
+    if e2e_lines is None:
+        return [f"{source} 中找不到 `e2e` job"]
+    if not _lines_with(e2e_lines, "fail-fast: false"):
+        problems.append("e2e matrix 丢了 `fail-fast: false`——一片失败会取消另一片，掩盖缺片证据")
+    shard_line = next((l for l in e2e_lines if l.startswith("shard:")), None)
+    m = re.fullmatch(r"shard:\s*\[([^\]]*)\]", shard_line or "")
+    shards = [x.strip() for x in m.group(1).split(",") if x.strip()] if m else []
+    if shards != ["1", "2"]:
+        problems.append(f"e2e matrix shard 必须是 `[1, 2]`（恰为 2 片），实际为 `{shard_line}`")
+    else:
+        shard_num = len(shards)
+
+    # main 与 capture 两个运行步：都必须切 --shard、用 list,blob，且只写 shard 命名的 BLOB env。
+    for step in (MAIN_RUN_STEP, CAPTURE_RUN_STEP):
+        body = _body_lines_or_none(stack_text, step, source)
+        run = _run_lines_or_none(stack_text, step, source)
+        if body is None or run is None:
+            problems.append(f"找不到 `{step}` 或其 run 块")
+            continue
+        joined = " ".join(run)
+        if SHARD_ARG not in joined:
+            problems.append(f"`{step}` 丢了 `{SHARD_ARG}`——未分片或分片参数来源不对")
+        elif f"--shard=${{{{ matrix.shard }}}}/{shard_num}" not in joined:
+            problems.append(f"`{step}` 的 `--shard` 分母与 matrix 片数（{shard_num}）不一致")
+        if SHARD_REPORTER not in joined:
+            problems.append(f"`{step}` 丢了 `{SHARD_REPORTER}`——分片须产 blob 供 merge 合并")
+        if not _lines_with(body, f"{BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}"):
+            problems.append(
+                f"`{step}` 缺少唯一的 `{BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}`——"
+                "blob 落盘名须含 artifact_prefix 与 matrix.shard"
+            )
+        if any(l.startswith("PLAYWRIGHT_JSON_OUTPUT_FILE") for l in body):
+            problems.append(f"`{step}` 不应再直接产 `PLAYWRIGHT_JSON_OUTPUT_FILE`（JSON 由 merge 统一产出）")
+
+    blob_body = _body_lines_or_none(stack_text, SHARD_UPLOAD_STEP, source)
+    if blob_body is None:
+        problems.append(f"缺少 `{SHARD_UPLOAD_STEP}` 步骤——少传一个分片 blob 会让 merge 只能静默合并单片")
+    else:
+        if not _lines_with(blob_body, f"name: {BLOB_UPLOAD_NAME}"):
+            problems.append(
+                f"`{SHARD_UPLOAD_STEP}` 的 artifact name 不是 `blob-<artifact_prefix>-s${{{{ matrix.shard }}}}`"
+            )
+        if not _lines_with(blob_body, f"path: {BLOB_OUTPUT_VALUE}"):
+            problems.append(f"`{SHARD_UPLOAD_STEP}` 的上传 path 不是精确的 shard blob 文件路径")
+
+    merge_lines = _job_lines_or_none(stack_text, MERGE_JOB, f"{source}:{MERGE_JOB}")
+    if merge_lines is None:
+        problems.append(f"{source} 缺少 `{MERGE_JOB}` job")
+        return problems
+    merge_props = _job_props(stack_text, MERGE_JOB, f"{source}:{MERGE_JOB}") or []
+    if "needs: e2e" not in merge_props:
+        problems.append(f"`{MERGE_JOB}` job 必须 `needs: e2e`")
+    if "if: always()" not in merge_props:
+        problems.append(f"`{MERGE_JOB}` job 必须 `if: always()`——某片失败时仍需 merge 显式报缺片")
+
+    for required_in_merge in (DOWNLOAD_BLOBS_STEP, COUNT_STEP, MERGE_CAPTURE_STEP, MERGE_MAIN_STEP,
+                              RAW_UPLOAD_STEP, "Upload Playwright report", FLAKY_STEP):
+        if f"- name: {required_in_merge}" not in merge_lines:
+            problems.append(f"`{MERGE_JOB}` job 内缺少步骤 `- name: {required_in_merge}`（被删或被挪出 merge）")
+
+    dl_body = _body_lines_or_none(stack_text, DOWNLOAD_BLOBS_STEP, source)
+    if dl_body is not None:
+        expected_pattern = "pattern: blob-${{ inputs.artifact_prefix }}-s*"
+        if not _lines_with(dl_body, expected_pattern):
+            problems.append(
+                f"`{DOWNLOAD_BLOBS_STEP}` 的 pattern 必须是 `{expected_pattern}`——"
+                "放宽成 `*` 或丢 artifact_prefix 会让 main/baseline/candidate 串片"
+            )
+
+    count_run = _run_lines_or_none(stack_text, COUNT_STEP, source)
+    if count_run is not None:
+        joined_count = " ".join(count_run)
+        # 摊平：从下载子目录找 zip，单层 cp 进 /tmp/blobs；merge 输入必须是 /tmp/blobs。
+        if "find /tmp/blobs-dl" not in joined_count or "cp -n" not in joined_count \
+                or "/tmp/blobs/" not in joined_count or "xargs -0 -r" not in joined_count:
+            problems.append(
+                f"`{COUNT_STEP}` 必须把 /tmp/blobs-dl 的 zip 摊平（cp -n + xargs -0 -r）到单层 /tmp/blobs——"
+                "download-artifact 子目录直接喂 merge 会读到 0 个顶层 zip"
+            )
+        if "find /tmp/blobs -maxdepth 1" not in joined_count:
+            problems.append(f"`{COUNT_STEP}` 必须在摊平后的 /tmp/blobs（maxdepth 1）上计数")
+        cond_text = f'if [ "$COUNT" -ne {shard_num} ]; then'
+        if cond_text not in count_run:
+            problems.append(
+                f"`{COUNT_STEP}` 的判红条件必须是 `{cond_text}`（恰为 matrix 片数 {shard_num}，"
+                "禁止 `-eq 1` / `-ge 1` / 只判 0 片等放宽）"
+            )
+        else:
+            i_cond = count_run.index(cond_text)
+            branch_end = next(
+                (i for i in range(i_cond + 1, len(count_run)) if count_run[i] == "fi"),
+                len(count_run),
+            )
+            branch = count_run[i_cond:branch_end]
+            i_error = next((i for i, l in enumerate(branch) if "::error::" in l and "$COUNT" in l), None)
+            if i_error is None:
+                problems.append(f"`{COUNT_STEP}` 失败分支缺少打印实际片数的 `::error::` 注解")
+            if not any(l.startswith("find ") for l in branch):
+                problems.append(f"`{COUNT_STEP}` 失败分支缺少列出实际文件的 `find`")
+            i_exit = next((i for i, l in enumerate(branch) if l == "exit 1"), None)
+            if i_exit is None:
+                problems.append(f"`{COUNT_STEP}` 失败分支没有显式 `exit 1`——缺片/0 片会被静默合并放行")
+            elif i_error is None or i_error > i_exit:
+                problems.append(f"`{COUNT_STEP}` 的 `exit 1` 必须排在 `::error::` 之后，否则报错进不了日志")
+
+    for step, reporter, json_path in (
+        (MERGE_CAPTURE_STEP, "json", f"/tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json"),
+        (MERGE_MAIN_STEP, "html,json", "/tmp/e2e-flaky.json"),
+    ):
+        body = _body_lines_or_none(stack_text, step, source)
+        run = _run_lines_or_none(stack_text, step, source)
+        if body is None or run is None:
+            if f"- name: {step}" in merge_lines:
+                problems.append(f"`{step}` 缺少 run 块")
+            continue
+        joined = " ".join(run)
+        expected_cmd = f"npx playwright merge-reports --reporter={reporter} /tmp/blobs"
+        if not re.search(re.escape(expected_cmd) + r"(?:\s|$)", joined):
+            problems.append(f"`{step}` 命令应为 `{expected_cmd}`——merge 输入须为摊平目录 /tmp/blobs")
+        if not _lines_with(body, f"PLAYWRIGHT_JSON_OUTPUT_FILE: {json_path}"):
+            problems.append(f"`{step}` 缺少 `PLAYWRIGHT_JSON_OUTPUT_FILE: {json_path}` 接线")
+        if not _lines_with(body, "working-directory: frontend"):
+            problems.append(f"`{step}` 缺少 `working-directory: frontend`（HTML 默认落 frontend/playwright-report）")
+        for swallow in ("|| rc=$?", "|| true", "|| :"):
+            if swallow in joined:
+                problems.append(f"`{step}` 用 `{swallow}` 吞码——merge 只对 reporter 故障退出非 0，不应吞掉")
+    return problems
+
+
+def stack_structure_problems(stack_text: str) -> list[str]:
+    """整份 e2e-stack.yml 的合成判据（真身总断言与反例共用入口）。"""
+    return (
+        capture_problems(stack_text, code_lines(stack_text), "e2e-stack.yml")
+        + shard_topology_problems(stack_text)
+        + flaky_wiring_problems(stack_text, source="e2e-stack.yml")
+    )
+
+
+def flaky_wiring_problems(stack_text: str, *, source: str) -> list[str]:
+    """flaky 汇总 `--require-input` 的接线（#570 两档语义，#1195 outcome 源改为 merge 的 needs）。
+
+    分片后主运行步在两个 shard runner 上各跑一次，单 runner 的 step outcome 不再代表全局：
+    两档口径的判据必须是 merge job 的 `${{ needs.e2e.result }}`（且 merge `needs: e2e`、`if: always()`）。
+    若改回 `steps.e2e_main.outcome`（本文件已无 `id: e2e_main`）或写死常量，GitHub 会把不存在的
+    step 表达式解析成空串 ⇒ 条件恒假 ⇒ `--require-input` 静默失效。故这里钉死 env 精确来源。
+    """
+    problems: list[str] = []
+    merge_lines = _job_lines_or_none(stack_text, MERGE_JOB, f"{source}:{MERGE_JOB}")
+    if merge_lines is None or f"- name: {FLAKY_STEP}" not in merge_lines:
+        problems.append(f"`{FLAKY_STEP}` 不在 `{MERGE_JOB}` job 内——合并后 JSON 在 merge job 产出")
+    merge_props = _job_props(stack_text, MERGE_JOB, f"{source}:{MERGE_JOB}")
+    if merge_props is not None and (
+        "needs: e2e" not in merge_props or "if: always()" not in merge_props
+    ):
+        problems.append(f"`{MERGE_JOB}` 缺少 `needs: e2e` 或 `if: always()`，`needs.e2e.result` 无有效聚合来源")
+    flaky_step = _body_lines_or_none(stack_text, FLAKY_STEP, source)
+    run = _run_lines_or_none(stack_text, FLAKY_STEP, source)
+    if flaky_step is None or run is None:
+        problems.append(f"找不到 `{FLAKY_STEP}` 或其 run 块")
+        return problems
+    expected_env = f"{E2E_OUTCOME_ENV}: {E2E_NEEDS_RESULT}"
     if expected_env not in flaky_step:
         problems.append(
             f"`{FLAKY_STEP}` 的 {E2E_OUTCOME_ENV} 不再是 `{expected_env}`——"
-            "主运行步 id 改名没同步时 GitHub 会把表达式解析成空串：条件恒假，"
-            "`--require-input` 静默失效，该红的时候只发 warning（#570）"
+            "outcome 改回不存在的 step id 或写死时表达式解析为空/恒真，"
+            "`--require-input` 静默失效或恒判红（#491/#570/#1195）"
         )
-    run = code_lines(step_run_block(stack_text, step=FLAKY_STEP, source=source))
     defaults = [i for i, line in enumerate(run) if line.startswith("ARGS=")]
     cond = [i for i, line in enumerate(run)
             if line.startswith("if ") and f"${E2E_OUTCOME_ENV}" in line and "success" in line]
@@ -450,11 +675,10 @@ def compliant_needs() -> tuple[list[str], list[str]]:
     )
 
 
-def compliant_capture_stack() -> str:
-    """capture 分支的合规骨架（step 头缩进与真身一致：6 空格）。
+def compliant_shard_stack() -> str:
+    """#1195 分片 + merge + capture/flaky 完整合规底本（step 头缩进与真身一致：6 空格）。
 
-    带上 `workflow_call.inputs.trace` 的前导，因为 `capture_problems` 同时判「步骤引用
-    inputs.trace」与「默认值保持 retain-on-failure」两件事（#1190）。
+    capture、shard 拓扑、flaky 三组判据共用同一份自持底本，真身结构演进时反例仍能独立运行。
     """
     return "\n".join(
         [
@@ -464,6 +688,11 @@ def compliant_capture_stack() -> str:
             "        required: false",
             "        type: string",
             f"        default: {TRACE_DEFAULT}",
+            "  e2e:",
+            "    strategy:",
+            "      fail-fast: false",
+            "      matrix:",
+            "        shard: [1, 2]",
             f"      - name: {SWAP_STEP}",
             f"        if: inputs.mode == 'capture' && inputs.side == '{SIDES[0]}'",
             "        env:",
@@ -476,43 +705,96 @@ def compliant_capture_stack() -> str:
             '            echo "::notice::PR 分支落后 base，baseline e2e 按分叉点检出（#827）"',
             "          fi",
             f"          {FORK_CHECKOUT}",
+            f"      - name: {MAIN_RUN_STEP}",
+            "        if: inputs.mode == 'main'",
+            "        working-directory: frontend",
+            "        env:",
+            f"          {BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}",
+            "        run: |",
+            "          npx playwright test --retries=${{ inputs.retries }} \\",
+            f"            --shard=${{{{ matrix.shard }}}}/2 {SHARD_REPORTER}",
             f"      - name: {CAPTURE_RUN_STEP}",
+            "        if: inputs.mode == 'capture'",
+            "        working-directory: frontend",
+            "        env:",
+            f"          {BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}",
             "        run: |",
             "          rc=0",
-            "          npx playwright test --retries=${{ inputs.retries }} --workers=2"
-            f" --trace {TRACE_EXPR} --reporter=list,json || rc=$?",
+            "          npx playwright test --retries=${{ inputs.retries }} --workers=2 \\",
+            f"            --trace {TRACE_EXPR} {SHARD_ARG} {SHARD_REPORTER} || rc=$?",
+            '          echo "playwright rc=$rc"',
+            f"      - name: {SHARD_UPLOAD_STEP}",
+            "        if: always()",
+            "        uses: actions/upload-artifact@v7",
+            "        with:",
+            f"          name: {BLOB_UPLOAD_NAME}",
+            f"          path: {BLOB_OUTPUT_VALUE}",
+            "          retention-days: 14",
+            "          if-no-files-found: error",
+            "      - name: Upload failure evidence",
+            "        if: always()",
+            "        continue-on-error: true",
+            "        uses: actions/upload-artifact@v7",
+            "        with:",
+            "          name: diag-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}",
+            "          if-no-files-found: warn",
+            f"  {MERGE_JOB}:",
+            "    needs: e2e",
+            "    if: always()",
+            "    runs-on: ubuntu-24.04",
+            "    steps:",
+            f"      - name: {DOWNLOAD_BLOBS_STEP}",
+            "        uses: actions/download-artifact@v8",
+            "        with:",
+            "          pattern: blob-${{ inputs.artifact_prefix }}-s*",
+            "          path: /tmp/blobs-dl",
+            f"      - name: {COUNT_STEP}",
+            "        if: always()",
+            "        run: |",
+            "          set -euo pipefail",
+            "          rm -rf /tmp/blobs && mkdir -p /tmp/blobs",
+            "          mkdir -p /tmp/blobs-dl",
+            "          find /tmp/blobs-dl -type f -name '*.zip' -print0 \\",
+            "            | xargs -0 -r -I{} cp -n {} /tmp/blobs/",
+            "          COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l | tr -d ' ')",
+            '          if [ "$COUNT" -ne 2 ]; then',
+            '            echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"',
+            "            find /tmp/blobs-dl -maxdepth 3 -print",
+            "            find /tmp/blobs -maxdepth 1 -print",
+            "            exit 1",
+            "          fi",
+            f"      - name: {MERGE_CAPTURE_STEP}",
+            "        if: inputs.mode == 'capture'",
+            "        working-directory: frontend",
+            "        env:",
+            f"          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json",
+            "        run: |",
+            "          npx playwright merge-reports --reporter=json /tmp/blobs",
+            f"      - name: {MERGE_MAIN_STEP}",
+            "        if: inputs.mode == 'main'",
+            "        working-directory: frontend",
+            "        env:",
+            "          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-flaky.json",
+            "        run: |",
+            "          npx playwright merge-reports --reporter=html,json /tmp/blobs",
             f"      - name: {RAW_UPLOAD_STEP}",
+            "        if: always() && inputs.mode == 'capture'",
             "        uses: actions/upload-artifact@v7",
             "        with:",
             "          name: ${{ inputs.artifact_prefix }}",
-            f"          path: /tmp/e2e-placeholder{INPUTS_SIDE}.json",
+            f"          path: /tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json",
             "          if-no-files-found: error",
-            "      - name: Upload failure evidence",
-            "        continue-on-error: true",
-            "        uses: actions/upload-artifact@v7",
             "      - name: Upload Playwright report",
+            "        if: always() && inputs.mode == 'main'",
             "        continue-on-error: true",
             "        uses: actions/upload-artifact@v7",
-        ]
-    )
-
-
-def compliant_flaky_stack(step_id: str = "e2e_main") -> str:
-    """flaky 汇总接线的合规骨架（step 头缩进与真身一致：6 空格）。
-
-    `step_id` 可参数化是为了让「一致改名判绿 / 只改一处判红」这对反例跑在同一份底本上：
-    判据钉的是**来源**（outcome 取自主运行步当前的 id），不是某个具体名字。
-    """
-    return "\n".join(
-        [
-            f"      - name: {MAIN_RUN_STEP}",
-            f"        id: {step_id}",
-            "        if: inputs.mode == 'main'",
-            "        run: npx playwright test --retries=${{ inputs.retries }}",
+            "        with:",
+            "          name: ${{ inputs.artifact_prefix }}",
+            "          path: frontend/playwright-report/",
             f"      - name: {FLAKY_STEP}",
             "        if: always() && inputs.mode == 'main'",
             "        env:",
-            f"          {E2E_OUTCOME_ENV}: ${{{{ steps.{step_id}.outcome }}}}",
+            f"          {E2E_OUTCOME_ENV}: {E2E_NEEDS_RESULT}",
             "        run: |",
             '          ARGS=""',
             f'          if [ "${E2E_OUTCOME_ENV}" = "success" ]; then',
@@ -522,6 +804,16 @@ def compliant_flaky_stack(step_id: str = "e2e_main") -> str:
             ' >> "$GITHUB_STEP_SUMMARY"',
         ]
     )
+
+
+def compliant_capture_stack() -> str:
+    """capture / flaky 反例底本（#1195 起统一复用完整分片底本）。"""
+    return compliant_shard_stack()
+
+
+def compliant_flaky_stack() -> str:
+    """flaky 汇总接线的合规骨架（#1195 起 outcome 取 `needs.e2e.result`）。"""
+    return compliant_shard_stack()
 
 
 # ============================================================================
@@ -593,10 +885,9 @@ class TestJudgeBody:
 
 class TestArtifactNaming:
     def test_naming_sites_are_single_sourced(self, prefix, compare_block, stack_text):
+        # #1195 后 JSON 落盘 env 与 raw 上传 path 移到 merge job：全文件查，但仍逐处钉精确字符串。
         problems = naming_problems(
-            prefix, code_lines(compare_block), code_lines(job_block(
-                stack_text, job="e2e", source="e2e-stack.yml:e2e"
-            ))
+            prefix, code_lines(compare_block), code_lines(stack_text)
         )
         assert not problems, "；".join(problems)
 
@@ -632,23 +923,54 @@ class TestCaptureStructure:
     def test_real_capture_branch_is_pinned(self, stack_text):
         problems = capture_problems(
             stack_text,
-            code_lines(job_block(stack_text, job="e2e", source="e2e-stack.yml:e2e")),
-            "e2e-stack.yml:e2e",
+            code_lines(stack_text),
+            "e2e-stack.yml",
         )
         assert not problems, "e2e-stack.yml 的 capture 分支不再满足：" + "；".join(problems)
 
+    def test_compliant_capture_template_is_compliant(self):
+        text = compliant_capture_stack()
+        assert capture_problems(text, code_lines(text), "合成 capture") == []
+
+
+class TestShardTopology:
+    """#1195：2 shard × 2 workers + merge 合并回 canonical 单 JSON 的结构不变量（SPEC §5）。"""
+
+    def test_compliant_shard_template_is_compliant(self):
+        assert stack_structure_problems(compliant_shard_stack()) == []
+
+    def test_real_shard_topology_is_pinned(self, stack_text):
+        problems = stack_structure_problems(stack_text)
+        assert not problems, "e2e-stack.yml 的分片/合并拓扑不满足：" + "；".join(problems)
+
+    def test_shard_count_matrix_arg_and_artifact_suffix_agree(self, stack_text):
+        """matrix 恰 2 片、`--shard` 分母、计数条件与 blob 名后缀同源（真身显式核对）。"""
+        e2e = code_lines(job_block(stack_text, job="e2e", source="e2e-stack.yml:e2e"))
+        merge = code_lines(job_block(stack_text, job=MERGE_JOB, source="e2e-stack.yml:merge"))
+        assert "shard: [1, 2]" in e2e
+        for step in (MAIN_RUN_STEP, CAPTURE_RUN_STEP):
+            run = " ".join(code_lines(step_run_block(stack_text, step=step, source="e2e-stack.yml")))
+            assert f"{SHARD_ARG}" in run and "/2" in SHARD_ARG
+        assert f"name: {BLOB_UPLOAD_NAME}" in e2e
+        assert 'if [ "$COUNT" -ne 2 ]; then' in merge
+
+    def test_blob_artifact_is_not_consumed_by_compare(self, ci_text):
+        """Q3① 方案 A：compare 下载仍只认 canonical e2e-raw-*，blob/diag 不被下游按名消费。"""
+        compare = code_lines(job_block(ci_text, job=COMPARE_JOB, source=f"ci.yml:{COMPARE_JOB}"))
+        assert "pattern: e2e-raw-*" in compare
+        assert not any("blob-" in line or "diag-" in line for line in compare)
+
 
 class TestFlakyWiring:
-    """#570：flaky 汇总的 outcome 接线。
+    """#570（两档语义）+ #1195（outcome 源迁移到 `needs.e2e.result`）的接线守门。
 
-    判据函数先于用例存在过一版（PR #615 审查 Blocker 1）：`flaky_wiring_problems` 全仓
-    零调用方，真身绿例与合成反例都没有——把 `id: e2e_main` 改名而不同步引用，全套测试
-    照绿、`--require-input` 两档口径静默失效，正是 #570 立项要防的形态。守门没被调用
-    就等于不存在，还会在台账上留下「已守住」的虚假信心。
+    分片后主运行步分散在两个 runner，flaky 步必须在 merge job 以聚合结果
+    `${{ needs.e2e.result }}` 为判据；若断源或改回旧的 step id，条件恒假会让
+    `--require-input` 静默失效（#570 的同类假绿灯）。
     """
 
     def test_real_flaky_wiring_is_pinned(self, stack_text):
-        problems = flaky_wiring_problems(stack_text, source="e2e-stack.yml:e2e")
+        problems = flaky_wiring_problems(stack_text, source="e2e-stack.yml")
         assert not problems, "e2e-stack.yml 的 flaky 汇总接线不再满足：" + "；".join(problems)
 
 
@@ -849,46 +1171,70 @@ class TestGuardIsDiscriminating:
         assert capture_problems(mutated, code_lines(mutated), "合成 capture")
 
     def test_if_no_files_found_moved_to_a_diagnostic_is_caught(self):
-        mutated = compliant_capture_stack().replace(
-            "          path: /tmp/e2e-placeholder" + INPUTS_SIDE + ".json\n"
-            "          if-no-files-found: error\n",
-            "          path: /tmp/e2e-placeholder" + INPUTS_SIDE + ".json\n",
+        """#1195 演进：必需数据步丢 error 且诊断品偷挂 error → 必须同时点名两边。"""
+        raw_path_block = (
+            f"          path: /tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json\n"
+            "          if-no-files-found: error\n"
+        )
+        base = compliant_capture_stack()
+        assert raw_path_block in base
+        mutated = base.replace(
+            raw_path_block,
+            f"          path: /tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json\n",
         ).replace(
-            "      - name: Upload failure evidence\n        continue-on-error: true\n",
-            "      - name: Upload failure evidence\n        continue-on-error: true\n"
+            "      - name: Upload failure evidence\n        if: always()\n        continue-on-error: true\n",
+            "      - name: Upload failure evidence\n        if: always()\n        continue-on-error: true\n"
             "        if-no-files-found: error\n",
         )
-        assert mutated != compliant_capture_stack()
+        assert mutated != base
         problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
         assert any(RAW_UPLOAD_STEP in p for p in problems), problems
+        assert any("Upload failure evidence" in p and "if-no-files-found" in p for p in problems), problems
 
     def test_compliant_capture_template_is_compliant(self):
         text = compliant_capture_stack()
         assert capture_problems(text, code_lines(text), "合成 capture") == []
 
-    # ---- flaky 汇总的 outcome 接线（#570）----
+    # ---- flaky 汇总的 outcome 接线（#570 两档语义 + #1195 `needs.e2e.result`）----
 
     def test_compliant_flaky_template_is_compliant(self):
         text = compliant_flaky_stack()
         assert flaky_wiring_problems(text, source="合成 flaky") == []
 
-    def test_single_sited_step_id_rename_is_caught(self):
-        """只改主运行步 id、不同步 outcome 引用 → 必须点名（#570 的失效形态本体）"""
-        text = compliant_flaky_stack()
-        mutated = text.replace("        id: e2e_main\n", "        id: e2e_run_renamed\n")
-        assert mutated != text
-        problems = flaky_wiring_problems(mutated, source="合成 flaky")
-        assert len(problems) == 1, problems
-        assert E2E_OUTCOME_ENV in problems[0], problems
+    def test_outcome_reverted_to_nonexistent_step_id_is_caught(self):
+        """SPEC §5：outcome 改回不存在的 step id（#1195 已移除 id: e2e_main）→ 条件恒假静默绿。"""
+        base = compliant_flaky_stack()
+        for ghost in ("steps.e2e_main.outcome", "steps.does_not_exist.outcome"):
+            mutated = base.replace(
+                f"{E2E_OUTCOME_ENV}: {E2E_NEEDS_RESULT}",
+                f"{E2E_OUTCOME_ENV}: ${{{{ {ghost} }}}}",
+            )
+            assert mutated != base
+            problems = flaky_wiring_problems(mutated, source="合成 flaky")
+            assert len(problems) == 1 and E2E_OUTCOME_ENV in problems[0], problems
 
-    def test_consistent_step_id_rename_is_green(self):
-        """id 与引用一起改名判绿：钉来源不钉名字，否则守门会逼人保留旧 id"""
-        assert flaky_wiring_problems(compliant_flaky_stack("e2e_run"), source="合成 flaky") == []
+    def test_outcome_hardcoded_success_is_caught(self):
+        """写死 success 让 `--require-input` 恒生效（E2E 已红还叠加噪声）或绕开聚合结果。"""
+        base = compliant_flaky_stack()
+        mutated = base.replace(
+            f"{E2E_OUTCOME_ENV}: {E2E_NEEDS_RESULT}",
+            f'{E2E_OUTCOME_ENV}: "success"',
+        )
+        assert mutated != base
+        assert flaky_wiring_problems(mutated, source="合成 flaky")
 
-    def test_missing_step_id_is_caught(self):
-        mutated = compliant_flaky_stack().replace("        id: e2e_main\n", "")
-        problems = flaky_wiring_problems(mutated, source="合成 flaky")
-        assert problems and "id:" in problems[0], problems
+    def test_merge_needs_or_always_lost_is_caught(self):
+        """merge 丢了 needs: e2e / if: always() → needs.e2e.result 无有效聚合来源。"""
+        base = compliant_flaky_stack()
+        mutated_needs = base.replace(f"  {MERGE_JOB}:\n    needs: e2e\n", f"  {MERGE_JOB}:\n")
+        assert mutated_needs != base
+        assert flaky_wiring_problems(mutated_needs, source="合成 flaky")
+        mutated_if = base.replace(
+            f"  {MERGE_JOB}:\n    needs: e2e\n    if: always()\n",
+            f"  {MERGE_JOB}:\n    needs: e2e\n",
+        )
+        assert mutated_if != base
+        assert flaky_wiring_problems(mutated_if, source="合成 flaky")
 
     def test_dropped_outcome_condition_is_caught(self):
         """没有以 outcome 为判据的分支 → 两档口径整体不成立"""
@@ -930,6 +1276,197 @@ class TestGuardIsDiscriminating:
         assert mutated != compliant_flaky_stack()
         problems = flaky_wiring_problems(mutated, source="合成 flaky")
         assert any("$ARGS" in p for p in problems), problems
+
+    # ---- #1195 分片与 merge 拓扑变异（SPEC §5 点名清单）----
+
+    def test_count_step_deleted_is_caught(self):
+        base = compliant_shard_stack()
+        mutated = remove_step_block(base, COUNT_STEP)
+        assert mutated != base and f"- name: {COUNT_STEP}" not in mutated
+        problems = shard_topology_problems(mutated)
+        assert any(COUNT_STEP in p for p in problems), problems
+        assert stack_structure_problems(mutated)
+
+    def test_count_condition_relaxed_to_eq1_or_ge1_is_caught(self):
+        base = compliant_shard_stack()
+        for bad in ('if [ "$COUNT" -eq 1 ]; then', 'if [ "$COUNT" -ge 1 ]; then',
+                    'if [ "$COUNT" -ne 1 ]; then'):
+            mutated = base.replace('if [ "$COUNT" -ne 2 ]; then', bad)
+            assert mutated != base
+            problems = shard_topology_problems(mutated)
+            assert any("判红条件" in p for p in problems), (bad, problems)
+
+    def test_blob_upload_step_missing_is_caught(self):
+        base = compliant_shard_stack()
+        mutated = remove_step_block(base, SHARD_UPLOAD_STEP)
+        assert mutated != base and SHARD_UPLOAD_STEP not in mutated
+        problems = shard_topology_problems(mutated)
+        assert any(SHARD_UPLOAD_STEP in p for p in problems), problems
+
+    def test_blob_artifact_suffix_dropped_is_caught(self):
+        """blob artifact 名丢 `-s${{ matrix.shard }}` 后缀 → 两片同名上传硬冲突/覆盖。"""
+        base = compliant_shard_stack()
+        mutated = base.replace(f"name: {BLOB_UPLOAD_NAME}", "name: blob-${{ inputs.artifact_prefix }}")
+        assert mutated != base
+        assert shard_topology_problems(mutated)
+
+    def test_merge_tolerating_zero_or_single_shard_is_caught(self):
+        """merge 容忍 0 片/1 片：删 exit 1、exit 0、或条件放宽成 `-lt 1`（1 片静默合并）。"""
+        base = compliant_shard_stack()
+        m1 = base.replace("            exit 1\n", "")
+        assert m1 != base
+        assert shard_topology_problems(m1)
+        m2 = base.replace("            exit 1\n", "            exit 0\n")
+        assert m2 != base
+        assert shard_topology_problems(m2)
+        m3 = base.replace('if [ "$COUNT" -ne 2 ]; then', 'if [ "$COUNT" -lt 1 ]; then')
+        assert m3 != base
+        assert shard_topology_problems(m3)
+
+    def test_download_pattern_relaxed_to_wildcard_is_caught(self):
+        base = compliant_shard_stack()
+        for bad in ("pattern: *", "pattern: blob-*"):
+            mutated = base.replace("pattern: blob-${{ inputs.artifact_prefix }}-s*", bad)
+            assert mutated != base
+            problems = shard_topology_problems(mutated)
+            assert any("pattern" in p for p in problems), (bad, problems)
+
+    def test_merge_input_points_to_unflattened_dir_is_caught(self):
+        """merge 直接吃 /tmp/blobs-dl（多子目录未摊平）或去掉摊平 cp → 0 顶层 zip。"""
+        base = compliant_shard_stack()
+        mutated = base.replace("merge-reports --reporter=json /tmp/blobs",
+                               "merge-reports --reporter=json /tmp/blobs-dl")
+        assert mutated != base
+        assert any("摊平目录" in p for p in shard_topology_problems(mutated))
+        m2 = base.replace("            | xargs -0 -r -I{} cp -n {} /tmp/blobs/\n", "")
+        assert m2 != base
+        assert any("摊平" in p for p in shard_topology_problems(m2))
+
+    def test_merge_command_reporter_or_json_wiring_broken_is_caught(self):
+        base = compliant_shard_stack()
+        m1 = base.replace("merge-reports --reporter=html,json /tmp/blobs",
+                          "merge-reports --reporter=json /tmp/blobs")
+        assert m1 != base and any("html,json" in p for p in shard_topology_problems(m1))
+        m2 = base.replace(
+            f"          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/{RAW_JSON_PREFIX}{INPUTS_SIDE}.json\n", ""
+        )
+        assert m2 != base and shard_topology_problems(m2)
+        m3 = base.replace("merge-reports --reporter=json /tmp/blobs",
+                          "merge-reports --reporter=json /tmp/blobs || true")
+        assert m3 != base and any("吞码" in p for p in shard_topology_problems(m3))
+
+    def test_matrix_not_two_shards_is_caught(self):
+        base = compliant_shard_stack()
+        for bad in ("        shard: [1]", "        shard: [1, 2, 3]"):
+            mutated = base.replace("        shard: [1, 2]", bad)
+            assert mutated != base
+            assert any("shard" in p for p in shard_topology_problems(mutated))
+
+    def test_shard_run_step_regressions_are_caught(self):
+        """运行步丢 --shard / 丢 list,blob / 重新直写 JSON env 都必须被点名。"""
+        base = compliant_shard_stack()
+        m1 = base.replace(f" {SHARD_ARG}", "")
+        assert m1 != base and any(SHARD_ARG in p for p in shard_topology_problems(m1))
+        m2 = base.replace(f" {SHARD_REPORTER}", "")
+        assert m2 != base and any(SHARD_REPORTER in p for p in shard_topology_problems(m2))
+        m3 = base.replace(
+            f"          {BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}\n",
+            f"          {BLOB_OUTPUT_ENV}: {BLOB_OUTPUT_VALUE}\n"
+            "          PLAYWRIGHT_JSON_OUTPUT_FILE: /tmp/e2e-flaky.json\n",
+            1,
+        )
+        assert m3 != base and any("PLAYWRIGHT_JSON_OUTPUT_FILE" in p for p in shard_topology_problems(m3))
+
+    def test_diagnostic_upload_given_if_no_files_error_is_caught(self):
+        """SPEC §5：分别给两个诊断品步骤加 if-no-files-found: error，都必须判红并点名该步。"""
+        base = compliant_shard_stack()
+        for step in DIAGNOSTIC_UPLOAD_STEPS:
+            anchor = next(
+                block for block in base.split("      - name: ")
+                if block.startswith(step + "\n")
+            )
+            target = "      - name: " + anchor
+            mutated_block = target.replace("        continue-on-error: true\n",
+                                           "        continue-on-error: true\n        if-no-files-found: error\n", 1)
+            assert mutated_block != target
+            mutated = base.replace(target, mutated_block, 1)
+            assert mutated != base
+            problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+            assert any(step in p and "if-no-files-found" in p for p in problems), (step, problems)
+
+    def test_required_upload_given_continue_on_error_is_caught(self):
+        base = compliant_shard_stack()
+        mutated = base.replace(
+            "      - name: Upload shard blob\n        if: always()\n",
+            "      - name: Upload shard blob\n        if: always()\n        continue-on-error: true\n",
+        )
+        assert mutated != base
+        problems = capture_problems(mutated, code_lines(mutated), "合成 capture")
+        assert any(SHARD_UPLOAD_STEP in p and "continue-on-error" in p for p in problems), problems
+
+
+class TestShardCountRuntime:
+    """#1195 SPEC §5/§7 缺片 fail-closed 的本机 bash 实跑：不仅文本结构在，脚本行为也须正确。"""
+
+    def script(self, tmp_path, stack_text, mutate=None) -> Path:
+        run_block = step_run_block(stack_text, step=COUNT_STEP, source="e2e-stack.yml")
+        text = run_block.replace("/tmp/", str(tmp_path) + "/").replace(
+            "${{ inputs.artifact_prefix }}", "e2e-raw-baseline"
+        )
+        if mutate:
+            text = mutate(text)
+        path = tmp_path / "flatten.sh"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def run_flatten(self, tmp_path, stack_text, shards_present, dl_dir_exists=True, mutate=None):
+        dl = tmp_path / "blobs-dl"
+        if dl_dir_exists:
+            for s in shards_present:
+                # 复刻 download-artifact@v8：每个 artifact 落在独立子目录
+                sub = dl / f"blob-e2e-raw-baseline-s{s}"
+                sub.mkdir(parents=True, exist_ok=True)
+                (sub / f"blob-e2e-raw-baseline-s{s}.zip").write_bytes(f"shard-{s}".encode())
+        result = subprocess.run(
+            ["bash", "-e", str(self.script(tmp_path, stack_text, mutate))],
+            capture_output=True, text=True,
+        )
+        flat = tmp_path / "blobs"
+        files = sorted(p.name for p in flat.glob("*.zip")) if flat.exists() else []
+        return result, files
+
+    def test_two_nested_zips_flatten_and_pass(self, tmp_path, stack_text):
+        result, files = self.run_flatten(tmp_path, stack_text, [1, 2])
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert files == ["blob-e2e-raw-baseline-s1.zip", "blob-e2e-raw-baseline-s2.zip"]
+
+    def test_one_missing_shard_fails_with_error_and_listing(self, tmp_path, stack_text):
+        result, _ = self.run_flatten(tmp_path, stack_text, [2])
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert "::error::" in out and "实际 1 个" in out
+        assert "blob-e2e-raw-baseline-s2.zip" in out  # find 列出实际文件
+
+    def test_zero_zips_and_missing_dl_dir_fail_with_error(self, tmp_path, stack_text):
+        result, _ = self.run_flatten(tmp_path, stack_text, [], dl_dir_exists=False)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert "::error::" in out and "实际 0 个" in out
+
+    def test_three_zips_fail_closed(self, tmp_path, stack_text):
+        result, _ = self.run_flatten(tmp_path, stack_text, [1, 2, 3])
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert "::error::" in out and "实际 3 个" in out
+
+    def test_mutated_count_threshold_would_pass_missing_shard(self, tmp_path, stack_text):
+        """反向证明上面缺片反例的判别力：把 -ne 2 放宽成 -ne 1 后，1 片时脚本 rc=0 放行。"""
+        result, files = self.run_flatten(
+            tmp_path, stack_text, [2],
+            mutate=lambda s: s.replace('if [ "$COUNT" -ne 2 ]; then', 'if [ "$COUNT" -ne 1 ]; then'),
+        )
+        assert result.returncode == 0
+        assert len(files) == 1
 
 
 class TestJudgeBodyRuntime:

@@ -27,6 +27,7 @@
 
 - **整 spec × `--repeat-each 10` 会撞 900s 进程硬等待**：`scripts/local_stack.py` 对 playwright 子进程是裸 `wait(timeout=900)`，超时即杀；重复压测用 Playwright 原生 `--shard=<N>/4` 拆段，每段由 runner 起全新栈与库（透传入口 `scripts/verify.py run e2e -- <playwright 参数>`；隔离码码长与越界 fail-loud 边界见 `helpers.ts::isolatedCode` 的 JSDoc）。
 - **mobile webkit 停在 `waiting for ... stable` 先查 trace，不要先怀疑浮层**：低核数 `--workers=2` 下帧间隔可达秒级，耗尽点击前的 stable 检查；排查先看失败 artifact `trace.zip` 的 screencast 帧间隔（capture 的 `--trace` 取值经 `e2e-stack.yml` 的 `trace` 入参单点给出、默认 `retain-on-failure`；本地缺省 `on-first-retry` 在 `--retries 0` 下不产 trace）。处置只有 `frontend/playwright.config.ts` mobile project 的预算单点放宽；禁止用 retries、删断言或固定 sleep 掩盖。采集参数 `--workers=2` 与 trace 取值来源（`inputs.trace` + 默认值 `retain-on-failure`）被 `scripts/tests/test_ci_e2e_compare.py` 钉住，改 `.github/workflows/e2e-stack.yml` 必须同步该测试；mobile 降并发尚未落地（`playwright.config.ts` 注释反向指向本节）。
+- **CI 并发是 2 shard × 2 workers，不是加单机 worker**（#1195，#763 的 2 物理核约束不变）：`e2e-stack.yml` 的 `e2e` matrix `shard: [1,2]` 各自起独立 runner 与全套栈、单机仍 `workers=2`（`playwright.config.ts` 不改），命令显式带 `--shard=${{ matrix.shard }}/2`。Playwright 的 `setup` 是 dependency project、不参与分片切分，**每个 shard 都会重建并执行一次登录 setup**（合并 JSON 里 `setup` 执行数为 2，未分片为 1）；chromium/mobile 业务用例仍各自只落一个 shard。不做跨 shard 共享 auth artifact。
 
 ## 2. 运行前置检查
 
@@ -40,6 +41,8 @@
 - **预期形态变化走标签豁免**：增删用例、改 skip 文案或 skip 状态属于形态差异，compare 硬 fail；给 PR 加 `e2e-morph-expected` 标签后，labeled 事件触发重跑并把 compare 转为 warning 放行；标签用完即摘，长期挂载会被 `.github/workflows/label-hygiene.yml` 巡检点名。
 - **跨 0 点的假形态 diff**：两侧 capture 跨午夜起跑时，`backend/tests/seed_base.py` 中 `date.today()` 锚定的动态种子日期窗口落到不同日期，可能产出整行差异；重跑同一 run 即愈，不要据此修改归一化规则。
 - **compare 被 skip 后不能单独 rerun**：capture 失败导致 compare 跳过时，GitHub 对 compare 的单独 rerun 返回 cannot be rerun；须重跑失败的 capture job（级联带起 compare 与 `CI OK`），或整 run 重跑。
+- **分片产物链：blob → `merge-reports` → canonical 单 JSON / HTML**（#1195 方案 A）：分片运行步用 `--reporter=list,blob` 且只写 `PLAYWRIGHT_BLOB_OUTPUT_FILE`，不再直接产 JSON/HTML。内部产物 `blob-<artifact_prefix>-s<i>`（必需，`if-no-files-found: error`）与 `diag-<artifact_prefix>-s<i>`（分片 trace/截图/后端日志，`continue-on-error`）只作中间与诊断用途；merge job 下载 `blob-<artifact_prefix>-s*` 后先摊平到单层目录并显式校验 zip 数恰为 2（缺片/多片打 `::error::` 并 exit 1，因为 `merge-reports` 只拒 0 片、拿到 1 片会静默合并），再合并产出 canonical `e2e-raw-<side>`（单 JSON，供 normalizer/compare）与 `playwright-report`（merged HTML）。`merge-reports` 对「有用例失败」退出 0、仅 reporter 自身故障退出非 0，所以 capture 的「采集 job 绿、由 compare 判定」契约不变；flaky 汇总移到 merge job 以 `needs.e2e.result` 驱动原两档判红。
+- **`e2e_durations.py` 读合并 JSON 的口径**：合并后的 `stats.duration` 是跨 shard 的最早开始→最晚结束跨度（可近似墙钟，不等同单机测试步时长），因此合并口径「用例总时长 ÷ 墙钟」≈ 两片并行度之和（目标 ≥3.4×），单 shard 并行度（≈1.95×）须看各 shard 自身的步时长/单片统计。核对执行数/跳过 parity 用 `--projects chromium,mobile`（不传 `--projects` 时脚本默认也滤掉 `setup`），setup 每 shard 双跑多出的 1 次按 #1195 Q4① 单列披露、不计入业务用例 parity；缺片反向验证或结构改动后若三守卫报错，先查合并形态而不是放宽守卫。
 - **本地比对方法**：开两份 worktree，应用代码保持相同、仅 `frontend/e2e` 不同（baseline 侧按 base 与 head 的分叉点检出 e2e 目录），各自用 `scripts/verify.py run e2e` 起独立栈（第二份换端口），产物分别归一化后再比对；测试失败仍会产出 JSON，缺报告不能当作空结果：
 
 ```bash
