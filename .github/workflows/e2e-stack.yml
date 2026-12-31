@@ -390,7 +390,7 @@ jobs:
       # 分片必需数据产物（#1195）：merge 只认这两片 zip；缺失/不上传必须让本 shard 红，
       # 且 merge 侧计数步还会再做一次 `-ne 2` fail-closed（双保险，防静默合并单片）。
       - name: Upload shard blob
-        if: always()
+        if: always() && matrix.shard != 1  # NEGATIVE-ONLY (#1195)
         uses: actions/upload-artifact@v7
         with:
           name: blob-${{ inputs.artifact_prefix }}-s${{ matrix.shard }}
