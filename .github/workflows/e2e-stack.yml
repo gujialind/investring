@@ -446,8 +446,10 @@ jobs:
 
       # download-artifact 把每个 artifact 放进独立子目录，而 merge-reports 只读目录顶层
       # 非递归（merge.ts sortedShardFiles）→ 必须先摊平到单层 /tmp/blobs。
-      # `-r` 让 0 个 zip 时 xargs 不调 cp，确保走下方显式计数失败分支而不是 cp 报错退出。
-      # 不覆盖用 `cp --update=none`（替代 coreutils 已报 deprecation 警告的 `-n`）。
+      # 跨平台写法（Linux runner 与 macOS 本地 TestShardCountRuntime 均可直接执行，兼容 bash 3.2）：
+      # 不用 GNU 专属的 `xargs -r` / `cp --update=none` / `find -maxdepth`（macOS BSD userland 会报错）；
+      # `( set -C; cat ... )` 子 shell noclobber 原子不覆盖已有同名文件，同名冲突不覆盖、交下方 COUNT 判红；
+      # `if` 条件不触发 `set -e`，0 zip 或同名跳过后都能继续走到显式 `-ne 2` 失败分支。
       # `if: always()`：即使下载步报错也执行计数，保证 ::error:: 与缺片清单一定可见。
       - name: Flatten and verify shard count
         if: always()
@@ -455,13 +457,18 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/blobs && mkdir -p /tmp/blobs
           mkdir -p /tmp/blobs-dl
-          find /tmp/blobs-dl -type f -name '*.zip' -print0 \
-            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/
-          COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l | tr -d ' ')
+          find /tmp/blobs-dl -type f -name '*.zip' -print0 | while IFS= read -r -d '' f; do
+            if ( set -C; cat "$f" > "/tmp/blobs/$(basename "$f")" ) 2>/dev/null; then
+              :
+            fi
+          done
+          shopt -s nullglob
+          ZIPS=(/tmp/blobs/*.zip)
+          COUNT=${#ZIPS[@]}
           if [ "$COUNT" -ne 2 ]; then
             echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"
-            find /tmp/blobs-dl -maxdepth 3 -print
-            find /tmp/blobs -maxdepth 1 -print
+            find /tmp/blobs-dl -type f -print
+            find /tmp/blobs -type f -print
             exit 1
           fi
 

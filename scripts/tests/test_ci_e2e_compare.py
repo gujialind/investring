@@ -526,15 +526,23 @@ def shard_topology_problems(stack_text: str, source: str = "e2e-stack.yml") -> l
     count_run = _run_lines_or_none(stack_text, COUNT_STEP, source)
     if count_run is not None:
         joined_count = " ".join(count_run)
-        # 摊平：从下载子目录找 zip，单层 cp 进 /tmp/blobs；merge 输入必须是 /tmp/blobs。
-        if "find /tmp/blobs-dl" not in joined_count or "cp --update=none" not in joined_count \
-                or "/tmp/blobs/" not in joined_count or "xargs -0 -r" not in joined_count:
+        # 摊平：跨平台 POSIX/bash3.2 写法，不覆盖同名文件，merge 输入必须是单层 /tmp/blobs。
+        if "find /tmp/blobs-dl" not in joined_count or "-print0" not in joined_count \
+                or "read -r -d ''" not in joined_count or "set -C" not in joined_count \
+                or 'cat "$f" > "/tmp/blobs/' not in joined_count:
             problems.append(
-                f"`{COUNT_STEP}` 必须把 /tmp/blobs-dl 的 zip 摊平（cp --update=none + xargs -0 -r）到单层 /tmp/blobs——"
+                f"`{COUNT_STEP}` 必须把 /tmp/blobs-dl 的 zip 摊平（find -print0 + read -d '' + set -C 不覆盖）到单层 /tmp/blobs——"
                 "download-artifact 子目录直接喂 merge 会读到 0 个顶层 zip"
             )
-        if "find /tmp/blobs -maxdepth 1" not in joined_count:
-            problems.append(f"`{COUNT_STEP}` 必须在摊平后的 /tmp/blobs（maxdepth 1）上计数")
+        # 跨平台守门：macOS BSD userland 不支持这些 GNU 专属参数（L2 新 Nit），回退即判红。
+        for non_portable in ("xargs -r", "xargs -0 -r", "cp -n", "--update=none", "-maxdepth", "-mindepth"):
+            if non_portable in joined_count:
+                problems.append(
+                    f"`{COUNT_STEP}` 含非跨平台参数 `{non_portable}`（macOS 本地 TestShardCountRuntime 需直接可跑）"
+                )
+        if "shopt -s nullglob" not in joined_count or "ZIPS=(/tmp/blobs/*.zip)" not in joined_count \
+                or "COUNT=${#ZIPS[@]}" not in joined_count:
+            problems.append(f"`{COUNT_STEP}` 必须在摊平后的 /tmp/blobs 顶层 zip 上计数（nullglob 数组计数，不用 -maxdepth）")
         cond_text = f'if [ "$COUNT" -ne {shard_num} ]; then'
         if cond_text not in count_run:
             problems.append(
@@ -775,13 +783,18 @@ def compliant_shard_stack() -> str:
             "          set -euo pipefail",
             "          rm -rf /tmp/blobs && mkdir -p /tmp/blobs",
             "          mkdir -p /tmp/blobs-dl",
-            "          find /tmp/blobs-dl -type f -name '*.zip' -print0 \\",
-            "            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/",
-            "          COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l | tr -d ' ')",
+            "          find /tmp/blobs-dl -type f -name '*.zip' -print0 | while IFS= read -r -d '' f; do",
+            '            if ( set -C; cat "$f" > "/tmp/blobs/$(basename "$f")" ) 2>/dev/null; then',
+            "              :",
+            "            fi",
+            "          done",
+            "          shopt -s nullglob",
+            "          ZIPS=(/tmp/blobs/*.zip)",
+            "          COUNT=${#ZIPS[@]}",
             '          if [ "$COUNT" -ne 2 ]; then',
             '            echo "::error::期望 2 个 shard blob，实际 $COUNT 个（artifact_prefix=${{ inputs.artifact_prefix }}）"',
-            "            find /tmp/blobs-dl -maxdepth 3 -print",
-            "            find /tmp/blobs -maxdepth 1 -print",
+            "            find /tmp/blobs-dl -type f -print",
+            "            find /tmp/blobs -type f -print",
             "            exit 1",
             "          fi",
             f"      - name: {MERGE_CAPTURE_STEP}",
@@ -1369,7 +1382,7 @@ class TestGuardIsDiscriminating:
                                "merge-reports --reporter=json /tmp/blobs-dl")
         assert mutated != base
         assert any("摊平目录" in p for p in shard_topology_problems(mutated))
-        m2 = base.replace("            | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/\n", "")
+        m2 = base.replace('            if ( set -C; cat "$f" > "/tmp/blobs/$(basename "$f")" ) 2>/dev/null; then\n', "")
         assert m2 != base
         assert any("摊平" in p for p in shard_topology_problems(m2))
 
@@ -1453,6 +1466,25 @@ class TestGuardIsDiscriminating:
             problems = shard_topology_problems(mutated)
             assert any(MERGED_JSON_UPLOAD_STEP in p for p in problems), (old, problems)
 
+    def test_non_portable_gnu_flags_in_flatten_are_caught(self):
+        """L2 新 Nit：摊平步回退到 xargs -r / cp --update=none / -maxdepth 等 GNU 专属写法必须判红。"""
+        base = compliant_shard_stack()
+        loop_line = (
+            '          find /tmp/blobs-dl -type f -name \'*.zip\' -print0 | while IFS= read -r -d \'\' f; do\n'
+            '            if ( set -C; cat "$f" > "/tmp/blobs/$(basename "$f")" ) 2>/dev/null; then\n'
+            "              :\n            fi\n          done\n"
+        )
+        assert loop_line in base
+        for gnu_repl in (
+            "          find /tmp/blobs-dl -type f -name '*.zip' -print0 | xargs -0 -r -I{} cp --update=none {} /tmp/blobs/\n",
+            "          find /tmp/blobs-dl -type f -name '*.zip' -print0 | xargs -0 -I{} cp -n {} /tmp/blobs/\n",
+        ):
+            problems = shard_topology_problems(base.replace(loop_line, gnu_repl))
+            assert any("跨平台" in p or "摊平" in p for p in problems), (gnu_repl, problems)
+        maxd = base.replace("COUNT=${#ZIPS[@]}", "COUNT=$(find /tmp/blobs -maxdepth 1 -type f -name '*.zip' | wc -l)")
+        assert maxd != base
+        assert any("-maxdepth" in p or "nullglob" in p for p in shard_topology_problems(maxd))
+
     def test_required_upload_given_continue_on_error_is_caught(self):
         base = compliant_shard_stack()
         mutated = base.replace(
@@ -1465,7 +1497,11 @@ class TestGuardIsDiscriminating:
 
 
 class TestShardCountRuntime:
-    """#1195 SPEC §5/§7 缺片 fail-closed 的本机 bash 实跑：不仅文本结构在，脚本行为也须正确。"""
+    """#1195 SPEC §5/§7 缺片 fail-closed 的本机 bash 实跑：不仅文本结构在，脚本行为也须正确。
+
+    被测脚本只用 bash 3.2 / POSIX 通用 userland（find -print0 / read -d '' / set -C / nullglob），
+    Linux（GNU）与 macOS（BSD，/bin/bash 3.2）本地均直接执行，不做平台 skip。
+    """
 
     def script(self, tmp_path, stack_text, mutate=None) -> Path:
         run_block = step_run_block(stack_text, step=COUNT_STEP, source="e2e-stack.yml")
@@ -1487,7 +1523,7 @@ class TestShardCountRuntime:
                 sub.mkdir(parents=True, exist_ok=True)
                 (sub / f"blob-e2e-raw-baseline-s{s}.zip").write_bytes(f"shard-{s}".encode())
         result = subprocess.run(
-            ["bash", "-e", str(self.script(tmp_path, stack_text, mutate))],
+            ["bash", "--posix", "-e", str(self.script(tmp_path, stack_text, mutate))],
             capture_output=True, text=True,
         )
         flat = tmp_path / "blobs"
@@ -1526,6 +1562,29 @@ class TestShardCountRuntime:
         )
         assert result.returncode == 0
         assert len(files) == 1
+
+    def test_same_basename_never_overwritten_and_fails_closed(self, tmp_path, stack_text):
+        """两个不同子目录有同名 zip 时不得覆盖合并：摊平后仍只 1 个同名文件、内容完整，COUNT=1 判红。"""
+        dl = tmp_path / "blobs-dl"
+        for d, content in (("a", b"first-zip"), ("b", b"second-zip")):
+            sub = dl / d
+            sub.mkdir(parents=True)
+            (sub / "same-name.zip").write_bytes(content)
+        result = subprocess.run(
+            ["bash", "--posix", "-e", str(self.script(tmp_path, stack_text))],
+            capture_output=True, text=True,
+        )
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert "::error::" in out and "实际 1 个" in out and "same-name.zip" in out
+        content = (tmp_path / "blobs" / "same-name.zip").read_bytes()
+        assert content in (b"first-zip", b"second-zip")
+
+    def test_script_syntax_valid_in_posix_mode(self, tmp_path, stack_text):
+        """bash --posix -n 语法校验通过，确认不依赖 bash 4+ 特性（macOS 自带 /bin/bash 3.2）。"""
+        script = self.script(tmp_path, stack_text)
+        p = subprocess.run(["bash", "--posix", "-n", str(script)], capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
 
 
 class TestJudgeBodyRuntime:
