@@ -129,6 +129,8 @@ export default function MobilePositionsPage() {
               marketValue={position.market_value}
               profitLoss={position.profit_loss}
               profitLossPercent={position.profit_loss_percent}
+              carriedForward={position.carried_forward}
+              actualPriceDate={position.actual_price_date}
             />
           ))
         )}

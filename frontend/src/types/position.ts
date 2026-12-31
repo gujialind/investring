@@ -35,6 +35,10 @@ export interface Position {
   is_qdii?: boolean | null;
   /** issue #228：快照估值取价滞后交易日数（0=当日；N>0 时前端 tooltip 提示日收益滞后 N 天） */
   nav_lag_days?: number | null;
+  /** #1198：实际取价日，仅沿用行非空（= 被沿用日；真实净值行留空） */
+  actual_price_date?: string | null;
+  /** #1198：名义取价日无净值且命中已确认的产品级非披露日例外时为 true（价格沿用之前最近已入库净值） */
+  carried_forward?: boolean;
   snapshot_date: string;
   created_at?: string;
 }

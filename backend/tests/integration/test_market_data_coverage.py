@@ -5,8 +5,11 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
+
 from tests.factories import create_portfolio
-from app.models import PriceRecord, PortfolioValueSnapshot
+from app.models import NavPriceException, PriceRecord, PortfolioValueSnapshot
+from app.services import nav_price_exception_service as exception_service
 
 
 def _seed_prices(test_db, dates, code="510300.SH", market="CN_EXCHANGE"):
@@ -144,3 +147,196 @@ class TestNavCoverage:
         assert data["synced_days"] == 0
         assert data["coverage"] is None
         assert data["missing_dates"] == []
+
+
+# ============================================================================
+# #1198 PR3：覆盖盘点排除已确认的产品级非披露日例外并单列
+# ============================================================================
+# 口径：只排除「例外已确认 且 该日仍无 price_record」且落在盘点分母（SSE 交易日）内的
+# 日期；排除后仍满足 synced_days + len(missing_dates) == total_trading_days。
+
+COVERAGE_PRODUCT_CODE = "000300.OF"
+COVERAGE_MARKET = "CN_OTC"
+# 2025-01-06(一) ~ 2025-01-10(五)，conftest 日历中均为交易日
+COVERAGE_WEEK = [date(2025, 1, 6) + timedelta(days=i) for i in range(5)]
+COVERAGE_GAP = date(2025, 1, 8)
+COVERAGE_SECOND_GAP = date(2025, 1, 9)
+# 周六：不在盘点分母内，例外日落这里既不排除也不单列
+COVERAGE_NON_TRADING_DAY = date(2025, 1, 4)
+
+
+def _coverage_prices(test_db, dates):
+    _seed_prices(
+        test_db, dates, code=COVERAGE_PRODUCT_CODE, market=COVERAGE_MARKET
+    )
+
+
+def _register_exception(
+    test_db,
+    price_date,
+    *,
+    status=exception_service.STATUS_CONFIRMED,
+    treatment=exception_service.TREATMENT_CARRY_FORWARD,
+):
+    """直接落一行例外：confirmed 之外的三态与未知 treatment 只有这一条路能造。"""
+    test_db.add(NavPriceException(
+        product_code=COVERAGE_PRODUCT_CODE,
+        market=COVERAGE_MARKET,
+        price_date=price_date,
+        treatment=treatment,
+        status=status,
+        source=exception_service.SOURCE_MANUAL,
+        reason="基金合同非披露日（测试）",
+    ))
+    test_db.commit()
+
+
+def _coverage(client, headers):
+    resp = client.get(
+        f"/api/market-data/products/{COVERAGE_PRODUCT_CODE}/{COVERAGE_MARKET}/nav-coverage",
+        params={"start_date": "2025-01-06", "end_date": "2025-01-10"},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.json()
+    return resp.json()
+
+
+def _assert_conservation(data):
+    assert data["synced_days"] + len(data["missing_dates"]) == data["total_trading_days"]
+
+
+class TestNavCoverageNonDisclosureException:
+    """已确认例外从 missing_dates 与分母一并排除并单列；未登记缺口仍照报"""
+
+    def test_confirmed_exception_excluded_from_missing_and_denominator(
+        self, client, viewer_headers, test_db
+    ):
+        """走真实登记入口：缺口日不再报缺，分母同步扣掉，覆盖率回到 1.0"""
+        _coverage_prices(test_db, [d for d in COVERAGE_WEEK if d != COVERAGE_GAP])
+        exception_service.create_manual(
+            test_db,
+            product_code=COVERAGE_PRODUCT_CODE,
+            market=COVERAGE_MARKET,
+            price_date=COVERAGE_GAP,
+            reason="基金合同非披露日（公告 2025-01-02）",
+        )
+        test_db.commit()
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == []
+        assert data["registered_non_disclosure_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["total_trading_days"] == 4
+        assert data["synced_days"] == 4
+        assert data["coverage"] == 1.0
+        _assert_conservation(data)
+
+    def test_registered_gap_excluded_while_unregistered_gap_still_reported(
+        self, client, viewer_headers, test_db
+    ):
+        """只排除已登记的那一天：未登记缺口照报，不掩盖同步故障"""
+        _coverage_prices(
+            test_db,
+            [d for d in COVERAGE_WEEK if d not in (COVERAGE_GAP, COVERAGE_SECOND_GAP)],
+        )
+        _register_exception(test_db, COVERAGE_GAP)
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == [COVERAGE_SECOND_GAP.isoformat()]
+        assert data["registered_non_disclosure_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["total_trading_days"] == 4
+        assert data["synced_days"] == 3
+        assert data["coverage"] == 0.75
+        _assert_conservation(data)
+
+    def test_exception_with_real_nav_not_excluded(self, client, viewer_headers, test_db):
+        """真实净值优先：例外日已有净值 → 不排除也不单列（例外只授予「允许回退」）"""
+        _coverage_prices(test_db, COVERAGE_WEEK)
+        _register_exception(test_db, COVERAGE_GAP)
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == []
+        assert data["registered_non_disclosure_dates"] == []
+        assert data["total_trading_days"] == 5
+        assert data["synced_days"] == 5
+        assert data["coverage"] == 1.0
+        _assert_conservation(data)
+
+    @pytest.mark.parametrize("status", [
+        exception_service.STATUS_CANDIDATE,
+        exception_service.STATUS_REJECTED,
+        exception_service.STATUS_REVOKED,
+    ])
+    def test_unconfirmed_statuses_do_not_exclude(
+        self, client, viewer_headers, test_db, status
+    ):
+        """候选 / 已驳回 / 已撤销都不生效：缺口照报（候选须人工确认）"""
+        _coverage_prices(test_db, [d for d in COVERAGE_WEEK if d != COVERAGE_GAP])
+        _register_exception(test_db, COVERAGE_GAP, status=status)
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["registered_non_disclosure_dates"] == []
+        assert data["total_trading_days"] == 5
+        assert data["synced_days"] == 4
+        assert data["coverage"] == 0.8
+        _assert_conservation(data)
+
+    def test_unknown_treatment_does_not_exclude(self, client, viewer_headers, test_db):
+        """已确认但 treatment 非 carry_forward 不排除（与取价解析同判据）"""
+        _coverage_prices(test_db, [d for d in COVERAGE_WEEK if d != COVERAGE_GAP])
+        _register_exception(test_db, COVERAGE_GAP, treatment="freeze_valuation")
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["registered_non_disclosure_dates"] == []
+        assert data["total_trading_days"] == 5
+        _assert_conservation(data)
+
+    def test_exception_outside_denominator_not_listed(
+        self, client, viewer_headers, test_db
+    ):
+        """例外日不在盘点分母内（非 SSE 交易日）→ 不排除也不单列，分母不变"""
+        _coverage_prices(test_db, [d for d in COVERAGE_WEEK if d != COVERAGE_GAP])
+        _register_exception(test_db, COVERAGE_NON_TRADING_DAY)
+
+        data = _coverage(client, viewer_headers)
+        assert data["missing_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["registered_non_disclosure_dates"] == []
+        assert data["total_trading_days"] == 5
+        assert data["synced_days"] == 4
+        _assert_conservation(data)
+
+    def test_no_exception_keeps_counts_and_reports_empty_list(
+        self, client, viewer_headers, test_db
+    ):
+        """无例外时既有口径不变，新键恒为空列表"""
+        _coverage_prices(test_db, [d for d in COVERAGE_WEEK if d != COVERAGE_GAP])
+
+        data = _coverage(client, viewer_headers)
+        assert data["registered_non_disclosure_dates"] == []
+        assert data["missing_dates"] == [COVERAGE_GAP.isoformat()]
+        assert data["total_trading_days"] == 5
+        assert data["synced_days"] == 4
+        assert data["coverage"] == 0.8
+        _assert_conservation(data)
+
+    def test_all_trading_days_excluded_yields_null_coverage(
+        self, client, viewer_headers, test_db
+    ):
+        """整周交易日全部被 confirmed 例外排除且无净值：excluded == trading_days。
+
+        与 TestNavCoverage.test_no_trading_days_coverage_none 区分：后者交易日集合
+        本身为空，不经过「trading_days 非空但减法后分母为 0」的排除路径（L2 Nit 补形）。
+        """
+        for d in COVERAGE_WEEK:
+            _register_exception(test_db, d)
+
+        data = _coverage(client, viewer_headers)
+        assert data["total_trading_days"] == 0
+        assert data["synced_days"] == 0
+        assert data["coverage"] is None
+        assert data["missing_dates"] == []
+        assert data["registered_non_disclosure_dates"] == [
+            d.isoformat() for d in COVERAGE_WEEK
+        ]
+        _assert_conservation(data)
