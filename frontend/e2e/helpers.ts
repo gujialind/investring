@@ -82,6 +82,43 @@ export async function gotoPortfolioSubpage(
 }
 
 /**
+ * 固定时钟下保全凭证用的远期过期标记：仅改写浏览器 localStorage 里的前端判断字段，
+ * 真实 JWT 与后端过期校验不受影响（后端按真实时间验签，测试窗口内 token 仍有效）。
+ */
+const FIXED_CLOCK_PRESERVED_EXPIRES_AT = '2099-01-01T00:00:00.000Z';
+
+/**
+ * 安装固定页面时钟到 `now`，并保全 storageState 注入的登录凭证。
+ *
+ * 不能只调 `page.clock.setFixedTime`：日期用例的锚点刻意落在真实签发的 7 天凭证有效期
+ * 之外（当月 15 日、年中 6 月 15 日），而请求拦截器 `src/lib/api/client.ts` 的 activeToken
+ * 在剩余有效期不足 24h 时强制 POST /auth/renew，且要求响应 `expires_at` 晚于**页面时钟**
+ * 的 Date.now()。后端按真实时间签发，renew 虽返回 200，响应里的真实 expires_at 仍早于
+ * 假时钟 → 前端抛「续期响应无效，原凭证未替换」，业务页整体进入错误态（#1209 合入后
+ * main 全量 E2E 在月初/跨年窗口确定性失败，根因是跨月日历而非依赖升级）。
+ *
+ * 保全方式：仅当 localStorage 已有 token 时，把 `token-expires-at` 改写为远期常量，使
+ * activeToken 走「远未到续期窗口、直接用原 token」分支。addInitScript 覆盖后续每次导航的
+ * 新文档，evaluate 兜底当前已打开的同源文档（about:blank 等无 storage 文档静默跳过）。
+ * 验证 /auth/renew 本身的 auth-lifecycle.spec.ts 不得使用本 helper。
+ */
+export async function installFixedClock(page: Page, now: Date): Promise<void> {
+  const preserveCredential = (farFuture: string): void => {
+    try {
+      if (window.localStorage.getItem('token')) {
+        window.localStorage.setItem('token-expires-at', farFuture);
+      }
+    } catch {
+      // 当前文档无同源 localStorage（如 about:blank）：后续正式文档由 addInitScript 注入
+    }
+  };
+  await page.addInitScript(preserveCredential, FIXED_CLOCK_PRESERVED_EXPIRES_AT);
+  await page.evaluate(preserveCredential, FIXED_CLOCK_PRESERVED_EXPIRES_AT);
+  await page.clock.install();
+  await page.clock.setFixedTime(now);
+}
+
+/**
  * 移动端打开筛选 sheet；桌面端筛选栏恒展开，本函数 no-op（#383）。
  *
  * 打开后控件才挂载；#944 Phase 8.2 起修改先进入草稿，由 closeFilterPanelIfMobile
