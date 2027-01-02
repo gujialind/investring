@@ -19,6 +19,7 @@ import {
   authHeaders,
   dialogByTitle,
   gotoPortfolioSubpage,
+  installFixedClock,
   openPopover,
   settlePopovers,
 } from './helpers';
@@ -98,7 +99,8 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
   test('追平快照弹窗：选日写入且「开始追平」启用', async ({ page }, testInfo) => {
     // #1178：固定浏览器日期在年中，全年运行都必须覆盖当年 12 月 → 次年 1 月。
     const year = new Date().getFullYear();
-    await page.clock.setFixedTime(new Date(year, 5, 15, 12));
+    // 固定到年中锚点时同步保全登录凭证，避免真实凭证被假时钟判过期（见 installFixedClock JSDoc）
+    await installFixedClock(page, new Date(year, 5, 15, 12));
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'snapshots');
     await page.getByRole('button', { name: '追平至日期' }).click();
     const dlg = dialogByTitle(page, '追平快照');
@@ -327,7 +329,8 @@ test.describe('弹窗内 DatePicker（防 #191 复发）', () => {
   //      context 为空时保持 body Portal 默认行为）----
   test('弹窗外 DateRangePicker（交易页筛选栏）区间选择不回归', async ({ page }, testInfo) => {
     const year = new Date().getFullYear();
-    await page.clock.setFixedTime(new Date(year, 5, 15, 12));
+    // 固定到年中锚点时同步保全登录凭证，避免真实凭证被假时钟判过期（见 installFixedClock JSDoc）
+    await installFixedClock(page, new Date(year, 5, 15, 12));
     await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
     // 移动端筛选栏默认折叠（TradesContent L752：「筛选」按钮展开）
     if (testInfo.project.name === 'mobile') {

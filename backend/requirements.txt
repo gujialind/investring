@@ -2,39 +2,39 @@
 # Generated from backend/deps/ versions (2026-07-12)
 # Runtime dependencies
 
-fastapi==0.165.0
-uvicorn[standard]==0.55.0
-SQLAlchemy==2.1.9
+fastapi==0.170.1
+uvicorn[standard]==0.58.0
+SQLAlchemy==2.1.10
 pydantic==2.14.4
-pydantic-settings==2.16.3  # issue #252: GHSA-4xgf-cpjx-pc3j 修复版
+pydantic-settings==2.16.4  # issue #252: GHSA-4xgf-cpjx-pc3j 修复版
 python-jose[cryptography]==3.5.0
-passlib[bcrypt]==1.9.5
-python-multipart==0.0.34  # issue #252: PYSEC-2026-3037/3036/3040 修复版（3040 需 0.0.31）
+passlib[bcrypt]==1.9.6
+python-multipart==0.0.37  # issue #252: PYSEC-2026-3037/3036/3040 修复版（3040 需 0.0.31）
 pymysql==1.2.4  # issue #252: PYSEC-2026-502 修复版
 
 # Data
 pandas==3.1.2
-numpy==2.5.5
+numpy==2.6.0
 python-dateutil==4.0.0
 
 # HTTP & Network
 httpx==0.29.0
 requests==2.34.2
-urllib3==2.8.0  # issue #252: PYSEC-2026-142/141 修复版
+urllib3==2.8.1  # issue #252: PYSEC-2026-142/141 修复版
 certifi==2026.11.20
 
 # Scheduling
-apscheduler==3.11.3
+apscheduler==3.11.4
 
 # Database migration
 alembic==1.20.1
 
 # External data
-tushare==1.4.29
+tushare==1.4.30
 # 钉版原因：1.18.90+ 依赖 jsonpath（仅发布 sdist），构建侧需 Dockerfile
 # --no-binary jsonpath 豁免（已加）；钉版防上游后续版本再引入新 sdist 依赖
 # 破环镜像构建（issue #170 冒烟门禁发现，#196 引入 akshare 后构建即断）
-akshare==1.20.73
+akshare==1.20.98
 lxml==6.2.1
 simplejson==4.3.0
 
@@ -49,7 +49,7 @@ click==8.5.1
 # 注意：本文件已显式钉住 32 个 distribution（29 行「包名==版本」+ 3 行带 extras）。
 # 干净解析实测共 79 个包，其余 47 个传递依赖（anyio、typing_extensions、pydantic_core、cryptography、
 # h11/httptools/websockets 等）仍由构建时现场解析、仓库无记录，清单见 issue #314。
-starlette==1.10.0
+starlette==1.11.2
 # fastapi 0.165.0 的原生 telemetry 以位置参数调用 opentelemetry._logs.get_logger；
 # opentelemetry-api 1.46.0 将可选参数改为 keyword-only（open-telemetry/opentelemetry-python#5934），
 # fresh install 会在每次请求抛 TypeError。本行固定 1.45.x，禁升 1.46.0；
@@ -58,7 +58,7 @@ starlette==1.10.0
 opentelemetry-api==1.45.3
 
 # Auth
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 
 # Dev / Testing（issue #172 全锁：以干净环境实际解析版本为准，
 # 本地 + CI 全量测试验证通过；升级需配套重验）
