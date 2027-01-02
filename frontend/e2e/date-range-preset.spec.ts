@@ -19,6 +19,7 @@ import {
   createPortfolioViaApi,
   gotoPortfolioSubpage,
   injectCashViaSubscription,
+  installFixedClock,
   isolatedPortfolioCode,
   latestTradingDayOnOrBefore,
   openFilterPanelIfMobile,
@@ -348,8 +349,8 @@ test('T6 双端：预设勾选联动、手选命中预设、清空全部无标�
   // 必须在导航前安装：消费端默认区间与 matchQuickOption 都按页面时钟计算。
   const realNow = new Date();
   const anchor = new Date(realNow.getFullYear(), realNow.getMonth(), 15, 12, 0, 0);
-  await page.clock.install();
-  await page.clock.setFixedTime(anchor);
+  // 固定时钟同时保全登录凭证有效期，否则锚点落在真实 7 天凭证外会触发误续期（见 helper JSDoc）
+  await installFixedClock(page, anchor);
   await gotoPortfolioSubpage(page, E2E_ACTIVE, 'trades');
   const scope: Page | Locator = mobile ? await openFilterSheet(page) : page;
   const trigger = dateTrigger(scope, '交易日期');
