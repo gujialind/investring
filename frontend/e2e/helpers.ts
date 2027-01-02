@@ -101,6 +101,12 @@ const FIXED_CLOCK_PRESERVED_EXPIRES_AT = '2099-01-01T00:00:00.000Z';
  * activeToken 走「远未到续期窗口、直接用原 token」分支。addInitScript 覆盖后续每次导航的
  * 新文档，evaluate 兜底当前已打开的同源文档（about:blank 等无 storage 文档静默跳过）。
  * 验证 /auth/renew 本身的 auth-lifecycle.spec.ts 不得使用本 helper。
+ *
+ * 适用边界：保全只覆盖 storageState 预注入的凭证。若用例在时钟安装后经 UI 重新登录，
+ * authStore.persistCredential 会把真实 expires_at 写回 token-expires-at，而 SPA 内登录不触发
+ * addInitScript 重放，下一业务请求会重新落入「假时钟判过期 → renew 200 但响应时间过不了
+ * 假时钟校验」的同一失败。此类用例应先完成 UI 登录再安装固定时钟，或在登录完成后重新把
+ * token-expires-at 保全为远期值；当前全部调用点均使用 setup 预注入凭证，无用例内登录。
  */
 export async function installFixedClock(page: Page, now: Date): Promise<void> {
   const preserveCredential = (farFuture: string): void => {
