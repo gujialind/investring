@@ -137,6 +137,27 @@ class ShareChangeEventPreviewResponse(BaseModel):
     preview: ShareChangeEventPreviewResult
 
 
+EntitlementShareSource = Literal["snapshot", "missing_snapshot", "position_not_found"]
+EntitlementMissingReason = Literal["MISSING_POSITION_SNAPSHOT", "POSITION_NOT_FOUND"]
+
+
+class ShareChangeEventEntitlementResponse(BaseModel):
+    """新建事件弹窗的登记日权益份额只读查询响应（#999）。
+
+    严格按 `entitlement_date` 当天快照计算，不回退最近可用快照；
+    缺失时 `entitlement_shares` 为 null（不得用 0 冒充有效快照值）。
+    """
+
+    entitlement_date: date
+    as_of: Optional[date] = None
+    entitlement_shares: Optional[float] = None
+    snapshot_found: bool
+    position_found: bool
+    source: EntitlementShareSource
+    missing_reason: Optional[EntitlementMissingReason] = None
+    position_count: int
+
+
 class PaginatedShareEventResponse(BaseModel):
     """份额变动事件列表分页响应（#342）。items 元素复用 ShareChangeEventResponse：
     product_name 仅 list 端点填充，单对象端点恒为 None（见 ShareChangeEventResponse 注释）。"""

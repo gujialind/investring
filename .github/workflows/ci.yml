@@ -493,12 +493,13 @@ jobs:
       # 棘轮）。改 coverage.include 必须同批改 LCOV_SF_MIN 与
       # scripts/tests/test_ci_frontend_coverage.py 的期望值（两处是同一机器事实的
       # 联动源；frontend/AGENTS.md 只留判据与持有者指针、不复述数值，无需同批改）。
+      # 历史链：2027-01-02 #999 新增 src/lib/shareEventEntitlement.ts 入分母，20→21。
       - name: Assert lcov data source (PR)
         if: github.event_name == 'pull_request'
         working-directory: .
         run: |
           set -o pipefail
-          LCOV_SF_MIN=20
+          LCOV_SF_MIN=21
           test -s frontend/coverage/lcov.info \
             || { echo "::error::frontend/coverage/lcov.info 缺失或为空，增量门禁会静默空转"; exit 1; }
           grep -q '^SF:frontend/' frontend/coverage/lcov.info \

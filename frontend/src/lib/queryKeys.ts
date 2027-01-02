@@ -1,5 +1,8 @@
 import type { TradeConfirmParams } from "@/types/trade";
-import type { ShareChangeEventConfirmSelection } from "@/types/share-change-event";
+import type {
+  ShareChangeEventConfirmSelection,
+  ShareChangeEventEntitlementParams,
+} from "@/types/share-change-event";
 
 /**
  * react-query queryKey 统一工厂。
@@ -135,6 +138,19 @@ export const queryKeys = {
         selection?.event_type ?? null,
         selection?.cash_pay_date ?? null,
         selection?.share_confirm_date ?? null,
+      ] as const,
+    // #999 登记日权益份额只读查询：全部参数参与分键，参数变化即换 key / 取消旧请求
+    entitlementRoot: ["share-change-events", "entitlement"] as const,
+    entitlement: (params?: ShareChangeEventEntitlementParams) =>
+      [
+        "share-change-events",
+        "entitlement",
+        params?.portfolio_code ?? null,
+        params?.product_code ?? null,
+        params?.market ?? null,
+        params?.entitlement_date ?? null,
+        params?.event_type ?? null,
+        params?.platform_code ?? null,
       ] as const,
   },
   cashTransfers: {

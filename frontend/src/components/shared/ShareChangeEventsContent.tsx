@@ -36,13 +36,13 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatSharesUnit, formatDate, toDateOnly, parseDateOnly, getStatusBadgeVariant, formatProductCodeLabel, formatMarketName } from "@/lib/utils";
 import { Plus, Loader2, CheckCircle, XCircle, Undo, Filter, Pencil, Info } from "lucide-react";
 import RowActionButton from "@/components/shared/RowActionButton";
-import { ShareChangeEventCreate, ApiException } from "@/lib/api";
+import { ShareChangeEventCreate, ApiException, getErrorMessage } from "@/lib/api";
 import { platformApi } from "@/lib/api";
 import { EventType } from "@/types/common";
 import type { ShareChangeEvent } from "@/types/share-change-event";
 import { useUIStore } from "@/stores/uiStore";
 import { usePortfolio } from "@/hooks/usePortfolio";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useShareChangeEventList,
   useCreateShareChangeEvent,
@@ -50,7 +50,16 @@ import {
   useConfirmShareChangeEvent,
   useUnconfirmShareChangeEvent,
   useCancelShareChangeEvent,
+  useEntitlementShares,
 } from "@/hooks/useShareChangeEvent";
+import { queryKeys } from "@/lib/queryKeys";
+import {
+  PLATFORM_LEVEL_EVENT_TYPES,
+  attachEntitlementShares,
+  buildEntitlementQueryParams,
+  isEntitlementResponseCurrent,
+  parseEntitlementSharesInput,
+} from "@/lib/shareEventEntitlement";
 import { useCreateDividendConfig } from "@/hooks/useDividendConfig";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import type { DateRange } from "react-day-picker";
@@ -100,7 +109,14 @@ interface ShareChangeEventsContentProps {
   initialPendingOnly?: boolean;
 }
 
-const PLATFORM_LEVEL_TYPES: EventType[] = ["cash_dividend", "reinvest_dividend", "forced_adjustment"];
+const PLATFORM_LEVEL_TYPES: EventType[] = PLATFORM_LEVEL_EVENT_TYPES;
+const ENTITLEMENT_QUERY_FIELDS = [
+  "product_code",
+  "market",
+  "event_type",
+  "platform_code",
+  "entitlement_date",
+] as const;
 
 /** 命中 DUPLICATE_SHARE_EVENT 时暂存原 payload、提交上下文与已有记录标识（#995） */
 interface DuplicateShareEventState {
@@ -175,6 +191,26 @@ export default function ShareChangeEventsContent({
   });
   // #764：每份分红金额的内联校验错误（0/负值），改字段或切换事件类型时清除
   const [divCashError, setDivCashError] = useState<string | null>(null);
+  // #999：登记日权益份额（只读参考）手改状态与字段级校验错误
+  const [entitlementManual, setEntitlementManual] = useState(false);
+  const [entitlementManualInput, setEntitlementManualInput] = useState("");
+  const [entitlementSharesError, setEntitlementSharesError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  const resetEntitlementField = () => {
+    setEntitlementManual(false);
+    setEntitlementManualInput("");
+    setEntitlementSharesError(null);
+  };
+
+  // 切换查询相关字段时重置手改标记，允许新参数结果重新带出
+  const updateCreateForm = (patch: Partial<ShareChangeEventCreate>) => {
+    const queryChanged = ENTITLEMENT_QUERY_FIELDS.some(
+      (key) => key in patch && formData[key] !== patch[key]
+    );
+    setFormData({ ...formData, ...patch });
+    if (queryChanged) resetEntitlementField();
+  };
 
   // 筛选状态（#274 服务端筛选）：除息日区间默认不带条件、展示全部事件（#346）。
   // #656 L2 S1：URL 的 product/platform 与 trades 页同口径——既喂录入表单初值，
@@ -259,6 +295,35 @@ export default function ShareChangeEventsContent({
     queryFn: () => platformApi.list({ page_size: 100 }),
   });
 
+  // #999：仅新建事件弹窗、必填参数齐备且登记日合法时查询登记日权益份额；
+  // query key 纳入全部参数 + AbortSignal，切换参数后旧响应不会覆盖当前表单
+  const entitlementParams = useMemo(
+    () => buildEntitlementQueryParams(formData, isDialogOpen),
+    [formData, isDialogOpen]
+  );
+  const {
+    data: entitlementData,
+    isLoading: entitlementLoading,
+    isFetching: entitlementFetching,
+    isError: entitlementQueryFailed,
+    error: entitlementQueryError,
+  } = useEntitlementShares(entitlementParams, isDialogOpen && !!entitlementParams);
+  const currentEntitlement = isEntitlementResponseCurrent(
+    entitlementData,
+    entitlementParams
+  )
+    ? entitlementData
+    : undefined;
+  const autoEntitlementValue =
+    currentEntitlement?.source === "snapshot" &&
+    currentEntitlement.entitlement_shares != null
+      ? String(currentEntitlement.entitlement_shares)
+      : "";
+  const entitlementInputValue = entitlementManual
+    ? entitlementManualInput
+    : autoEntitlementValue;
+  const entitlementBusy = entitlementLoading || entitlementFetching;
+
   const platforms = platformsData?.items || [];
 
   const events = eventsData?.items || [];
@@ -320,6 +385,13 @@ export default function ShareChangeEventsContent({
       notes: "",
     });
     setDivCashError(null);
+    resetEntitlementField();
+    queryClient.removeQueries({ queryKey: queryKeys.shareChangeEvents.entitlementRoot });
+  };
+
+  const handleCreateDialogOpenChange = (open: boolean) => {
+    setIsDialogOpen(open);
+    if (!open) resetForm();
   };
 
   const submitCreate = (data: ShareChangeEventCreate, forceCover = false) => {
@@ -393,6 +465,15 @@ export default function ShareChangeEventsContent({
       return;
     }
 
+    // #999：手填权益份额仅前端校验（有限且 >= 0），非法值字段级拦截、不发送 POST
+    if (entitlementManual) {
+      const parsed = parseEntitlementSharesInput(entitlementManualInput);
+      if (!parsed.ok) {
+        setEntitlementSharesError(parsed.error);
+        return;
+      }
+    }
+
     const isReinvest = formData.event_type === "reinvest_dividend";
     const isDividend = formData.event_type === "cash_dividend" || isReinvest;
     // #764：分红类事件的每份分红金额必须为正（0/负值后端 422 INVALID_PARAM，负值还会算出
@@ -448,14 +529,26 @@ export default function ShareChangeEventsContent({
 
     // #343 双保险：基金级事件不渲染平台选择器，空串归一为 undefined 再提交
     //（后端 service 同口径归一，此处仅避免无效载荷）
-    submitCreate({
+    const basePayload: ShareChangeEventCreate = {
       ...formData,
       platform_code: formData.platform_code || undefined,
       cash_pay_date: formData.event_type === "cash_dividend" ? formData.cash_pay_date : undefined,
       reinvest_nav: isReinvest ? formData.reinvest_nav : undefined,
       // #743：确认日仅红利再投资可设，其他类型后端 422（INVALID_PARAM），不发无效载荷
       share_confirm_date: isReinvest ? formData.share_confirm_date || undefined : undefined,
-    });
+    };
+    // #999：未手改不提交 entitlement_shares（自动带出值仅展示）；手改值才随 POST 提交
+    const { payload, error: entitlementError } = attachEntitlementShares(
+      basePayload,
+      entitlementManual,
+      entitlementManualInput
+    );
+    if (entitlementError) {
+      setEntitlementSharesError(entitlementError);
+      return;
+    }
+    setEntitlementSharesError(null);
+    submitCreate(payload);
   };
 
   // 筛选栏控件（visual-spec §9）：顺序 = 除息日区间 → 状态 → 事件类型 → 产品 → 平台；
@@ -652,7 +745,7 @@ export default function ShareChangeEventsContent({
         title="份额变动事件"
         meta={`组合代码: ${code}`}
         actions={
-        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen} modal={false}>
+        <Dialog open={isDialogOpen} onOpenChange={handleCreateDialogOpenChange} modal={false}>
           <DialogTrigger asChild>
             <Button>
               <Plus className="mr-2 h-4 w-4" />
@@ -682,8 +775,7 @@ export default function ShareChangeEventsContent({
                       value={formData.event_type}
                       onValueChange={(value) => {
                         setDivCashError(null);
-                        setFormData({
-                          ...formData,
+                        updateCreateForm({
                           event_type: value as EventType,
                           cash_pay_date: undefined,
                           // #743：类型切换清空专属日期，避免切到非再投资类型仍带确认日提交
@@ -713,8 +805,7 @@ export default function ShareChangeEventsContent({
                           : null
                       }
                       onChange={(v) =>
-                        setFormData({
-                          ...formData,
+                        updateCreateForm({
                           product_code: v?.code ?? "",
                           market: v?.market ?? "",
                         })
@@ -730,7 +821,7 @@ export default function ShareChangeEventsContent({
                     <SearchablePlatformSelect
                       platforms={platforms}
                       value={formData.platform_code || null}
-                      onChange={(v) => setFormData({ ...formData, platform_code: v ?? "" })}
+                      onChange={(v) => updateCreateForm({ platform_code: v ?? "" })}
                       placeholder="选择平台"
                       id="platform_code"
                     />
@@ -748,7 +839,7 @@ export default function ShareChangeEventsContent({
                       id="entitlement_date"
                       date={parseDateOnly(formData.entitlement_date)}
                       onSelect={(date) => {
-                        setFormData({ ...formData, entitlement_date: toDateOnly(date) })
+                        updateCreateForm({ entitlement_date: toDateOnly(date) })
                       }}
                     />
                   </div>
@@ -758,9 +849,108 @@ export default function ShareChangeEventsContent({
                       id="ex_date"
                       date={parseDateOnly(formData.ex_date)}
                       onSelect={(date) => {
-                        setFormData({ ...formData, ex_date: toDateOnly(date) })
+                        updateCreateForm({ ex_date: toDateOnly(date) })
                       }}
                     />
+                  </div>
+                </div>
+
+                {/* #999：登记日权益份额只读参考（仅新建弹窗；查询不阻断其他字段填写） */}
+                <div
+                  className="space-y-2"
+                  aria-busy={entitlementBusy}
+                  data-testid="entitlement-shares-field"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="entitlement_shares">权益份额（登记日快照，录入参考）</Label>
+                    {entitlementManual && currentEntitlement && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        data-testid="entitlement-shares-restore"
+                        onClick={resetEntitlementField}
+                      >
+                        恢复快照值
+                      </Button>
+                    )}
+                  </div>
+                  <Input
+                    id="entitlement_shares"
+                    data-testid="entitlement-shares-input"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="自动带出，可手动修改"
+                    value={entitlementInputValue}
+                    onChange={(e) => {
+                      setEntitlementManual(true);
+                      setEntitlementManualInput(e.target.value);
+                      setEntitlementSharesError(null);
+                    }}
+                  />
+                  {entitlementSharesError && (
+                    <p
+                      className="text-xs text-destructive"
+                      data-testid="entitlement-shares-error"
+                    >
+                      {entitlementSharesError}
+                    </p>
+                  )}
+                  <div
+                    className="space-y-1 text-xs text-muted-foreground"
+                    data-testid="entitlement-shares-hint"
+                  >
+                    {entitlementBusy && (
+                      <p
+                        className="flex items-center gap-1"
+                        data-testid="entitlement-shares-loading"
+                      >
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        正在查询登记日快照…
+                      </p>
+                    )}
+                    {currentEntitlement?.source === "snapshot" && (
+                      <>
+                        <p data-testid="entitlement-shares-source">
+                          来源：登记日快照（{formatDate(currentEntitlement.as_of ?? currentEntitlement.entitlement_date)}
+                          ，{currentEntitlement.position_count} 条持仓行）；确认时以后端按登记日重算为准。
+                        </p>
+                        {currentEntitlement.entitlement_shares === 0 && (
+                          <p data-testid="entitlement-shares-zero">快照存在但当前口径无正份额</p>
+                        )}
+                      </>
+                    )}
+                    {currentEntitlement?.source === "missing_snapshot" && (
+                      <p data-testid="entitlement-shares-missing">
+                        登记日无持仓快照，无法自动带出；请先补快照，或手动填写后核对。手动值仅用于创建暂存，确认时仍按登记日快照重算。
+                      </p>
+                    )}
+                    {currentEntitlement?.source === "position_not_found" && (
+                      <p data-testid="entitlement-shares-position-not-found">
+                        登记日无该平台持仓，请核对产品、市场、平台；也可手动填写后核对。
+                      </p>
+                    )}
+                    {entitlementManual && currentEntitlement && (
+                      <p data-testid="entitlement-shares-manual-note">
+                        当前为手动填写值：仅用于创建暂存，确认时仍按登记日快照重算。
+                      </p>
+                    )}
+                    {!currentEntitlement && entitlementQueryFailed && (
+                      <p
+                        className="text-destructive"
+                        data-testid="entitlement-shares-query-error"
+                      >
+                        权益份额查询失败：
+                        {getErrorMessage(entitlementQueryError, "请手动填写后核对")}
+                      </p>
+                    )}
+                    {!currentEntitlement && !entitlementQueryFailed && !entitlementBusy && (
+                      <p data-testid="entitlement-shares-idle">
+                        选择产品、市场、事件类型、平台及登记日后自动带出（只读参考）
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -772,7 +962,7 @@ export default function ShareChangeEventsContent({
                     <DatePicker
                       id="cash_pay_date"
                       date={parseDateOnly(formData.cash_pay_date ?? "")}
-                      onSelect={(date) => setFormData({ ...formData, cash_pay_date: date ? toDateOnly(date) : undefined })}
+                      onSelect={(date) => updateCreateForm({ cash_pay_date: date ? toDateOnly(date) : undefined })}
                       placeholder="默认除息日"
                     />
                     <p className="text-xs text-muted-foreground">
@@ -806,7 +996,7 @@ export default function ShareChangeEventsContent({
                             // 或分红检测（tushare/akshare，#881）直造进入，口径见 business-constraints 的 #rule-event。
                             // 补录场景不走这个弹窗，故这里不区分「留空」与「0」，两者都由 handleSubmit
                             // 的 #764 门禁一并拦成内联错误。
-                            setFormData({ ...formData, div_cash: parseFloat(e.target.value) || 0 });
+                            updateCreateForm({ div_cash: parseFloat(e.target.value) || 0 });
                           }}
                         />
                         {divCashError && <p className="text-xs text-destructive">{divCashError}</p>}
@@ -822,8 +1012,7 @@ export default function ShareChangeEventsContent({
                             placeholder="留空则确认时取除息日净值（需先同步）"
                             value={formData.reinvest_nav ?? ""}
                             onChange={(e) =>
-                              setFormData({
-                                ...formData,
+                              updateCreateForm({
                                 reinvest_nav: e.target.value === "" ? undefined : Number(e.target.value),
                               })
                             }
@@ -841,7 +1030,7 @@ export default function ShareChangeEventsContent({
                     <DatePicker
                       id="share_confirm_date"
                       date={parseDateOnly(formData.share_confirm_date ?? "")}
-                      onSelect={(date) => setFormData({ ...formData, share_confirm_date: date ? toDateOnly(date) : undefined })}
+                      onSelect={(date) => updateCreateForm({ share_confirm_date: date ? toDateOnly(date) : undefined })}
                       placeholder="默认除息日到账"
                     />
                     <p className="text-xs text-muted-foreground">
@@ -859,7 +1048,7 @@ export default function ShareChangeEventsContent({
                       type="number"
                       step="0.0001"
                       value={formData.ratio}
-                      onChange={(e) => setFormData({ ...formData, ratio: parseFloat(e.target.value) || 0 })}
+                      onChange={(e) => updateCreateForm({ ratio: parseFloat(e.target.value) || 0 })}
                       placeholder="如：拆分比例 2.0 表示1份变2份"
                     />
                   </div>
@@ -874,7 +1063,7 @@ export default function ShareChangeEventsContent({
                         type="number"
                         step="0.01"
                         value={formData.shares_change}
-                        onChange={(e) => setFormData({ ...formData, shares_change: parseFloat(e.target.value) || 0 })}
+                        onChange={(e) => updateCreateForm({ shares_change: parseFloat(e.target.value) || 0 })}
                         placeholder="正数增加，负数减少（份额 2 位小数）"
                       />
                     </div>
@@ -885,7 +1074,7 @@ export default function ShareChangeEventsContent({
                         type="number"
                         step="0.01"
                         value={formData.cash_change}
-                        onChange={(e) => setFormData({ ...formData, cash_change: parseFloat(e.target.value) || 0 })}
+                        onChange={(e) => updateCreateForm({ cash_change: parseFloat(e.target.value) || 0 })}
                         placeholder="正数增加，负数减少"
                       />
                     </div>
@@ -897,13 +1086,13 @@ export default function ShareChangeEventsContent({
                   <Input
                     id="notes"
                     value={formData.notes}
-                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                    onChange={(e) => updateCreateForm({ notes: e.target.value })}
                     placeholder="可选"
                   />
                 </div>
               </div>
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                <Button type="button" variant="outline" onClick={() => handleCreateDialogOpenChange(false)}>
                   取消
                 </Button>
                 <Button type="submit" disabled={createEvent.isPending}>

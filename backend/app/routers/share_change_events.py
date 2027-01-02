@@ -11,10 +11,12 @@ from app.schemas.share_change_event import (
     ShareChangeEventConfirmSelection,
     ShareChangeEventResponse,
     ShareChangeEventPreviewResponse,
+    ShareChangeEventEntitlementResponse,
     PaginatedShareEventResponse,
 )
 from app.dependencies import get_current_user, get_current_admin
 from app.utils.db_retry import retry_on_deadlock
+from app.utils.quantize import quantize_shares
 from app.services.exceptions import BusinessError
 from app.services.product_service import build_product_label_maps
 from app.services.share_change_event_service import (
@@ -26,6 +28,7 @@ from app.services.share_change_event_service import (
     cancel_share_change_event as cancel_event_service,
     unconfirm_share_change_event as unconfirm_event_service,
     delete_share_change_event as delete_event_service,
+    get_entitlement_shares as get_entitlement_shares_service,
 )
 
 router = APIRouter()
@@ -146,6 +149,58 @@ def create_share_change_event(
         return new_event
 
     return retry_on_deadlock(db, unit_of_work, operation="create_share_change_event")
+
+
+# #999：单段静态路径必须注册在 GET /{id} 之前，否则会被整数路径参数吞掉并返回 422
+@router.get("/entitlement-shares", response_model=ShareChangeEventEntitlementResponse)
+def get_entitlement_shares(
+    portfolio_code: str,
+    product_code: str,
+    market: str,
+    entitlement_date: date,
+    event_type: Optional[Literal[
+        "cash_dividend",
+        "reinvest_dividend",
+        "dividend_pending",
+        "share_split",
+        "share_merge",
+        "bonus_share",
+        "forced_adjustment",
+    ]] = None,
+    platform_code: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """新建事件弹窗的登记日权益份额只读查询（#999）。
+
+    - 仅按 entitlement_date 当天快照计算，不回退最近可用快照；
+      合法未来日/非交易日无当天快照返回 200 + missing_snapshot（不 422）
+    - viewer 可读；只读，不写库、不 commit/flush、不触发净值同步
+    """
+    result = get_entitlement_shares_service(
+        db,
+        portfolio_code=portfolio_code,
+        product_code=product_code,
+        market=market,
+        entitlement_date=entitlement_date,
+        platform_code=platform_code,
+        event_type=event_type,
+    )
+    return ShareChangeEventEntitlementResponse(
+        entitlement_date=result.entitlement_date,
+        as_of=result.as_of,
+        # 只读端点响应组装层按展示份额口径量化；共享 query 与确认/预览 adapter 保持原始 Decimal
+        entitlement_shares=(
+            float(quantize_shares(result.entitlement_shares))
+            if result.entitlement_shares is not None
+            else None
+        ),
+        snapshot_found=result.snapshot_found,
+        position_found=result.position_found,
+        source=result.source,
+        missing_reason=result.missing_reason,
+        position_count=result.position_count,
+    )
 
 
 # 注册顺序不承载正确性：Starlette 的 /{id} 只匹配单段路径，/{id}/preview 是

@@ -69,6 +69,55 @@ describe("queryKeys.shareChangeEvents.previewWith（#775 完整候选）", () =>
   });
 });
 
+describe("queryKeys.shareChangeEvents.entitlement（#999 登记日权益份额）", () => {
+  const base = {
+    portfolio_code: "P1",
+    product_code: "000300.OF",
+    market: "CN_OTC",
+    entitlement_date: "2026-01-15",
+    event_type: "cash_dividend" as const,
+    platform_code: "HBZQ",
+  };
+
+  it("全部查询参数参与分键，任一参数变化即换 key", () => {
+    const key = queryKeys.shareChangeEvents.entitlement(base);
+    expect(key).toEqual([
+      "share-change-events",
+      "entitlement",
+      "P1",
+      "000300.OF",
+      "CN_OTC",
+      "2026-01-15",
+      "cash_dividend",
+      "HBZQ",
+    ]);
+    expect(key).not.toEqual(queryKeys.shareChangeEvents.entitlement({ ...base, entitlement_date: "2026-01-16" }));
+    expect(key).not.toEqual(queryKeys.shareChangeEvents.entitlement({ ...base, product_code: "000001.OF" }));
+    expect(key).not.toEqual(queryKeys.shareChangeEvents.entitlement({ ...base, platform_code: "MYCF" }));
+    expect(key).not.toEqual(queryKeys.shareChangeEvents.entitlement({ ...base, event_type: "reinvest_dividend" }));
+  });
+
+  it("省略参数时各参数槽位统一落 null", () => {
+    expect(queryKeys.shareChangeEvents.entitlement()).toEqual([
+      "share-change-events",
+      "entitlement",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("entitlementRoot 是 entitlement 键真前缀，可整段清理查询状态", () => {
+    const key = queryKeys.shareChangeEvents.entitlement(base);
+    const root = queryKeys.shareChangeEvents.entitlementRoot;
+    expect(root).toEqual(["share-change-events", "entitlement"]);
+    expect(key.slice(0, root.length)).toEqual(root);
+  });
+});
+
 describe("queryKeys.snapshots", () => {
   it("list 保留日期区间与 limit 键形", () => {
     expect(
@@ -181,6 +230,13 @@ describe("queryKeys 全域工厂", () => {
           queryKeys.shareChangeEvents.byPortfolio("P1"),
           queryKeys.shareChangeEvents.list("P1", { page: 1 }),
           queryKeys.shareChangeEvents.preview(1),
+          queryKeys.shareChangeEvents.entitlement({
+            portfolio_code: "P1",
+            product_code: "000300.OF",
+            market: "CN_OTC",
+            entitlement_date: "2026-01-15",
+            event_type: "share_split",
+          }),
         ],
       },
       {

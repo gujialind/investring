@@ -50,3 +50,13 @@
 - **证据文案单点**：`lib/navExceptionTodo.ts`（纯函数，colocated 单测）持有 `buildEvidenceLines` / `describeUpstreamRecheck` / `describeExceptionKey`——两个落点不各写一份；上游复查的分类码在此翻成中文，不上屏内部标识。
 - **已知边界**：不翻页，`page_size=100` 为后端上限，超出时在说明行标注「共 N 条，仅显示前 M 条」。
 - **验证**：目检 `scripts/visual-shot.mjs --scenario nav-exception-todo`（读侧 route mock 造三条证据形态；缺省 `/dashboard`，设置页须按端分跑：桌面 `/settings?tab=logs`、移动 `/m/settings/logs`）。
+
+## 9. 新建事件弹窗：登记日权益份额只读带出（#999）
+
+**新建份额变动事件弹窗的「权益份额（登记日快照，录入参考）」字段**（`components/shared/ShareChangeEventsContent.tsx`，仅新建弹窗；编辑弹窗/Update schema/公开 API 均不改）。该模式供后续共享表单（如 #1000）复用，改前先核对以下契约：
+
+- **查询启用与缓存键**：仅弹窗打开、组合/产品/市场/事件类型齐备、登记日合法（`YYYY-MM-DD` 真实日历日）且平台级事件已选平台时启用；基金级不带 `platform_code`。键 `queryKeys.shareChangeEvents.entitlement(params)` 纳入全部查询参数（含 `event_type`/`platform_code`），`useEntitlementShares` 固定 `staleTime: 0` + `retry: false` 并透传 React Query `AbortSignal` 到 Axios；切换参数即换 key + 取消旧请求，且展示前再校验响应 `entitlement_date` 与当前参数一致，旧日期/旧产品慢响应不得覆盖新表单。
+- **展示与提示**：`source=snapshot` 显示数值、`as_of` 来源与「确认时以后端按登记日重算为准」，值为 0 时明确提示「快照存在但当前口径无正份额」；`missing_snapshot` / `position_not_found` 字段为空并显示对应缺失提示，不得把缺失显示成 0；加载态 `aria-busy` + 局部提示且不阻断其他字段/手填；查询失败为内联非阻断提示，可手填后继续创建。
+- **手改优先与重置**：用户编辑字段即标记手改，手改值优先于自动值；切换产品/市场/事件类型/平台/登记日、创建成功、取消或关闭弹窗时重置手改标记、字段错误与查询状态（`entitlementRoot` 清理）。提供「恢复快照值」清除手改并回到当前响应值（缺失/无持仓态回到空值与对应提示）。
+- **提交 payload**：未手改时 POST **不得**包含 `entitlement_shares`（自动带出值只展示）；手改且非空才提交该字段，手改清空按未提供处理；负数/NaN/Infinity/非数字由前端字段级拦截且不发 POST。重复确认层 `allow_duplicate` 重试沿用原 payload，不丢失已手改值。纯函数与单测在 `lib/shareEventEntitlement.ts` / `lib/shareEventEntitlement.test.ts`。
+- **验证**：E2E `e2e/share-change-event-entitlement.spec.ts`（有快照自动带出且未手改不带字段、无快照手填创建、切换日期竞态、查询失败非阻断、手改/恢复/负数与非法值拦截，双端）。
