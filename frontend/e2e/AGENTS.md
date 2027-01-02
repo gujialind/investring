@@ -21,6 +21,7 @@
   - 浮层开合与同步一律走 `helpers.ts::openPopover`/`settlePopovers`；弹窗按标题收窄走 `helpers.ts::dialogByTitle`（Radix Popover 自带 `role="dialog"`，嵌套 `getByRole("dialog")` 会收窄失败）；日历选择走 `helpers.ts::pickCalendarDay`（作用域、翻页基准、父容器 overflow 前提见其 JSDoc）。不要手搓触发点击，探针与分支预算见 `openPopover` 的 JSDoc。
   - modal 内 toast 断言只能用 `page.getByTestId('toast-card')`（已由 `helpers.ts::toastByTitle` 封装）：直接按 role/标题查询会被 modal 的 aria-hidden 树挡住，原因见该符号 JSDoc。
   - 日期串一律走 `helpers.ts::toISODate`，禁止 `toISOString().slice(0,10)`：UTC 切日错误只在 UTC+8 的 00:00–07:59 出现，CI 跑 UTC 反而测不到；交易日推算走 `helpers.ts::nearestTradingDay`/`latestTradingDayOnOrBefore`（内部请求 `/api/trading-calendar`），不要在 spec 用 `new Date()` 自判交易日。
+  - 冻结页面时钟（`page.clock.install`/`setFixedTime`）且锚点可能落在真实 7 天登录凭证有效期之外时，一律走 `helpers.ts::installFixedClock`（装时钟同时把 localStorage 的 `token-expires-at` 保全为远期值）；裸调固定时钟会触发前端强制续期并因 renew 响应时间过不了假时钟校验而整页报错，机理、例外（`auth-lifecycle.spec.ts` 禁止使用）与「不覆盖时钟安装后的用例内 UI 登录」边界见该 helper JSDoc。
   - 「浮层有没有开成」与「有没有数据可 skip」是两阶段触发，`helpers.ts::pickFirstProduct` 与其内部函数 `firstOptionOrSkip` 刻意不合并；做 helper 收敛时不要合成一个 skip，理由在 `pickFirstProduct` 的 JSDoc。
 
 ### 1.3 压测与 mobile webkit 抖动
