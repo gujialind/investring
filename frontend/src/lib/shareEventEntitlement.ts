@@ -16,6 +16,7 @@ import type {
 export const PLATFORM_LEVEL_EVENT_TYPES: EventType[] = [
   "cash_dividend",
   "reinvest_dividend",
+  "dividend_pending",
   "forced_adjustment",
 ];
 

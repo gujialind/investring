@@ -281,7 +281,7 @@ def _snapshot_value_result(
     return EntitlementSharesResult(
         entitlement_date=entitlement_date,
         as_of=entitlement_date,
-        entitlement_shares=quantize_shares(shares),
+        entitlement_shares=shares,
         snapshot_found=True,
         position_found=position_found,
         source=ENTITLEMENT_SOURCE_SNAPSHOT,

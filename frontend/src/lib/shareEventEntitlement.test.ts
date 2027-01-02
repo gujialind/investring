@@ -66,6 +66,29 @@ describe("buildEntitlementQueryParams", () => {
     });
   });
 
+  it("dividend_pending 按平台级处理：缺平台不查询，带平台携带参数", () => {
+    expect(PLATFORM_LEVEL_EVENT_TYPES).toContain("dividend_pending");
+    expect(
+      buildEntitlementQueryParams(
+        { ...baseForm, event_type: "dividend_pending", platform_code: "" },
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      buildEntitlementQueryParams(
+        { ...baseForm, event_type: "dividend_pending", platform_code: "HBZQ" },
+        true,
+      ),
+    ).toEqual({
+      portfolio_code: "P1",
+      product_code: "000300.OF",
+      market: "CN_OTC",
+      entitlement_date: "2026-01-15",
+      event_type: "dividend_pending",
+      platform_code: "HBZQ",
+    });
+  });
+
   it("基金级事件不携带 platform_code", () => {
     const params = buildEntitlementQueryParams(
       { ...baseForm, event_type: "share_split" },

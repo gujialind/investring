@@ -16,6 +16,7 @@ from app.schemas.share_change_event import (
 )
 from app.dependencies import get_current_user, get_current_admin
 from app.utils.db_retry import retry_on_deadlock
+from app.utils.quantize import quantize_shares
 from app.services.exceptions import BusinessError
 from app.services.product_service import build_product_label_maps
 from app.services.share_change_event_service import (
@@ -188,8 +189,9 @@ def get_entitlement_shares(
     return ShareChangeEventEntitlementResponse(
         entitlement_date=result.entitlement_date,
         as_of=result.as_of,
+        # 只读端点响应组装层按展示份额口径量化；共享 query 与确认/预览 adapter 保持原始 Decimal
         entitlement_shares=(
-            float(result.entitlement_shares)
+            float(quantize_shares(result.entitlement_shares))
             if result.entitlement_shares is not None
             else None
         ),
