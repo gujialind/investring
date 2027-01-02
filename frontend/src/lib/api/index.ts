@@ -62,6 +62,8 @@ export type {
   ShareChangeEvent,
   ShareChangeEventCreate,
   ShareChangeEventUpdate,
+  ShareChangeEventEntitlementParams,
+  EntitlementSharesResponse,
 } from "@/types/share-change-event";
 export type { SnapshotValidationCheck } from "@/types/snapshot";
 export type { SyncJob } from "@/types/syncJob";

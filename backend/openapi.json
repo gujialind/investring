@@ -5126,6 +5126,123 @@
         }
       }
     },
+    "/api/share-change-events/entitlement-shares": {
+      "get": {
+        "tags": [
+          "份额变动事件"
+        ],
+        "summary": "Get Entitlement Shares",
+        "description": "新建事件弹窗的登记日权益份额只读查询（#999）。\n\n- 仅按 entitlement_date 当天快照计算，不回退最近可用快照；\n  合法未来日/非交易日无当天快照返回 200 + missing_snapshot（不 422）\n- viewer 可读；只读，不写库、不 commit/flush、不触发净值同步",
+        "operationId": "get_entitlement_shares_api_share_change_events_entitlement_shares_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Portfolio Code"
+            }
+          },
+          {
+            "name": "product_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Product Code"
+            }
+          },
+          {
+            "name": "market",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Market"
+            }
+          },
+          {
+            "name": "entitlement_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Entitlement Date"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "cash_dividend",
+                    "reinvest_dividend",
+                    "dividend_pending",
+                    "share_split",
+                    "share_merge",
+                    "bonus_share",
+                    "forced_adjustment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "name": "platform_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Platform Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareChangeEventEntitlementResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/share-change-events/{id}/preview": {
       "get": {
         "tags": [
@@ -17208,6 +17325,84 @@
           "entitlement_date"
         ],
         "title": "ShareChangeEventCreate"
+      },
+      "ShareChangeEventEntitlementResponse": {
+        "properties": {
+          "entitlement_date": {
+            "type": "string",
+            "format": "date",
+            "title": "Entitlement Date"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "entitlement_shares": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entitlement Shares"
+          },
+          "snapshot_found": {
+            "type": "boolean",
+            "title": "Snapshot Found"
+          },
+          "position_found": {
+            "type": "boolean",
+            "title": "Position Found"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "snapshot",
+              "missing_snapshot",
+              "position_not_found"
+            ],
+            "title": "Source"
+          },
+          "missing_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MISSING_POSITION_SNAPSHOT",
+                  "POSITION_NOT_FOUND"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Reason"
+          },
+          "position_count": {
+            "type": "integer",
+            "title": "Position Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entitlement_date",
+          "snapshot_found",
+          "position_found",
+          "source",
+          "position_count"
+        ],
+        "title": "ShareChangeEventEntitlementResponse",
+        "description": "新建事件弹窗的登记日权益份额只读查询响应（#999）。\n\n严格按 `entitlement_date` 当天快照计算，不回退最近可用快照；\n缺失时 `entitlement_shares` 为 null（不得用 0 冒充有效快照值）。"
       },
       "ShareChangeEventPreviewResponse": {
         "properties": {

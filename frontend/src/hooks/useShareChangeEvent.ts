@@ -2,7 +2,12 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { shareChangeEventApi, getErrorMessage, ApiException, ShareChangeEventListParams } from "@/lib/api";
-import { ShareChangeEventCreate, ShareChangeEventUpdate, ShareChangeEventConfirmSelection } from "@/types/share-change-event";
+import {
+  ShareChangeEventCreate,
+  ShareChangeEventUpdate,
+  ShareChangeEventConfirmSelection,
+  ShareChangeEventEntitlementParams,
+} from "@/types/share-change-event";
 import { queryKeys } from "@/lib/queryKeys";
 import { useUIStore } from "@/stores/uiStore";
 
@@ -28,6 +33,22 @@ export function useShareChangeEventPreview(
     queryKey: queryKeys.shareChangeEvents.previewWith(id ?? 0, selection),
     queryFn: () => shareChangeEventApi.preview(id!, selection),
     enabled: enabled && !!id,
+    retry: false,
+    staleTime: 0,
+  });
+}
+
+// 登记日权益份额只读查询 Hook（#999）：仅新建事件弹窗、参数齐备时启用；
+// staleTime=0 保证切换参数必重查，retry=false 让失败即时呈现为非阻断提示；
+// 透传 React Query signal 到 Axios，参数变化自动取消旧请求。
+export function useEntitlementShares(
+  params: ShareChangeEventEntitlementParams | null,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: queryKeys.shareChangeEvents.entitlement(params ?? undefined),
+    queryFn: ({ signal }) => shareChangeEventApi.getEntitlementShares(params!, signal),
+    enabled: enabled && !!params,
     retry: false,
     staleTime: 0,
   });

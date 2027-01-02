@@ -114,3 +114,29 @@ export interface ShareChangeEventPreview {
 export interface ShareChangeEventPreviewResponse {
   preview: ShareChangeEventPreview;
 }
+
+/** 登记日权益份额只读查询来源（#999）：不把无快照显示成 0 */
+export type EntitlementShareSource = "snapshot" | "missing_snapshot" | "position_not_found";
+export type EntitlementMissingReason = "MISSING_POSITION_SNAPSHOT" | "POSITION_NOT_FOUND";
+
+/** GET /api/share-change-events/entitlement-shares 查询参数（#999） */
+export interface ShareChangeEventEntitlementParams {
+  portfolio_code: string;
+  product_code: string;
+  market: string;
+  entitlement_date: string;
+  event_type?: EventType;
+  platform_code?: string;
+}
+
+/** 新建事件弹窗的登记日权益份额只读响应（#999） */
+export interface EntitlementSharesResponse {
+  entitlement_date: string;
+  as_of: string | null;
+  entitlement_shares: number | null;
+  snapshot_found: boolean;
+  position_found: boolean;
+  source: EntitlementShareSource;
+  missing_reason: EntitlementMissingReason | null;
+  position_count: number;
+}

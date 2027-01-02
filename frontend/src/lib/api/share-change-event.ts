@@ -5,6 +5,8 @@ import {
   ShareChangeEventUpdate,
   ShareChangeEventPreviewResponse,
   ShareChangeEventConfirmSelection,
+  ShareChangeEventEntitlementParams,
+  EntitlementSharesResponse,
 } from "@/types/share-change-event";
 import { PaginatedResponse } from "@/types/common";
 
@@ -39,6 +41,18 @@ export const shareChangeEventApi = {
       method: "GET",
       url: `/share-change-events/${id}/preview`,
       params: selection,
+    }),
+
+  /** 登记日权益份额只读查询（#999）：新建事件弹窗录入前参考，不回退最近快照 */
+  getEntitlementShares: (
+    params: ShareChangeEventEntitlementParams,
+    signal?: AbortSignal,
+  ) =>
+    request<EntitlementSharesResponse>({
+      method: "GET",
+      url: "/share-change-events/entitlement-shares",
+      params,
+      signal,
     }),
 
   create: (data: ShareChangeEventCreate, options?: { forceCover?: boolean }) =>

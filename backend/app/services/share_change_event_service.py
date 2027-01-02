@@ -228,6 +228,68 @@ def compute_event_fields(
     return None
 
 
+ENTITLEMENT_SOURCE_SNAPSHOT = "snapshot"
+ENTITLEMENT_SOURCE_MISSING_SNAPSHOT = "missing_snapshot"
+ENTITLEMENT_SOURCE_POSITION_NOT_FOUND = "position_not_found"
+
+
+@dataclass(frozen=True)
+class EntitlementSharesResult:
+    """登记日权益份额只读查询结果（#999）。
+
+    `source` / `missing_reason` 与只读 API 响应同值；确认/预览适配层
+    `resolve_entitlement_shares` 仍按 source 抛既有 BusinessError，
+    路由不再靠捕获异常模拟正常响应。
+    """
+
+    entitlement_date: date
+    as_of: Optional[date]
+    entitlement_shares: Optional[Decimal]
+    snapshot_found: bool
+    position_found: bool
+    source: str
+    missing_reason: Optional[str]
+    position_count: int
+
+
+def _entitlement_snapshot_exists(
+    db: Session, portfolio_code: str, entitlement_date: date
+) -> bool:
+    """权益登记日持仓快照整体存在性探针（刻意 market 无关，#461）。"""
+    return db.query(PortfolioPosition).filter(
+        PortfolioPosition.portfolio_code == portfolio_code,
+        PortfolioPosition.snapshot_date == entitlement_date,
+    ).first() is not None
+
+
+def _missing_snapshot_result(entitlement_date: date) -> EntitlementSharesResult:
+    return EntitlementSharesResult(
+        entitlement_date=entitlement_date,
+        as_of=None,
+        entitlement_shares=None,
+        snapshot_found=False,
+        position_found=False,
+        source=ENTITLEMENT_SOURCE_MISSING_SNAPSHOT,
+        missing_reason="MISSING_POSITION_SNAPSHOT",
+        position_count=0,
+    )
+
+
+def _snapshot_value_result(
+    entitlement_date: date, shares: Decimal, *, position_found: bool, position_count: int
+) -> EntitlementSharesResult:
+    return EntitlementSharesResult(
+        entitlement_date=entitlement_date,
+        as_of=entitlement_date,
+        entitlement_shares=quantize_shares(shares),
+        snapshot_found=True,
+        position_found=position_found,
+        source=ENTITLEMENT_SOURCE_SNAPSHOT,
+        missing_reason=None,
+        position_count=position_count,
+    )
+
+
 def _require_entitlement_snapshot(db: Session, event: ShareChangeEvent) -> None:
     """权益登记日持仓快照存在性探针（确认与预览共用单点，MISSING_POSITION_SNAPSHOT）。
 
@@ -237,18 +299,150 @@ def _require_entitlement_snapshot(db: Session, event: ShareChangeEvent) -> None:
     刻意 **market 无关**（#461）：判定「该组合该日持仓快照整体是否存在」，
     market 维度的命中由调用方带 market 的过滤查询承担，此处不得加 market。
     """
-    probe = db.query(PortfolioPosition).filter(
-        PortfolioPosition.portfolio_code == event.portfolio_code,
-        PortfolioPosition.snapshot_date == event.entitlement_date,
-    ).first()
-    if not probe:
+    if not _entitlement_snapshot_exists(db, event.portfolio_code, event.entitlement_date):
         raise BusinessError("MISSING_POSITION_SNAPSHOT", MSG_POSITION_SNAPSHOT_MISSING)
+
+
+def query_entitlement_shares(
+    db: Session,
+    *,
+    portfolio_code: str,
+    product_code: str,
+    market: str,
+    entitlement_date: date,
+    platform_code: Optional[str] = None,
+    event_type: Optional[str] = None,
+) -> EntitlementSharesResult:
+    """按精确登记日快照计算权益份额（确认/预览与只读端点共用的唯一查询实现，#999）。
+
+    严格使用 `snapshot_date == entitlement_date`，禁止回退最近可用快照。
+    平台级/基金级由 `platform_code` 是否为空判定（与 resolve_entitlement_shares
+    原分支一致）；`forced_adjustment` 特例仅在显式 platform_code 时生效。
+    缺快照优先于 forced 无持仓行（无快照即可证明持仓缺失原因）。
+    """
+    platform_code = platform_code or None
+    if platform_code is None:
+        # 基金级事件：market 下各平台 shares > 0 之和
+        positions = db.query(PortfolioPosition).filter(
+            PortfolioPosition.portfolio_code == portfolio_code,
+            PortfolioPosition.product_code == product_code,
+            PortfolioPosition.market == market,
+            PortfolioPosition.snapshot_date == entitlement_date,
+            PortfolioPosition.shares > 0,
+        ).all()
+        if positions:
+            total = sum(
+                (Decimal(str(pos.shares or 0)) for pos in positions), Decimal("0")
+            )
+            return _snapshot_value_result(
+                entitlement_date, total, position_found=True, position_count=len(positions)
+            )
+        if not _entitlement_snapshot_exists(db, portfolio_code, entitlement_date):
+            return _missing_snapshot_result(entitlement_date)
+        return _snapshot_value_result(
+            entitlement_date, Decimal("0"), position_found=False, position_count=0
+        )
+
+    # 平台级事件：按 (market, platform_code) 过滤读取（#461：唯一约束含 market，
+    # 缺 market 时 LOF 双市场同平台会任取一行、按错误市场的份额计算）
+    position = db.query(PortfolioPosition).filter(
+        PortfolioPosition.portfolio_code == portfolio_code,
+        PortfolioPosition.product_code == product_code,
+        PortfolioPosition.market == market,
+        PortfolioPosition.platform_code == platform_code,
+        PortfolioPosition.snapshot_date == entitlement_date,
+    ).first()
+    if position:
+        return _snapshot_value_result(
+            entitlement_date,
+            Decimal(str(position.shares or 0)),
+            position_found=True,
+            position_count=1,
+        )
+    if not _entitlement_snapshot_exists(db, portfolio_code, entitlement_date):
+        return _missing_snapshot_result(entitlement_date)
+    if event_type == FORCED_ADJUSTMENT_TYPE:
+        return EntitlementSharesResult(
+            entitlement_date=entitlement_date,
+            as_of=entitlement_date,
+            entitlement_shares=None,
+            snapshot_found=True,
+            position_found=False,
+            source=ENTITLEMENT_SOURCE_POSITION_NOT_FOUND,
+            missing_reason="POSITION_NOT_FOUND",
+            position_count=0,
+        )
+    return _snapshot_value_result(
+        entitlement_date, Decimal("0"), position_found=False, position_count=0
+    )
+
+
+def get_entitlement_shares(
+    db: Session,
+    *,
+    portfolio_code: str,
+    product_code: str,
+    market: str,
+    entitlement_date: date,
+    platform_code: Optional[str] = None,
+    event_type: Optional[str] = None,
+) -> EntitlementSharesResult:
+    """新建事件弹窗的登记日权益份额只读查询（#999）。
+
+    仅做资源/分级校验后委托同一查询实现，不写库、不 commit/flush、不触发同步。
+    未来日/非交易日无当天快照不做 422，统一返回 missing_snapshot。
+    """
+    platform_code = platform_code or None
+    portfolio = db.query(Portfolio).filter(Portfolio.code == portfolio_code).first()
+    if not portfolio:
+        raise NotFoundError("NOT_FOUND", "组合不存在")
+    from app.services.portfolio_service import assert_nav_portfolio  # issue #905 类型闸门
+    assert_nav_portfolio(portfolio)
+
+    if not db.query(Product).filter(
+        Product.code == product_code, Product.market == market
+    ).first():
+        details = {"product_code": product_code, "market": market}
+        other_markets = sorted(
+            row[0] or ""
+            for row in db.query(Product.market)
+            .filter(Product.code == product_code)
+            .all()
+        )
+        if other_markets:
+            details["available_markets"] = other_markets
+        raise NotFoundError(
+            "NOT_FOUND", f"产品 {product_code}({market}) 不存在", details=details
+        )
+
+    if event_type in PLATFORM_LEVEL_TYPES:
+        if not platform_code:
+            raise BusinessError(
+                "PLATFORM_REQUIRED",
+                f"{event_type} 为平台级事件，必须指定 platform_code",
+            )
+    elif event_type in FUND_LEVEL_TYPES:
+        if platform_code:
+            raise BusinessError(
+                "PLATFORM_NOT_ALLOWED",
+                f"{event_type} 为基金级事件，不应指定 platform_code",
+            )
+
+    return query_entitlement_shares(
+        db,
+        portfolio_code=portfolio_code,
+        product_code=product_code,
+        market=market,
+        entitlement_date=entitlement_date,
+        platform_code=platform_code,
+        event_type=event_type,
+    )
 
 
 def resolve_entitlement_shares(db: Session, event: ShareChangeEvent) -> Decimal:
     """读取事件的权益登记日权益份额（确认与预览共用口径，issue #424）。
 
-    快照存在、但按口径无命中持仓行时返回 `Decimal("0")`——与确认路径现状一致，
+    快照存在、但按口径无命中持仓行时返回 0——与确认路径现状一致，
     不在此处新增「无持仓即拒绝」的语义（forced_adjustment 的精查是例外，见 Raises）。
     持仓口径均以 `event.market` 为边界（issue #461）：基金级取 `event.market` 下
     各平台 `shares > 0` 之和，平台级按 `(market, platform_code)` 读行——LOF
@@ -261,51 +455,26 @@ def resolve_entitlement_shares(db: Session, event: ShareChangeEvent) -> Decimal:
             (产品, market, 平台) 持仓行（issue #278：LOF market 误填提前快失败；
             探针先于精查，快照缺失时优先报 MISSING_POSITION_SNAPSHOT）
     """
-    if event.platform_code is None:
-        # 基金级事件：event.market 下各平台持仓份额之和
-        positions = db.query(PortfolioPosition).filter(
-            PortfolioPosition.portfolio_code == event.portfolio_code,
-            PortfolioPosition.product_code == event.product_code,
-            PortfolioPosition.market == event.market,
-            PortfolioPosition.snapshot_date == event.entitlement_date,
-            PortfolioPosition.shares > 0,
-        ).all()
-        if not positions:
-            _require_entitlement_snapshot(db, event)
-            return Decimal("0")
-        return sum((Decimal(str(pos.shares or 0)) for pos in positions), Decimal("0"))
-
-    if event.event_type == FORCED_ADJUSTMENT_TYPE:
-        ent_position = db.query(PortfolioPosition).filter(
-            PortfolioPosition.portfolio_code == event.portfolio_code,
-            PortfolioPosition.product_code == event.product_code,
-            PortfolioPosition.market == event.market,
-            PortfolioPosition.platform_code == event.platform_code,
-            PortfolioPosition.snapshot_date == event.entitlement_date,
-        ).first()
-        if not ent_position:
-            _require_entitlement_snapshot(db, event)
-            raise BusinessError(
-                "POSITION_NOT_FOUND",
-                f"权益登记日 {event.entitlement_date} 无对应持仓 "
-                f"{event.product_code}({event.market}) 平台 {event.platform_code}，"
-                f"请核对产品/市场/平台",
-            )
-        return Decimal(str(ent_position.shares or 0))
-
-    # 平台级事件：按 (market, platform_code) 过滤读取（#461：唯一约束含 market，
-    # 缺 market 时 LOF 双市场同平台会任取一行、按错误市场的份额计算）
-    entitlement_position = db.query(PortfolioPosition).filter(
-        PortfolioPosition.portfolio_code == event.portfolio_code,
-        PortfolioPosition.product_code == event.product_code,
-        PortfolioPosition.market == event.market,
-        PortfolioPosition.platform_code == event.platform_code,
-        PortfolioPosition.snapshot_date == event.entitlement_date,
-    ).first()
-    if not entitlement_position:
-        _require_entitlement_snapshot(db, event)
-        return Decimal("0")
-    return Decimal(str(entitlement_position.shares or 0))
+    result = query_entitlement_shares(
+        db,
+        portfolio_code=event.portfolio_code,
+        product_code=event.product_code,
+        market=event.market,
+        entitlement_date=event.entitlement_date,
+        platform_code=event.platform_code,
+        event_type=event.event_type,
+    )
+    if result.source == ENTITLEMENT_SOURCE_MISSING_SNAPSHOT:
+        raise BusinessError("MISSING_POSITION_SNAPSHOT", MSG_POSITION_SNAPSHOT_MISSING)
+    if result.source == ENTITLEMENT_SOURCE_POSITION_NOT_FOUND:
+        raise BusinessError(
+            "POSITION_NOT_FOUND",
+            f"权益登记日 {event.entitlement_date} 无对应持仓 "
+            f"{event.product_code}({event.market}) 平台 {event.platform_code}，"
+            f"请核对产品/市场/平台",
+        )
+    assert result.entitlement_shares is not None
+    return result.entitlement_shares
 
 
 def resolve_reinvest_nav(db: Session, event: ShareChangeEvent) -> Optional[Decimal]:
